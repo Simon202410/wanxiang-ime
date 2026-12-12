@@ -302,6 +302,7 @@ jobs:
           python3 tools/foxy-perf/prepare-release-assets.py --artifacts release-artifacts --output final-release --expected-abis "$EXPECTED_ABIS" --expected-commit "$GITHUB_SHA"
           test "$(cat final-release/version.txt)" = "$BUILD_VERSION_NAME"
           python3 tools/bundle-wanxiang-scheme.py --verify-release final-release --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+          cp "release-artifacts/wanxiang-release-${EXPECTED_ABIS%%,*}/evo-release.lock.json" final-release/
           cd final-release
           sha256sum wanxiang-*.apk > SHA256SUMS.txt
       - name: Generate release notes from published tags
@@ -316,6 +317,7 @@ jobs:
             > "$RUNNER_TEMP/published-release-tags.txt"
           python3 tools/generate-release-notes.py --repository "$GITHUB_REPOSITORY" \
             --tag "$GITHUB_REF_NAME" --published-tags "$RUNNER_TEMP/published-release-tags.txt" \
+            --evo-lock final-release/evo-release.lock.json \
             > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish GitHub Release
@@ -329,4 +331,5 @@ jobs:
           files: |
             final-release/wanxiang-*.apk
             final-release/SHA256SUMS.txt
+            final-release/evo-release.lock.json
             final-release/wanxiang-scheme-manifest.json
