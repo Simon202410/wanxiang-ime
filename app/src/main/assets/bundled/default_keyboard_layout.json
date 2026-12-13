@@ -251,6 +251,7 @@
           "label": "符号",
           "subLabel": "Symbol",
           "weight": 0.12,
+          "iconSlot": "keys.symbols",
           "backgroundColorMonet": "theme:role.symbols.altKeyBackgroundColor",
           "shadowColorMonet": "theme:role.symbols.keyShadowColor",
           "textColorMonet": "theme:role.symbols.altKeyTextColor"
@@ -337,6 +338,7 @@
           "weight": 0.1,
           "label": "/",
           "displayText": "/",
+          "iconSlot": "keys.numpad.divide",
           "tap": {
             "macro": [
               {
@@ -585,6 +587,7 @@
             "weight": 0.176471,
             "label": "/",
             "displayText": "/",
+            "iconSlot": "keys.numpad.divide",
             "tap": {
               "macro": [
                 {
@@ -743,6 +746,7 @@
             "label": "符号",
             "subLabel": "Symbol",
             "weight": 0.15,
+            "iconSlot": "keys.symbols",
             "backgroundColorMonet": "theme:role.symbols.altKeyBackgroundColor",
             "shadowColorMonet": "theme:role.symbols.keyShadowColor",
             "textColorMonet": "theme:role.symbols.altKeyTextColor"
@@ -1016,6 +1020,7 @@
             "label": "符号",
             "subLabel": "Symbol",
             "weight": 0.12,
+            "iconSlot": "keys.symbols",
             "backgroundColorMonet": "theme:role.symbols.altKeyBackgroundColor",
             "shadowColorMonet": "theme:role.symbols.keyShadowColor",
             "textColorMonet": "theme:role.symbols.altKeyTextColor"
@@ -1025,6 +1030,7 @@
             "label": "123",
             "subLabel": "Number",
             "weight": 0.12,
+            "iconSlot": "keys.numpad",
             "rowHeightPercent": 21.1,
             "textColorMonet": "theme:role.number.altKeyTextColor",
             "backgroundColorMonet": "theme:role.number.altKeyBackgroundColor",
@@ -1095,6 +1101,7 @@
             "weight": 0.1,
             "label": "/",
             "displayText": "/",
+            "iconSlot": "keys.numpad.divide",
             "tap": {
               "macro": [
                 {
@@ -1618,6 +1625,7 @@
             "label": "符号",
             "subLabel": "Symbol",
             "weight": 0.12,
+            "iconSlot": "keys.symbols",
             "backgroundColorMonet": "theme:role.symbols.altKeyBackgroundColor",
             "shadowColorMonet": "theme:role.symbols.keyShadowColor",
             "textColorMonet": "theme:role.symbols.altKeyTextColor"
@@ -1627,6 +1635,7 @@
             "label": "123",
             "subLabel": "Number",
             "weight": 0.12,
+            "iconSlot": "keys.numpad",
             "rowHeightPercent": 21.1,
             "textColorMonet": "theme:role.number.altKeyTextColor",
             "backgroundColorMonet": "theme:role.number.altKeyBackgroundColor",
@@ -1697,6 +1706,7 @@
             "weight": 0.1,
             "label": "/",
             "displayText": "/",
+            "iconSlot": "keys.numpad.divide",
             "tap": {
               "macro": [
                 {
@@ -1915,6 +1925,7 @@
             "label": "符号",
             "subLabel": "Symbol",
             "weight": 0.12,
+            "iconSlot": "keys.symbols",
             "backgroundColorMonet": "theme:role.symbols.altKeyBackgroundColor",
             "shadowColorMonet": "theme:role.symbols.keyShadowColor",
             "textColorMonet": "theme:role.symbols.altKeyTextColor"
@@ -1924,6 +1935,7 @@
             "label": "123",
             "subLabel": "Number",
             "weight": 0.12,
+            "iconSlot": "keys.numpad",
             "textColorMonet": "theme:role.number.altKeyTextColor",
             "backgroundColorMonet": "theme:role.number.altKeyBackgroundColor",
             "shadowColorMonet": "theme:role.number.keyShadowColor"
@@ -1993,6 +2005,7 @@
             "weight": 0.1,
             "label": "/",
             "displayText": "/",
+            "iconSlot": "keys.numpad.divide",
             "tap": {
               "macro": [
                 {

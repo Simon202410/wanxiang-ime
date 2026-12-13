@@ -46,7 +46,9 @@ class SymbolKey(
     val swipeUpLabel: String? = null,
     val swipeDownLabel: String? = null
 ) : KeyDef(
-    if (swipeLabel.isNullOrEmpty() && swipeUpLabel.isNullOrEmpty() && swipeDownLabel.isNullOrEmpty()) {
+    if (symbol != DEFAULT_PERIOD_KEY && symbol != "。" &&
+        swipeLabel.isNullOrEmpty() && swipeUpLabel.isNullOrEmpty() && swipeDownLabel.isNullOrEmpty()
+    ) {
         Appearance.Text(
             displayText = symbol,
             textSize = DEFAULT_KEY_MAIN_FONT_SIZE,
@@ -96,7 +98,8 @@ class SymbolKey(
     popup ?: arrayOf(
         Popup.Preview(symbol),
         Popup.Keyboard.Preset(symbol, fallbackLabel = DEFAULT_PERIOD_KEY)
-    )
+    ),
+    iconSlot = "keys.period".takeIf { symbol == DEFAULT_PERIOD_KEY || symbol == "。" }
 )
 
 /**
@@ -728,9 +731,12 @@ class NumPadKey(
     shadowColor: Int? = null,
     shadowColorMonet: String? = null
 ) : KeyDef(
-    Appearance.Text(
-        displayText,
+    Appearance.AltText(
+        displayText = displayText,
+        altText = "",
+        character = displayText,
         textSize = textSize,
+        keepDisplayTextCase = true,
         percentWidth = percentWidth,
         variant = variant,
         textColor = textColor,
@@ -742,7 +748,16 @@ class NumPadKey(
     ),
     setOf(
         Behavior.Press(KeyAction.SymAction(KeySym(sym), NumLockState))
-    )
+    ),
+    // Match the visible label to the actual action: custom labels must not be
+    // replaced by an unrelated numeric glyph.
+    iconSlot = when {
+        sym in FcitxKeyMapping.FcitxKey_KP_0..FcitxKeyMapping.FcitxKey_KP_9 &&
+            displayText == (sym - FcitxKeyMapping.FcitxKey_KP_0).toString() -> "keys.numpad.$displayText"
+        sym == FcitxKeyMapping.FcitxKey_at && displayText == "@" -> "keys.numpad.at"
+        sym == FcitxKeyMapping.FcitxKey_KP_Decimal && displayText == "." -> "keys.numpad.decimal"
+        else -> null
+    }
 )
 
 /**

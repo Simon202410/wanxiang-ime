@@ -69,9 +69,6 @@ class BundledPresetsUpgradeTest {
 
     @Test fun forestIconThemeUpgradePreservesEvenSameLengthEdits() {
         val forestAsset = "bundled/icon_themes/苔色漫游.json"
-        val old = requireNotNull(javaClass.classLoader!!.getResourceAsStream(
-            "bundled/forest-roam-icon-theme-v1.json"
-        )).use { it.readBytes() }
         val latest = File("src/main/assets/$forestAsset").readBytes()
         fun installForest(file: File) = ReflectionHelpers.callInstanceMethod<Int>(
             BundledPresets, "installAsset",
@@ -80,16 +77,22 @@ class BundledPresetsUpgradeTest {
             ClassParameter.from(ByteArray::class.java, latest)
         )
 
-        val original = temp.newFile().apply { writeBytes(old) }
-        installForest(original)
-        assertArrayEquals(latest, original.readBytes())
+        for (version in listOf(1, 2)) {
+            val old = requireNotNull(javaClass.classLoader!!.getResourceAsStream(
+                "bundled/forest-roam-icon-theme-v$version.json"
+            )).use { it.readBytes() }
+            handled.clear()
+            val original = temp.newFile().apply { writeBytes(old) }
+            installForest(original)
+            assertArrayEquals(latest, original.readBytes())
 
-        handled.clear()
-        val edited = old.copyOf().apply { this[lastIndex] = ' '.code.toByte() }
-        assertFalse(old.contentEquals(edited))
-        val customized = temp.newFile().apply { writeBytes(edited) }
-        installForest(customized)
-        assertArrayEquals(edited, customized.readBytes())
+            handled.clear()
+            val edited = old.copyOf().apply { this[lastIndex] = ' '.code.toByte() }
+            assertFalse(old.contentEquals(edited))
+            val customized = temp.newFile().apply { writeBytes(edited) }
+            installForest(customized)
+            assertArrayEquals(edited, customized.readBytes())
+        }
     }
 
     @Test fun aDeletedHandledThemeIsRecreated() {

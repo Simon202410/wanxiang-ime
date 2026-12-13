@@ -69,17 +69,20 @@ object BundledPresets {
     private val assetSizes = mapOf(
         "bundled/icon_themes/谷歌.json" to 68073,
         "bundled/icon_themes/林间手札.json" to 27911,
-        "bundled/icon_themes/苔色漫游.json" to 34997,
+        "bundled/icon_themes/苔色漫游.json" to 64793,
         "bundled/icon_themes/松影线稿.json" to 34656,
         "bundled/icon_themes/秋林拾色.json" to 28298
     )
 
-    // 森林系 v1 到 v2：只升级原版内容，保留字节数相同的用户修改。
+    // 森林系内置历史版本：允许跨版本升级，只替换字节完全一致的原版。
     private val assetPreviousBlobs = mapOf(
-        "bundled/icon_themes/林间手札.json" to "4b2791fa13aa24b403b2b9172e5221f509825609",
-        "bundled/icon_themes/苔色漫游.json" to "e89df16faede2941d06f874035909f8a8575ad7d",
-        "bundled/icon_themes/松影线稿.json" to "e1637781b0db63e0f350c27c2a8e0db51dd2279e",
-        "bundled/icon_themes/秋林拾色.json" to "bc625dcef547ed128822bdf99e11c36106a4239f"
+        "bundled/icon_themes/林间手札.json" to setOf("4b2791fa13aa24b403b2b9172e5221f509825609"),
+        "bundled/icon_themes/苔色漫游.json" to setOf(
+            "e89df16faede2941d06f874035909f8a8575ad7d",
+            "3b49b0db81501fac5f7d40116e1c09bcce1e16d4"
+        ),
+        "bundled/icon_themes/松影线稿.json" to setOf("e1637781b0db63e0f350c27c2a8e0db51dd2279e"),
+        "bundled/icon_themes/秋林拾色.json" to setOf("bc625dcef547ed128822bdf99e11c36106a4239f")
     )
 
     /**
@@ -222,14 +225,15 @@ object BundledPresets {
         // Existing legacy tags still protect files the user has edited, but a missing file
         // is always recreated: bundled presets should not depend on the user never deleting one.
         val missing = !dest.isFile
-        if (!missing && tag in handled && (updateTag in handled || previousSize == null ||
-                    dest.length() != previousSize.toLong())) return 0
-        // 内容有更新的内置资源（assetSizes 中登记了上一版字节数）：只有用户从未改过
-        // 本地文件（大小仍等于上一版内置内容）时才原位替换；否则保留用户版本。
-        if (previousSize != null && dest.exists() &&
-            (dest.length() != previousSize.toLong() ||
-                assetPreviousBlobs[assetPath]?.let { gitBlobSha(dest) != it } == true)
-        ) {
+        if (!missing && tag in handled && (updateTag in handled || previousSize == null)) return 0
+        // 有历史指纹的资源必须匹配原版内容；其余沿用旧的大小判定。
+        val matchesPrevious = if (!missing && previousSize != null) {
+            val oldBlobs = assetPreviousBlobs[assetPath]
+            if (oldBlobs != null) gitBlobSha(dest)?.let { it in oldBlobs } == true
+            else dest.length() == previousSize.toLong()
+        } else false
+        if (!missing && tag in handled && !matchesPrevious) return 0
+        if (previousSize != null && dest.exists() && !matchesPrevious) {
             mark(tag, updateTag)
             return 1
         }

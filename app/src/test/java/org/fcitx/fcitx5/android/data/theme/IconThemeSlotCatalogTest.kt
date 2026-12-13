@@ -2,6 +2,10 @@
 package org.fcitx.fcitx5.android.data.theme
 
 import com.caverock.androidsvg.SVG
+import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.input.keyboard.KeyDef
+import org.fcitx.fcitx5.android.input.keyboard.NumPadKey
+import org.fcitx.fcitx5.android.input.keyboard.SymbolKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,6 +15,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
 @RunWith(RobolectricTestRunner::class)
@@ -80,6 +85,60 @@ class IconThemeSlotCatalogTest {
                 assertTrue("$name/$slot is not supported by AndroidSVG", SVG.getFromString(svg) != null)
             }
             assertTrue("$name thumbnail is not supported by AndroidSVG", SVG.getFromString(thumbnail) != null)
+        }
+    }
+
+    @Test fun mossWalkHasDistinctGlyphsAndConsistentPunctuation() {
+        val dir = File("src/main/assets/bundled/icon_themes")
+            .takeIf { it.isDirectory } ?: File("app/src/main/assets/bundled/icon_themes")
+        fun icons(name: String) = Json.parseToJsonElement(File(dir, "$name.json").readText())
+            .jsonObject.getValue("icons").jsonObject
+        val moss = icons("苔色漫游")
+        val watercolor = icons("水彩")
+        for (slot in IconTheme.LETTER_SLOTS) {
+            val svg = moss.getValue(slot).jsonPrimitive.content
+            assertTrue("$slot must have an independent drawn glyph", svg != watercolor.getValue(slot).jsonPrimitive.content)
+            assertTrue("$slot must be vector geometry", "<text" !in svg && "<path" in svg)
+        }
+        for (slot in listOf("keys.comma", "keys.period", "keys.numpad.decimal", "keys.numpad.divide")) {
+            val svg = moss.getValue(slot).jsonPrimitive.content
+            assertTrue("$slot moss palette", "#437B53" in svg && "#A8CCA5" in svg)
+        }
+        assertEquals(7, moss.filterKeys { it.startsWith("keys.return.") }.values.toSet().size)
+    }
+
+    @Test fun punctuationAndNumericKeysExposeTheirThemeSlots() {
+        for (symbol in listOf("。", ".")) {
+            val def = SymbolKey(symbol)
+            assertEquals("keys.period", def.effectiveIconSlot)
+            assertTrue(def.appearance is KeyDef.Appearance.AltText)
+        }
+        for (digit in 0..9) {
+            val def = NumPadKey(digit.toString(), FcitxKeyMapping.FcitxKey_KP_0 + digit)
+            assertEquals("keys.numpad.$digit", def.effectiveIconSlot)
+            assertTrue(def.appearance is KeyDef.Appearance.AltText)
+        }
+        assertEquals("keys.numpad.at",
+            NumPadKey("@", FcitxKeyMapping.FcitxKey_at).effectiveIconSlot)
+        assertEquals("keys.numpad.decimal",
+            NumPadKey(".", FcitxKeyMapping.FcitxKey_KP_Decimal).effectiveIconSlot)
+        assertEquals(null, NumPadKey("分词", FcitxKeyMapping.FcitxKey_KP_1).effectiveIconSlot)
+    }
+
+    @Test fun builtinMainLayoutsBindTheirSymbolNumberAndSlashIcons() {
+        val file = File("src/main/assets/bundled/default_keyboard_layout.json")
+            .takeIf { it.isFile } ?: File("app/src/main/assets/bundled/default_keyboard_layout.json")
+        val layouts = Json.parseToJsonElement(file.readText()).jsonObject.getValue("default").jsonObject
+        for (name in listOf("default", "wanxiang_t9", "wanxiang_14key", "wanxiang_17key", "wanxiang_zrm_18keys")) {
+            val layout = layouts.getValue(name)
+            val rows = if (layout is kotlinx.serialization.json.JsonArray) layout
+            else layout.jsonObject.getValue("default").jsonArray
+            val keys = rows.flatMap { it.jsonArray }.map { it.jsonObject }
+            val expected = mapOf("符号" to "keys.symbols", "123" to "keys.numpad", "/" to "keys.numpad.divide")
+            for ((label, slot) in expected) {
+                val key = keys.single { it["label"]?.jsonPrimitive?.content == label }
+                assertEquals("$name/$label", slot, key["iconSlot"]?.jsonPrimitive?.content)
+            }
         }
     }
 
