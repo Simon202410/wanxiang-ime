@@ -67,7 +67,19 @@ object BundledPresets {
      * 资源则只在目标文件不存在时才写出。
      */
     private val assetSizes = mapOf(
-        "bundled/icon_themes/谷歌.json" to 68073
+        "bundled/icon_themes/谷歌.json" to 68073,
+        "bundled/icon_themes/林间手札.json" to 27911,
+        "bundled/icon_themes/苔色漫游.json" to 34997,
+        "bundled/icon_themes/松影线稿.json" to 34656,
+        "bundled/icon_themes/秋林拾色.json" to 28298
+    )
+
+    // 森林系 v1 到 v2：只升级原版内容，保留字节数相同的用户修改。
+    private val assetPreviousBlobs = mapOf(
+        "bundled/icon_themes/林间手札.json" to "4b2791fa13aa24b403b2b9172e5221f509825609",
+        "bundled/icon_themes/苔色漫游.json" to "e89df16faede2941d06f874035909f8a8575ad7d",
+        "bundled/icon_themes/松影线稿.json" to "e1637781b0db63e0f350c27c2a8e0db51dd2279e",
+        "bundled/icon_themes/秋林拾色.json" to "bc625dcef547ed128822bdf99e11c36106a4239f"
     )
 
     /**
@@ -214,7 +226,10 @@ object BundledPresets {
                     dest.length() != previousSize.toLong())) return 0
         // 内容有更新的内置资源（assetSizes 中登记了上一版字节数）：只有用户从未改过
         // 本地文件（大小仍等于上一版内置内容）时才原位替换；否则保留用户版本。
-        if (previousSize != null && dest.exists() && dest.length() != previousSize.toLong()) {
+        if (previousSize != null && dest.exists() &&
+            (dest.length() != previousSize.toLong() ||
+                assetPreviousBlobs[assetPath]?.let { gitBlobSha(dest) != it } == true)
+        ) {
             mark(tag, updateTag)
             return 1
         }

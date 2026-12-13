@@ -2,6 +2,7 @@
 package org.fcitx.fcitx5.android.data.theme
 
 import com.caverock.androidsvg.SVG
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,12 +60,23 @@ class IconThemeSlotCatalogTest {
             val thumbnail = root.getValue("thumbnail_svg").jsonPrimitive.content
             assertTrue("$name thumbnail missing", thumbnail.startsWith("<svg"))
             val icons = root.getValue("icons").jsonObject
-            assertTrue("$name should cover functional keyboard and toolbar slots", icons.size >= 70)
+            assertEquals("$name slot coverage", known, icons.keys)
+            assertEquals("$name letter glyphs", 26,
+                IconTheme.LETTER_SLOTS.map { icons.getValue(it).jsonPrimitive.content }.toSet().size)
+            val digits = ('0'..'9').map { icons.getValue("keys.numpad.$it").jsonPrimitive.content }
+            assertEquals("$name digit glyphs", 10, digits.toSet().size)
+            for (slot in listOf("keys.comma", "keys.period", "keys.numpad.decimal")) {
+                val svg = icons.getValue(slot).jsonPrimitive.content
+                assertTrue("$name/$slot should use unwrapped punctuation",
+                    "<circle" !in svg && "<rect" !in svg)
+            }
 
             for ((slot, value) in icons) {
                 assertTrue("$name has an unregistered slot: $slot", slot in known)
                 val svg = value.jsonPrimitive.content
                 assertTrue("$name/$slot is not inline SVG", svg.startsWith("<svg") && svg.endsWith("</svg>"))
+                assertTrue("$name/$slot should use the watercolor coordinate system",
+                    svg.contains("viewBox=\"0 0 66.4 66.4\""))
                 assertTrue("$name/$slot is not supported by AndroidSVG", SVG.getFromString(svg) != null)
             }
             assertTrue("$name thumbnail is not supported by AndroidSVG", SVG.getFromString(thumbnail) != null)
