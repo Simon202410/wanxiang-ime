@@ -4,9 +4,7 @@ package org.fcitx.fcitx5.android.data.theme
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.io.StringReader
-import javax.xml.parsers.DocumentBuilderFactory
-import org.xml.sax.InputSource
+import com.caverock.androidsvg.SVG
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -49,8 +47,6 @@ class IconThemeSlotCatalogTest {
             .takeIf { it.isDirectory } ?: File("app/src/main/assets/bundled/icon_themes")
         val names = listOf("林间手札.json", "苔色漫游.json", "松影线稿.json", "秋林拾色.json")
         val known = IconTheme.ALL_SLOTS.toSet()
-        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-
         for (name in names) {
             val file = File(dir, name)
             assertTrue("$name missing from bundled icon themes", file.isFile)
@@ -64,11 +60,9 @@ class IconThemeSlotCatalogTest {
                 assertTrue("$name has an unregistered slot: $slot", slot in known)
                 val svg = value.jsonPrimitive.content
                 assertTrue("$name/$slot is not inline SVG", svg.startsWith("<svg") && svg.endsWith("</svg>"))
-                val document = parser.parse(InputSource(StringReader(svg)))
-                assertTrue("$name/$slot has a non-SVG root", document.documentElement.tagName == "svg")
+                assertTrue("$name/$slot is not supported by AndroidSVG", SVG.getFromString(svg) != null)
             }
-            val thumbnailDocument = parser.parse(InputSource(StringReader(thumbnail)))
-            assertTrue("$name thumbnail has a non-SVG root", thumbnailDocument.documentElement.tagName == "svg")
+            assertTrue("$name thumbnail is not supported by AndroidSVG", SVG.getFromString(thumbnail) != null)
         }
     }
 
