@@ -7,6 +7,9 @@ import java.io.File
 import java.io.StringReader
 import javax.xml.parsers.DocumentBuilderFactory
 import org.xml.sax.InputSource
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class IconThemeSlotCatalogTest {
     private val iconSlotRegex = Regex("\"iconSlot\"\\s*:\\s*\"([^\"]+)\"")
@@ -50,21 +53,20 @@ class IconThemeSlotCatalogTest {
         for (name in names) {
             val file = File(dir, name)
             assertTrue("$name missing from bundled icon themes", file.isFile)
-            val root = org.json.JSONObject(file.readText())
-            assertTrue("$name thumbnail missing", root.getString("thumbnail_svg").startsWith("<svg"))
-            val icons = root.getJSONObject("icons")
-            assertTrue("$name should cover functional keyboard and toolbar slots", icons.length() >= 70)
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            val thumbnail = root.getValue("thumbnail_svg").jsonPrimitive.content
+            assertTrue("$name thumbnail missing", thumbnail.startsWith("<svg"))
+            val icons = root.getValue("icons").jsonObject
+            assertTrue("$name should cover functional keyboard and toolbar slots", icons.size >= 70)
 
-            val iterator = icons.keys()
-            while (iterator.hasNext()) {
-                val slot = iterator.next()
+            for ((slot, value) in icons) {
                 assertTrue("$name has an unregistered slot: $slot", slot in known)
-                val svg = icons.getString(slot)
+                val svg = value.jsonPrimitive.content
                 assertTrue("$name/$slot is not inline SVG", svg.startsWith("<svg") && svg.endsWith("</svg>"))
                 val document = parser.parse(InputSource(StringReader(svg)))
                 assertTrue("$name/$slot has a non-SVG root", document.documentElement.tagName == "svg")
             }
-            val thumbnailDocument = parser.parse(InputSource(StringReader(root.getString("thumbnail_svg"))))
+            val thumbnailDocument = parser.parse(InputSource(StringReader(thumbnail))
             assertTrue("$name thumbnail has a non-SVG root", thumbnailDocument.documentElement.tagName == "svg")
         }
     }
