@@ -226,11 +226,15 @@ class BundledPresetsUpgradeTest {
         assertTrue(icons.containsKey("keys.backspace"))
     }
 
-    @Test fun sixBundledIconThemesIncludeOriginalWatercolorAndClassicFallback() {
+    @Test fun bundledIconThemesAreRegisteredAndPreserveOriginalPresets() {
         val dir = File("src/main/assets/bundled")
         val registered = ReflectionHelpers.getField<List<String>>(BundledPresets, "iconThemeAssets")
-        val names = setOf("水彩.json", "经典.json", "谷歌.json", "无题.json", "长日将烬.json")
-        assertEquals(names, registered.toSet())
+        val required = setOf(
+            "水彩.json", "经典.json", "谷歌.json", "无题.json", "长日将烬.json",
+            "林间手札.json", "苔色漫游.json", "松影线稿.json", "秋林拾色.json"
+        )
+        val names = registered.toSet()
+        assertTrue("Missing bundled icon themes: ${required - names}", names.containsAll(required))
         assertEquals(names.size, registered.size)
         assertEquals(names, File(dir, "icon_themes").listFiles().orEmpty()
             .filter { it.isFile && it.extension == "json" }.map { it.name }.toSet())
