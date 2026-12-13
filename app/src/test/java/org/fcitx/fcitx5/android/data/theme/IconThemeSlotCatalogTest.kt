@@ -4,6 +4,9 @@ package org.fcitx.fcitx5.android.data.theme
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
 
 class IconThemeSlotCatalogTest {
     private val iconSlotRegex = Regex("\"iconSlot\"\\s*:\\s*\"([^\"]+)\"")
@@ -37,4 +40,33 @@ class IconThemeSlotCatalogTest {
             assertTrue(slot + " missing from ALL_SLOTS", slot in slots)
         }
     }
+    @Test fun bundledForestIconThemesUseRegisteredSlotsAndValidSvg() {
+        val dir = File("src/main/assets/bundled/icon_themes")
+            .takeIf { it.isDirectory } ?: File("app/src/main/assets/bundled/icon_themes")
+        val names = listOf("林间手札.json", "苔色漫游.json", "松影线稿.json", "秋林拾色.json")
+        val known = IconTheme.ALL_SLOTS.toSet()
+        val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+
+        for (name in names) {
+            val file = File(dir, name)
+            assertTrue("$name missing from bundled icon themes", file.isFile)
+            val root = org.json.JSONObject(file.readText())
+            assertTrue("$name thumbnail missing", root.getString("thumbnail_svg").startsWith("<svg"))
+            val icons = root.getJSONObject("icons")
+            assertTrue("$name should cover functional keyboard and toolbar slots", icons.length() >= 70)
+
+            val iterator = icons.keys()
+            while (iterator.hasNext()) {
+                val slot = iterator.next()
+                assertTrue("$name has an unregistered slot: $slot", slot in known)
+                val svg = icons.getString(slot)
+                assertTrue("$name/$slot is not inline SVG", svg.startsWith("<svg") && svg.endsWith("</svg>"))
+                val document = parser.parse(InputSource(StringReader(svg)))
+                assertTrue("$name/$slot has a non-SVG root", document.documentElement.tagName == "svg")
+            }
+            val thumbnailDocument = parser.parse(InputSource(StringReader(root.getString("thumbnail_svg"))))
+            assertTrue("$name thumbnail has a non-SVG root", thumbnailDocument.documentElement.tagName == "svg")
+        }
+    }
+
 }

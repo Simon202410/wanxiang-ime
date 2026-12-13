@@ -119,7 +119,11 @@ object BundledPresets {
         "经典.json",
         "谷歌.json",
         "无题.json",
-        "长日将烬.json"
+        "长日将烬.json",
+        "林间手札.json",
+        "苔色漫游.json",
+        "松影线稿.json",
+        "秋林拾色.json"
     )
 
     /**
