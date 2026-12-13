@@ -4,6 +4,8 @@ package org.fcitx.fcitx5.android.data.theme
 import com.caverock.androidsvg.SVG
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
 import org.fcitx.fcitx5.android.input.keyboard.KeyDef
+import org.fcitx.fcitx5.android.input.keyboard.LayoutSwitchKey
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.utils.LayoutJsonUtils
 import org.fcitx.fcitx5.android.input.keyboard.NumPadKey
 import org.fcitx.fcitx5.android.input.keyboard.SymbolKey
 import org.junit.Assert.assertEquals
@@ -137,9 +139,17 @@ class IconThemeSlotCatalogTest {
             val expected = mapOf("符号" to "keys.symbols", "123" to "keys.numpad", "/" to "keys.numpad.divide")
             for ((label, slot) in expected) {
                 val key = keys.single { it["label"]?.jsonPrimitive?.content == label }
-                assertEquals("$name/$label", slot, key["iconSlot"]?.jsonPrimitive?.content)
+                val def = requireNotNull(LayoutJsonUtils.createKeyDef(
+                    requireNotNull(LayoutJsonUtils.parseKeyJson(key))
+                ))
+                assertEquals("$name/$label", slot, def.effectiveIconSlot)
+                if (name == "wanxiang_t9" && label == "/") {
+                    assertEquals(null, requireNotNull(def.composeOverride).effectiveIconSlot)
+                }
             }
         }
+        assertEquals(null, LayoutSwitchKey("数字", "Number").effectiveIconSlot)
+        assertEquals(null, LayoutSwitchKey("符号", "Number").effectiveIconSlot)
     }
 
 }

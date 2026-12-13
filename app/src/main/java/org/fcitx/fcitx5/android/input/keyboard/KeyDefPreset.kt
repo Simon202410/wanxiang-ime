@@ -335,7 +335,11 @@ class LayoutSwitchKey(
         )
        )
     ),
-    iconSlot = iconSlot
+    iconSlot = iconSlot ?: when {
+        displayText == "符号" && to == PickerWindow.Key.Symbol.name -> "keys.symbols"
+        (displayText == "123" || displayText == "?123") && to == NumberKeyboard.Name -> "keys.numpad"
+        else -> null
+    }
 )
 
 class BackspaceKey(
@@ -835,7 +839,7 @@ class MacroKey(
     ),
     // 自定义布局里的 26 键常常写成 MacroKey 而不是 AlphabetKey，键面文字一样是 q/w/e；
     // 只给 AlphabetKey 挂图标的话，同一套主题在这些布局上就只有功能键有图标。
-    iconSlot = letterIconSlotOf(displayText?.takeIf { it.isNotEmpty() } ?: label, tap),
+    iconSlot = keyIconSlotOf(displayText?.takeIf { it.isNotEmpty() } ?: label, tap),
     sharedLetters = sharedLetters
 ) {
     internal companion object {
@@ -910,6 +914,13 @@ class MacroKey(
             "kp_space" to "Space",
             "kp_enter" to "Enter"
         )
+
+        private fun keyIconSlotOf(visibleText: String, tap: MacroAction): String? {
+            if (visibleText != "/") return letterIconSlotOf(visibleText, tap)
+            val step = tap.steps.singleOrNull() as? MacroStep.Tap ?: return null
+            val ref = step.keys.singleOrNull() as? KeyRef.Fcitx ?: return null
+            return "keys.numpad.divide".takeIf { keyDisplayText(ref.code) == "/" }
+        }
 
         /**
          * 宏键被当成字母键用时，沿用字母图标槽位。
