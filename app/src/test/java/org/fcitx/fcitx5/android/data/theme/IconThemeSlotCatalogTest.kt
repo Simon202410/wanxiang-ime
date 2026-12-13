@@ -43,6 +43,7 @@ class IconThemeSlotCatalogTest {
             assertTrue(slot + " missing from ALL_SLOTS", slot in slots)
         }
     }
+
     @Test fun bundledForestIconThemesUseRegisteredSlotsAndValidSvg() {
         val dir = File("src/main/assets/bundled/icon_themes")
             .takeIf { it.isDirectory } ?: File("app/src/main/assets/bundled/icon_themes")
@@ -66,7 +67,7 @@ class IconThemeSlotCatalogTest {
                 val document = parser.parse(InputSource(StringReader(svg)))
                 assertTrue("$name/$slot has a non-SVG root", document.documentElement.tagName == "svg")
             }
-            val thumbnailDocument = parser.parse(InputSource(StringReader(thumbnail))
+            val thumbnailDocument = parser.parse(InputSource(StringReader(thumbnail)))
             assertTrue("$name thumbnail has a non-SVG root", thumbnailDocument.documentElement.tagName == "svg")
         }
     }
