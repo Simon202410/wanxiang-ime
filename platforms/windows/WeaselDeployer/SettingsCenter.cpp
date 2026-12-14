@@ -39,7 +39,7 @@ constexpr UINT kStartUpgrade = WM_APP + 53;
 constexpr wchar_t kWindowClass[] = L"WanxiangSettingsCenter";
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
-enum class Page { Prepare, Deploy, Theme, Schemas, Input, Dictionaries, Data, About };
+enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, Data, About };
 enum class ButtonKind { Normal, Primary, Navigation, ThemeCard, Preview };
 
 struct SchemaChoice {
@@ -340,8 +340,10 @@ class SettingsCenter {
     wizard_ = !ready_;
     upgrade_ = ready_ && (installing_ || WanxiangDeploymentPending());
     LoadSchemas();
-    if (ready_)
+    if (ready_) {
       LoadThemes();
+      RefreshRuntime();
+    }
     page_ = !ready_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
     if (page_ == Page::Dictionaries)
       LoadDictionaries();
@@ -427,10 +429,10 @@ class SettingsCenter {
   int Px(int logical) const { return MulDiv(logical, dpi_, 96); }
   int Logical(int pixels) const { return MulDiv(pixels, 96, dpi_); }
   static constexpr int kNav = 166, kHeader = 58, kFooter = 66, kMargin = 24;
-  const std::array<Page, 6> nav_pages_ = {
-      Page::Theme, Page::Schemas, Page::Input, Page::Dictionaries, Page::Data, Page::About};
-  const std::array<const wchar_t*, 6> nav_titles_ = {
-      L"主题", L"输入方案", L"输入设置", L"词库管理", L"数据管理", L"关于"};
+  const std::array<Page, 5> nav_pages_ = {
+      Page::Theme, Page::Schemas, Page::Dictionaries, Page::Data, Page::About};
+  const std::array<const wchar_t*, 5> nav_titles_ = {
+      L"主题", L"输入方案", L"词库管理", L"数据管理", L"关于"};
 
   void Fonts() {
     if (font_) DeleteObject(font_);
@@ -527,7 +529,7 @@ class SettingsCenter {
     sync_ = Button(hwnd_, L"同步", ButtonKind::Normal, [this] { Sync(); });
     deploy_ = Button(hwnd_, L"部署", ButtonKind::Primary, [this] {
       if (page_ == Page::Schemas)
-        StartDeploy(Page::Schemas, SchemaDirty());
+        SaveRuntime([this] { StartDeploy(Page::Schemas, SchemaDirty()); });
       else if (DiscardChanges())
         StartDeploy(page_, false);
     });
@@ -596,7 +598,6 @@ class SettingsCenter {
       case Page::Schemas: BuildSchemas(width, y); break;
       case Page::Deploy: BuildDeploy(width, y); break;
       case Page::Theme: BuildThemes(width, y); break;
-      case Page::Input: BuildInput(width, y); break;
       case Page::Dictionaries: BuildDictionaries(width, y); break;
       case Page::Data: BuildData(width, y); break;
       case Page::About: BuildAbout(width, y); break;
@@ -617,10 +618,10 @@ class SettingsCenter {
   }
 
   void UpdateChrome() {
-    static constexpr std::array<Page, 5> steps = {
-        Page::Prepare, Page::Deploy, Page::Theme, Page::Schemas, Page::Input};
-    static constexpr std::array<const wchar_t*, 5> step_names = {
-        L"1  准备方案", L"2  部署", L"3  主题", L"4  输入方案", L"5  输入设置"};
+    static constexpr std::array<Page, 4> steps = {
+        Page::Prepare, Page::Deploy, Page::Theme, Page::Schemas};
+    static constexpr std::array<const wchar_t*, 4> step_names = {
+        L"1  准备方案", L"2  部署", L"3  主题", L"4  输入方案"};
     for (size_t i = 0; i < nav_.size(); ++i) {
       const bool show = !wizard_ || i < steps.size();
       if (show) {
@@ -645,7 +646,7 @@ class SettingsCenter {
     } else if (page_ == Page::Deploy) {
       primary = busy_ ? L"部署中…" : L"重试部署";
     } else if (wizard_) {
-      primary = page_ == Page::Input ? L"完成" : L"下一步";
+      primary = page_ == Page::Schemas ? (SchemaDirty() ? L"部署" : L"完成") : L"下一步";
       if (page_ == Page::Schemas) enabled = enabled && !selected_.empty();
     } else {
       enabled = enabled && CurrentDirty() &&
@@ -694,8 +695,8 @@ class SettingsCenter {
   }
   bool CurrentDirty() const {
     if (page_ == Page::Theme) return ThemeDirty();
-    if (page_ == Page::Schemas || page_ == Page::Prepare) return SchemaDirty();
-    if (page_ == Page::Input) return RuntimeDirty();
+    if (page_ == Page::Schemas) return SchemaDirty() || RuntimeDirty();
+    if (page_ == Page::Prepare) return SchemaDirty();
     return false;
   }
   bool DiscardChanges() {
@@ -706,7 +707,7 @@ class SettingsCenter {
       return false;
     if (page_ == Page::Theme) themes_selected_ = themes_original_;
     if (page_ == Page::Schemas || page_ == Page::Prepare) selected_ = original_selection_;
-    if (page_ == Page::Input)
+    if (page_ == Page::Schemas)
       for (auto& schema : runtime_)
         for (auto& group : schema.second.groups)
           for (auto& value : group.values) value.selected = value.original;
@@ -750,17 +751,21 @@ class SettingsCenter {
         selected_.push_back(schema.id);
       original_selection_ = selected_;
     }
-    if (std::none_of(compiled_.begin(), compiled_.end(), [&](const auto& s) {
-          return s.id == input_schema_;
-        }))
-      input_schema_ = compiled_.empty() ? "" : compiled_.front().id;
+    for (auto it = expanded_schemas_.begin(); it != expanded_schemas_.end();) {
+      if (std::none_of(compiled_.begin(), compiled_.end(), [&](const auto& schema) {
+            return schema.id == *it;
+          }))
+        it = expanded_schemas_.erase(it);
+      else
+        ++it;
+    }
   }
 
   void BuildSchemas(int width, int& y) {
     Heading(page_ == Page::Prepare ? L"准备输入方案" : L"输入方案",
         page_ == Page::Prepare
             ? L"使用内置万象，或导入自己的方案。部署成功后即可设置主题与输入方式。"
-            : L"勾选启用的方案，设置首选顺序。改变方案列表后需要部署。",
+            : L"勾选启用的方案，展开各方案设置输入类型、辅助码等。仅方案列表变更需要部署。",
         width, y);
     int x = kMargin;
     const bool builtin = std::any_of(schemas_.begin(), schemas_.end(),
@@ -812,8 +817,24 @@ class SettingsCenter {
           BuildPage();
         });
       }
+      const bool deployed = std::any_of(compiled_.begin(), compiled_.end(),
+          [&](const auto& item) { return item.id == schema.id; });
       Label(u8tow(schema.id), x + 24, y + 30, width - 32, 22, false, true);
       y += 58;
+      if (page_ != Page::Schemas || !checked) continue;
+      if (!deployed) {
+        Label(L"部署后可设置此方案的运行时选项。", x + 24, y, width - 24, 28, false, true);
+        y += 36;
+        continue;
+      }
+      const bool expanded = expanded_schemas_.count(schema.id) != 0;
+      PageButton(expanded ? L"收起方案设置" : L"展开方案设置", x + 24, y, 142, 30,
+          [this, id = schema.id] {
+            if (!expanded_schemas_.erase(id)) expanded_schemas_.insert(id);
+            BuildPage();
+          });
+      y += 40;
+      if (expanded) BuildRuntime(schema.id, x + 24, width - 24, y);
     }
   }
 
@@ -922,9 +943,9 @@ class SettingsCenter {
         BuildPage();
         return;
       }
-      // Drop all snapshots only at the completed deployment boundary.
-      runtime_.clear();
+      // Refresh compiled declarations only after successful deployment.
       LoadSchemas();
+      RefreshRuntime();
       LoadThemes();
       status_ = L"部署完成";
       upgrade_ = false;
@@ -1077,6 +1098,19 @@ class SettingsCenter {
         !RIME_API_AVAILABLE(api, free_string_list) ||
         !RIME_API_AVAILABLE(api, free_setting_values))
       return runtime_.emplace(schema, std::move(entry)).first->second;
+    // Pin ConfigData during the entire batch, just as the Android bridge does.
+    // EVO's component otherwise keeps only weak references to parsed configs.
+    struct ConfigPin {
+      RimeApi* api;
+      RimeConfig config = {};
+      ~ConfigPin() { if (config.ptr) api->config_close(&config); }
+    };
+    ConfigPin schema_config{api};
+    ConfigPin user_config{api};
+    if (RIME_API_AVAILABLE(api, schema_open))
+      api->schema_open(schema.c_str(), &schema_config.config);
+    if (RIME_API_AVAILABLE(api, user_config_open))
+      api->user_config_open("user", &user_config.config);
     RimeStringList groups = {};
     if (!api->get_settings(schema.c_str(), &groups))
       return runtime_.emplace(schema, std::move(entry)).first->second;
@@ -1121,35 +1155,18 @@ class SettingsCenter {
     return runtime_.emplace(schema, std::move(entry)).first->second;
   }
 
-  void BuildInput(int width, int& y) {
-    Heading(L"输入设置", L"设置内容由当前已部署方案声明；不需要修改方案文件。", width, y);
-    if (compiled_.empty()) {
-      Label(L"没有已成功部署的输入方案。", kMargin, y, width, 32);
-      y += 44;
-      return;
-    }
-    std::vector<std::wstring> names;
-    int selected = 0;
-    for (size_t i = 0; i < compiled_.size(); ++i) {
-      names.push_back(compiled_[i].name);
-      if (compiled_[i].id == input_schema_) selected = static_cast<int>(i);
-    }
-    input_schema_ = compiled_[selected].id;
-    Label(L"当前方案", kMargin, y + 4, 110, 28);
-    Combo(names, selected, kMargin + 120, y, width - 120, true, [this](int i) {
-      if (i >= 0 && static_cast<size_t>(i) < compiled_.size()) {
-        input_schema_ = compiled_[i].id;
-        scroll_ = 0;
-        BuildPage();
-      }
-    });
-    y += 54;
-    const std::string schema = input_schema_;
+  void RefreshRuntime() {
+    runtime_.clear();
+    for (const auto& schema : compiled_)
+      Runtime(schema.id);
+  }
+
+  void BuildRuntime(const std::string& schema, int x, int width, int& y) {
     auto& data = Runtime(schema);
     if (!data.loaded) {
-      Label(L"无法读取方案运行时设置。请重新部署或重试。", kMargin, y, width, 36);
+      Label(L"无法读取方案运行时设置。请重新部署或重试。", x, y, width, 36);
       y += 42;
-      PageButton(L"重试读取", kMargin, y, 110, 34, [this, schema] {
+      PageButton(L"重试读取", x, y, 110, 34, [this, schema] {
         runtime_.erase(schema);
         BuildPage();
       });
@@ -1157,24 +1174,24 @@ class SettingsCenter {
       return;
     }
     if (data.groups.empty()) {
-      Label(L"此方案未声明运行时设置。", kMargin, y, width, 36);
+      Label(L"此方案未声明运行时设置。", x, y, width, 36);
       y += 48;
     }
     for (size_t i = 0; i < data.groups.size(); ++i) {
       auto& group = data.groups[i];
       Label(group.label + (group.fixed ? L"（方案固定）" : L""),
-            kMargin, y, width, 26);
+            x, y, width, 26);
       y += 30;
       if (group.mode == kRimeSettingMultiple) {
         const int cols = width >= 480 ? 2 : 1;
         const int cell_width = width / cols;
         for (size_t j = 0; j < group.values.size(); ++j) {
-          Checkbox(group.values[j].label, kMargin + static_cast<int>(j % cols) * cell_width,
+          Checkbox(group.values[j].label, x + static_cast<int>(j % cols) * cell_width,
               y + static_cast<int>(j / cols) * 30, cell_width - 6,
               group.values[j].selected, !group.fixed,
               [this, schema, i, j](bool checked) {
                 runtime_.at(schema).groups[i].values[j].selected = checked;
-                UpdateChrome();
+                SaveRuntime([] {});
               });
         }
         y += static_cast<int>((group.values.size() + cols - 1) / cols) * 30 + 12;
@@ -1182,11 +1199,11 @@ class SettingsCenter {
         auto on = std::find_if(group.values.begin(), group.values.end(),
                                [](const auto& v) { return v.value == "true"; });
         if (on != group.values.end()) {
-          Checkbox(on->label, kMargin, y, width, on->selected, !group.fixed,
+          Checkbox(on->label, x, y, width, on->selected, !group.fixed,
               [this, schema, i](bool checked) {
                 for (auto& v : runtime_.at(schema).groups[i].values)
                   v.selected = v.value == (checked ? "true" : "false");
-                UpdateChrome();
+                SaveRuntime([] {});
               });
           y += 42;
         }
@@ -1197,13 +1214,13 @@ class SettingsCenter {
           labels.push_back(group.values[j].label);
           if (group.values[j].selected) index = static_cast<int>(j);
         }
-        Combo(labels, index, kMargin, y, (std::min)(width, 390), !group.fixed,
+        Combo(labels, index, x, y, (std::min)(width, 390), !group.fixed,
               [this, schema, i](int selected) {
                 if (selected < 0) return;
                 auto& values = runtime_.at(schema).groups[i].values;
                 for (size_t j = 0; j < values.size(); ++j)
                   values[j].selected = j == static_cast<size_t>(selected);
-                UpdateChrome();
+                SaveRuntime([] {});
               });
         y += 42;
       }
@@ -1253,7 +1270,13 @@ class SettingsCenter {
       });
     }, [this, then = std::move(then)](bool ok) {
       // Read back the effective values, including partial success on failure.
-      runtime_.clear();
+      if (ok) {
+        for (auto& schema : runtime_)
+          for (auto& group : schema.second.groups)
+            for (auto& value : group.values) value.original = value.selected;
+      } else {
+        RefreshRuntime();
+      }
       status_ = ok ? L"输入设置已应用" : L"部分输入设置未能保存，请核对后重试";
       BuildPage();
       if (ok) then();
@@ -1275,6 +1298,8 @@ class SettingsCenter {
 
   void BuildDictionaries(int width, int& y) {
     Heading(L"词库管理", L"管理用户词典的备份、恢复、导出和导入。", width, y);
+    Label(L"用户词管理", kMargin, y, width, 28);
+    y += 36;
     if (dictionaries_.empty()) {
       Label(L"暂无用户词典。可以先恢复已有的词典快照。", kMargin, y, width, 38);
       y += 46;
@@ -1377,7 +1402,6 @@ class SettingsCenter {
            [this](bool ok) {
              status_ = ok ? L"同步完成" : L"同步失败，请查看日志";
              if (page_ == Page::Dictionaries) LoadDictionaries();
-             runtime_.clear();
              BuildPage();
            });
   }
@@ -1390,12 +1414,11 @@ class SettingsCenter {
       case Page::Theme:
         SaveThemes([this] { if (wizard_) ChangePage(Page::Schemas); }); break;
       case Page::Schemas:
-        if (SchemaDirty())
-          StartDeploy(wizard_ ? Page::Input : Page::Schemas, true);
-        else if (wizard_) ChangePage(Page::Input);
-        break;
-      case Page::Input:
         SaveRuntime([this] {
+          if (SchemaDirty()) {
+            StartDeploy(Page::Schemas, true);
+            return;
+          }
           if (wizard_) {
             wizard_ = false;
             status_ = L"首次设置完成";
@@ -1655,7 +1678,7 @@ class SettingsCenter {
   std::wstring status_;
   HWND hwnd_ = nullptr, page_hwnd_ = nullptr, sync_ = nullptr, deploy_ = nullptr,
        primary_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
-  std::array<HWND, 6> nav_{};
+  std::array<HWND, 5> nav_{};
   HFONT font_ = nullptr, small_ = nullptr, title_ = nullptr;
   HBRUSH white_ = nullptr;
   std::vector<ChildLayout> children_;
@@ -1666,7 +1689,7 @@ class SettingsCenter {
   std::vector<ThemeChoice> themes_;
   std::array<std::string, 2> themes_selected_, themes_original_;
   std::map<std::string, RuntimePage> runtime_;
-  std::string input_schema_;
+  std::set<std::string> expanded_schemas_;
   std::vector<std::wstring> dictionaries_;
   std::wstring dictionary_;
   std::thread worker_;
