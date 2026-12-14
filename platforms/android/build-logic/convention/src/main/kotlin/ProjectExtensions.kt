@@ -41,8 +41,11 @@ val Project.ndkVersion
 val Project.buildToolsVersion
     get() = ep("BUILD_TOOLS_VERSION", "buildTools") { Versions.defaultBuildTools }
 
-val Project.buildVersionName
-    get() = Versions.baseVersionName
+// The Android Gradle root is platforms/android, not the included build-logic root.
+val Project.buildVersionName: String
+    get() = Versions.parseVersionName(
+        providers.fileContents(rootProject.layout.projectDirectory.file("../../version.txt")).asText.get()
+    )
 
 val Project.buildCommitHash
     get() = ep("BUILD_COMMIT_HASH", "buildCommitHash") {

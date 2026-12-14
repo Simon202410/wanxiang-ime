@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Validate the release tag and Android upgrade order against Versions.kt."""
+"""Validate the unified product version and Android upgrade order."""
 import argparse
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 VERSION_FILE = "build-logic/convention/src/main/kotlin/Versions.kt"
 VERSION_RE = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 TAG_RE = re.compile("v(" + VERSION_RE + ")")
 
 
-def read_version(source):
+def read_legacy_version(source):
     names = re.findall(r'^\s*const val baseVersionName\s*=\s*"([^"]+)"(?:[ \t]*//[^\n]*)?[ \t]*$', source, re.M)
     codes = re.findall(r'^\s*const val baseVersionCode\s*=\s*([0-9]+)\s*$', source, re.M)
     if len(names) != 1 or not re.fullmatch(VERSION_RE, names[0]):
@@ -28,10 +29,20 @@ def read_version(source):
 
 
 def rolling_code(version):
+    if not re.fullmatch(VERSION_RE, version):
+        raise ValueError(f"Invalid product version: {version}")
     major, minor, patch = version_tuple(version)
     if not (0 <= major <= 209 and 0 <= minor <= 999 and 0 <= patch <= 999):
         raise ValueError("Version exceeds rolling versionCode bounds (209.999.999)")
-    return major * 1_000_000 + minor * 1_000 + patch
+    code = major * 1_000_000 + minor * 1_000 + patch
+    if not 1 <= code <= 209_999_999:
+        raise ValueError("baseVersionCode is outside Android limits")
+    return code
+
+
+def read_product_version(source):
+    version = source.strip()
+    return version, rolling_code(version)
 
 
 def version_tuple(version):
@@ -41,7 +52,7 @@ def version_tuple(version):
 def validate_release(current, tag, previous):
     version, code = current
     if tag != "v" + version:
-        raise ValueError(f"Release tag {tag} does not match Versions.kt (expected v{version})")
+        raise ValueError(f"Release tag {tag} does not match version.txt (expected v{version})")
     for old_tag, (old_version, old_code) in previous:
         if old_tag != "v" + old_version:
             raise ValueError(f"Previous release {old_tag} has inconsistent version metadata")
@@ -52,7 +63,30 @@ def validate_release(current, tag, previous):
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+    return subprocess.check_output(["git", *args], cwd=REPO_ROOT, text=True).strip()
+
+
+def git_show_optional(tag, path):
+    result = subprocess.run(
+        ["git", "show", f"refs/tags/{tag}:{path}"], cwd=REPO_ROOT,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def historical_version(tag):
+    unified = git_show_optional(tag, "version.txt")
+    # Preserve the actual historical versionCode for releases before the migration.
+    for path in (f"platforms/android/{VERSION_FILE}", VERSION_FILE):
+        source = git_show_optional(tag, path)
+        if source is not None and re.search(r"^\s*const val baseVersionName\s*=", source, re.M):
+            legacy = read_legacy_version(source)
+            if unified is not None and unified.strip() != legacy[0]:
+                raise ValueError(f"Previous release {tag} has inconsistent version metadata")
+            return legacy
+    if unified is None:
+        raise ValueError(f"Previous release {tag} has no readable version metadata")
+    return read_product_version(unified)
 
 
 def main():
@@ -60,22 +94,13 @@ def main():
     parser.add_argument("--tag", help="Release tag; omit for a manual build")
     args = parser.parse_args()
     try:
-        current = read_version(Path(VERSION_FILE).read_text(encoding="utf-8"))
-        unified = Path("../../version.txt")
-        if unified.exists() and unified.read_text(encoding="utf-8").strip() != current[0]:
-            raise ValueError("Root version.txt differs from Android version")
+        current = read_product_version((REPO_ROOT / "version.txt").read_text(encoding="utf-8"))
         if args.tag:
             previous = []
             for tag in git("tag", "--merged", "HEAD").splitlines():
                 if tag == args.tag or not TAG_RE.fullmatch(tag):
                     continue
-                # Tags before the monorepo migration had Android at repository root.
-                historical = f"platforms/android/{VERSION_FILE}"
-                try:
-                    source = git("show", f"refs/tags/{tag}:{historical}")
-                except subprocess.CalledProcessError:
-                    source = git("show", f"refs/tags/{tag}:{VERSION_FILE}")
-                previous.append((tag, read_version(source)))
+                previous.append((tag, historical_version(tag)))
             validate_release(current, args.tag, previous)
         print(f"value={current[0]}")
         print(f"code={current[1]}")

@@ -16,22 +16,28 @@ object Versions {
     const val defaultNDK = "28.0.13004108"
     const val defaultBuildTools = "36.1.0"
 
-    // Release Please updates this together with the repository's version.txt.
-    const val baseVersionName = "0.1.22" // x-release-please-version
+    private val versionPattern = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)")
 
-    // Preserve Android's per-ABI suffix and monotonic upgrades, including manual
-    // major/minor releases. Old 0.1.22 had base code 30; the new mapping is higher.
-    val baseVersionCode: Int = baseVersionName.split('.').map(String::toInt).let { parts ->
-        require(parts.size == 3 && parts[0] in 0..209 && parts[1] in 0..999 && parts[2] in 0..999)
-        (parts[0] * 1_000_000 + parts[1] * 1_000 + parts[2]).also {
-            require(it in 1..209_999_999)
+    fun parseVersionName(source: String): String = source.trim().also {
+        calculateBaseVersionCode(it)
+    }
+
+    // Keep the rolling versionCode mapping and per-ABI suffix stable across releases.
+    fun calculateBaseVersionCode(versionName: String): Int {
+        require(versionPattern.matches(versionName)) { "Invalid version.txt: $versionName" }
+        val (major, minor, patch) = versionName.split('.').map(String::toInt)
+        require(major in 0..209 && minor in 0..999 && patch in 0..999) {
+            "Version exceeds Android versionCode bounds: $versionName"
+        }
+        return (major * 1_000_000 + minor * 1_000 + patch).also {
+            require(it in 1..209_999_999) { "Invalid Android base versionCode: $it" }
         }
     }
 
     val supportedABIs = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
     const val fallbackABI = "arm64-v8a"
 
-    fun calculateVersionCode(abi: String = fallbackABI): Int {
+    fun calculateVersionCode(versionName: String, abi: String = fallbackABI): Int {
         val abiId = when (abi) {
             "armeabi-v7a" -> 1
             "arm64-v8a" -> 2
@@ -39,6 +45,6 @@ object Versions {
             "x86_64" -> 4
             else -> 0
         }
-        return baseVersionCode * 10 + abiId
+        return calculateBaseVersionCode(versionName) * 10 + abiId
     }
 }

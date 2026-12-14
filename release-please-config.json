@@ -9,9 +9,6 @@
   "packages": {
     ".": {
       "component": "wanxiang-ime",
-      "extra-files": [
-        "platforms/android/build-logic/convention/src/main/kotlin/Versions.kt"
-      ],
       "changelog-sections": [
         {
           "type": "feat",

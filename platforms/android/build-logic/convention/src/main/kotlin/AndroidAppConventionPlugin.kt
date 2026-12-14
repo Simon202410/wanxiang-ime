@@ -24,11 +24,12 @@ class AndroidAppConventionPlugin : AndroidBaseConventionPlugin() {
 
         super.apply(target)
 
+        val productVersion = target.buildVersionName
         target.extensions.configure<ApplicationExtension> {
             defaultConfig {
                 targetSdk = Versions.targetSdk
-                versionCode = Versions.calculateVersionCode()
-                versionName = target.buildVersionName
+                versionCode = Versions.calculateVersionCode(productVersion)
+                versionName = productVersion
             }
             buildTypes {
                 release {

@@ -14,7 +14,6 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 PLATFORMS = ("android", "windows")
-VERSIONS = "platforms/android/build-logic/convention/src/main/kotlin/Versions.kt"
 LOCK = "shared/manifests/windows-evo-sdk.json"
 COMMON = {"platforms/android/tools/bundle-wanxiang-scheme.py",
           "platforms/android/native/wanxiang-scheme.json"}
@@ -82,12 +81,6 @@ def affected(path):
     return set()
 
 
-def normalize_version(source):
-    # A release-only version bump must not trigger an Android update reminder.
-    return re.sub(r'(?m)(const val baseVersionName\s*=\s*")[^"]+(")',
-                  r'\g<1>RELEASE\2', source)
-
-
 def fingerprints(target, lock):
     common = sources(lock)
     items = {p: [json.dumps(common, sort_keys=True)] for p in PLATFORMS}
@@ -98,9 +91,6 @@ def fingerprints(target, lock):
         platforms = affected(path)
         if not platforms:
             continue
-        if path == VERSIONS:
-            normalized = normalize_version(run("git", "show", f"{target}:{path}"))
-            meta = hashlib.sha256(normalized.encode()).hexdigest()
         for platform in platforms:
             items[platform].append(path + "\0" + meta)
     return {p: hashlib.sha256("\n".join(sorted(entries)).encode()).hexdigest()
@@ -159,7 +149,7 @@ def notes(repository, tag, target, previous_tag, manifest):
     for row in run("git", "log", "--no-merges", "--format=%H%x09%s", "--max-count=120", revision).splitlines():
         commit, _, subject = row.partition("\t")
         files = run("git", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", commit).splitlines()
-        if not files or all(f in {VERSIONS, "version.txt", "CHANGELOG.md", ".release-please-manifest.json"} for f in files):
+        if not files or all(f in {"version.txt", "CHANGELOG.md", ".release-please-manifest.json"} for f in files):
             continue
         platforms = set().union(*(affected(f) for f in files))
         if LOCK in files:

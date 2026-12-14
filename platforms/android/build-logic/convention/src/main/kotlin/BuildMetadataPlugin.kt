@@ -10,6 +10,8 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import org.gradle.kotlin.dsl.configure
@@ -47,6 +49,7 @@ class BuildMetadataPlugin : Plugin<Project> {
                             val suffix = if (it == ":app") "" else it.replace(':', '.')
                             "build-metadata${suffix}.json"
                         }
+                        versionName.set(target.buildVersionName)
                         outputFile.set(packageTask.outputDirectory.file(fileName))
                     }.also {
                         target.tasks.getByName("assemble${variantName}").dependsOn(it)
@@ -64,13 +67,16 @@ class BuildMetadataPlugin : Plugin<Project> {
             val timestamp: String
         )
 
+        @get:Input
+        abstract val versionName: Property<String>
+
         @get:OutputFile
         abstract val outputFile: RegularFileProperty
 
         @TaskAction
         fun execute() {
             with(project) {
-                val metadata = BuildMetadata(buildVersionName, buildCommitHash, buildTimestamp)
+                val metadata = BuildMetadata(this@BuildMetadataTask.versionName.get(), buildCommitHash, buildTimestamp)
                 outputFile.get().asFile.writeText(json.encodeToString(metadata))
             }
         }

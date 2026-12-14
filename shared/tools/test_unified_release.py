@@ -29,8 +29,7 @@ class UnifiedReleaseTest(unittest.TestCase):
         self.assertEqual(release.affected("CHANGELOG.md"), set())
         self.assertEqual(release.affected("platforms/windows/WeaselTSF/Composition.cpp"), {"windows"})
         self.assertEqual(release.affected("platforms/android/tools/bundle-wanxiang-scheme.py"), {"android", "windows"})
-        self.assertEqual(release.normalize_version('const val baseVersionName = "0.1.23" // x-release-please-version'),
-                         release.normalize_version('const val baseVersionName = "0.2.0" // x-release-please-version'))
+        self.assertEqual(release.affected("platforms/android/build-logic/convention/src/main/kotlin/Versions.kt"), {"android"})
 
     def test_first_unified_release_marks_both_platforms(self):
         result = release.change_status("0.1.23", {"android": "a"*64, "windows": "b"*64})
@@ -49,3 +48,17 @@ class UnifiedReleaseTest(unittest.TestCase):
             lock["lua_commit"] = "5"*40
             after = release.fingerprints("HEAD", lock)
         self.assertTrue(all(before[p] != after[p] for p in release.PLATFORMS))
+
+    def test_version_only_tree_change_keeps_platform_fingerprints(self):
+        lock = {
+            "repository": "amzxyz/librime-evo", "commit": "1"*40,
+            "lua_repository": "amzxyz/librime-evo-lua", "lua_commit": "2"*40,
+            "octagram_repository": "amzxyz/librime-evo-octagram", "octagram_commit": "3"*40,
+            "scheme": {"repository": "amzxyz/rime-wanxiang",
+                       "ref": "rime-wanxiang-for-librime-evo", "commit": "4"*40},
+        }
+        common = "100644 blob " + "5"*40 + "\tplatforms/android/app/build.gradle.kts\0"
+        with patch.object(release, "run", return_value=common + "100644 blob " + "6"*40 + "\tversion.txt\0"):
+            before = release.fingerprints("HEAD", lock)
+        with patch.object(release, "run", return_value=common + "100644 blob " + "7"*40 + "\tversion.txt\0"):
+            self.assertEqual(before, release.fingerprints("HEAD", lock))
