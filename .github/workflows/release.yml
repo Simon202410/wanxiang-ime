@@ -1,4 +1,4 @@
-name: Wanxiang Unified Release
+name: "正式发行｜版本 PR 与双端统一发布"
 
 on:
   push:

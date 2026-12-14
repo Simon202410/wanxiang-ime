@@ -1,4 +1,4 @@
-name: Wanxiang Android Release Build
+name: "正式版构建｜Android APK 签名打包"
 
 on:
   workflow_call:

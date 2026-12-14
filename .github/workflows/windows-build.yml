@@ -1,4 +1,4 @@
-name: Wanxiang Windows Installer
+name: "Windows 安装包｜dev 开发测试与正式版共用"
 on:
   push:
     branches: [dev]

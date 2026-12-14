@@ -1,4 +1,4 @@
-name: Wanxiang Debug APK
+name: "开发测试｜Android APK 打包（dev / PR）"
 on:
   push:
     branches: [dev]
