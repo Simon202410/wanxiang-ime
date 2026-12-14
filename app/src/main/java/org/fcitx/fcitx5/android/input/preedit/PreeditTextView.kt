@@ -22,7 +22,7 @@ internal class PreeditUnderlineSpan
 
 /** Only the IME's own preedit views use this decoration; client composing text is unchanged. */
 internal class PreeditTextView(context: Context) : TextView(context) {
-    private val underlineGap = resources.displayMetrics.density
+    private val underlineGap = resources.displayMetrics.density * 0.5f
     private val underlineThickness = resources.displayMetrics.density
     private val underlineSpace = ceil(underlineGap + underlineThickness).toInt() + 1
     private val underlinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
