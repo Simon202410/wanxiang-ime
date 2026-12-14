@@ -1,6 +1,3 @@
 [submodule "native/rime-prelude"]
 	path = platforms/android/native/rime-prelude
 	url = https://github.com/rime/rime-prelude.git
-[submodule "windows-plum"]
-	path = platforms/windows/plum
-	url = https://github.com/rime/plum.git

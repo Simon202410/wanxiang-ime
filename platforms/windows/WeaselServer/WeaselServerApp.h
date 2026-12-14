@@ -9,7 +9,6 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <winsparkle.h>
 
 #include "WeaselTrayIcon.h"
 
@@ -18,7 +17,7 @@ namespace fs = std::filesystem;
 class WeaselServerApp {
  public:
   static bool execute(const fs::path& cmd, const std::wstring& args) {
-    const int show = cmd.filename().wstring() == L"WeaselDeployer.exe"
+    const int show = cmd.filename().wstring() == L"WanxiangDeployer.exe"
                          ? SW_HIDE
                          : SW_SHOWNORMAL;
     return (uintptr_t)ShellExecuteW(NULL, NULL, cmd.c_str(), args.c_str(), NULL,
@@ -37,19 +36,7 @@ class WeaselServerApp {
   }
 
   static bool check_update() {
-    // when checked manually, show testing versions too
-    std::string feed_url = GetCustomResource("ManualUpdateFeedURL", "APPCAST");
-    std::wstring channel{};
-    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
-                                 L"UpdateChannel", channel);
-    if (!ret && channel == L"testing") {
-      feed_url = GetCustomResource("TestingManualUpdateFeedURL", "APPCAST");
-    }
-    if (!feed_url.empty()) {
-      win_sparkle_set_appcast_url(feed_url.c_str());
-    }
-    win_sparkle_check_update_with_ui();
-    return true;
+    return open(L"https://github.com/amzxyz/wanxiang-ime/releases");
   }
 
   static fs::path install_dir() {

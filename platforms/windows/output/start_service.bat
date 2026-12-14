@@ -1,2 +1,3 @@
-cd "%~dp0"
-start "" WeaselServer.exe
+@echo off
+cd /d "%~dp0"
+start "" "%~dp0WanxiangServer.exe"

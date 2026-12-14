@@ -34,14 +34,10 @@ static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
   }
 }
 
-static LPCWSTR GetWeaselRegName() {
-  LPCWSTR WEASEL_REG_NAME_;
-  if (is_wow64())
-    WEASEL_REG_NAME_ = L"Software\\WOW6432Node\\Rime\\Weasel";
-  else
-    WEASEL_REG_NAME_ = L"Software\\Rime\\Weasel";
-
-  return WEASEL_REG_NAME_;
+// Setup is a Win32 application; both TSF architectures read that registry view.
+static LONG ReadWanxiangRoot(std::wstring& dir) {
+  return RegGetStringValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"WanxiangRoot",
+                           dir, KEY_WOW64_32KEY);
 }
 
 static bool open(const std::wstring& path) {
@@ -105,7 +101,7 @@ STDMETHODIMP CLangBarItemButton::GetInfo(TF_LANGBARITEMINFO* pInfo) {
   pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU |
                    TF_LBI_STYLE_SHOWNINTRAY;
   pInfo->ulSort = 1;
-  lstrcpyW(pInfo->szDescription, L"WeaselTSF Button");
+  lstrcpyW(pInfo->szDescription, L"Wanxiang Pinyin");
   return S_OK;
 }
 
@@ -221,7 +217,7 @@ STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
 }
 
 STDMETHODIMP CLangBarItemButton::GetText(BSTR* pbstrText) {
-  *pbstrText = SysAllocString(L"WeaselTSF Button");
+  *pbstrText = SysAllocString(L"Wanxiang Pinyin");
   return (*pbstrText == NULL) ? E_OUTOFMEMORY : S_OK;
 }
 
@@ -288,7 +284,7 @@ void CLangBarItemButton::SetLangbarStatus(DWORD dwStatus, BOOL fSet) {
 
 std::wstring WeaselTSF::_GetRootDir() {
   std::wstring dir{};
-  RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(), L"WeaselRoot", dir);
+  ReadWanxiangRoot(dir);
   return dir;
 }
 
@@ -297,8 +293,7 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   switch (wID) {
     case ID_WEASELTRAY_RERUN_SERVICE:
     case ID_WEASELTRAY_INSTALLDIR:
-      if (RegGetStringValue(HKEY_LOCAL_MACHINE, GetWeaselRegName(),
-                            L"WeaselRoot", dir) == ERROR_SUCCESS) {
+      if (ReadWanxiangRoot(dir) == ERROR_SUCCESS) {
         if (wID == ID_WEASELTRAY_RERUN_SERVICE) {
           std::thread th([dir]() {
             ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
@@ -310,27 +305,25 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
       }
       break;
     case ID_WEASELTRAY_USERCONFIG:
-      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\Weasel",
-                                   L"RimeUserDir", dir)) ||
+      if (FAILED(RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
+                                   L"UserDataDir", dir)) ||
           dir.empty()) {
-        WCHAR _path[MAX_PATH] = {0};
-        ExpandEnvironmentStringsW(L"%AppData%\\Rime", _path, _countof(_path));
-        dir = std::wstring(_path);
+        dir = WanxiangDefaultUserDataPath().wstring();
       }
       if (!dir.empty() && fs::exists(dir))
         open(dir);
       else
-        MessageBoxW(NULL, (L"Not found: " + dir).c_str(), L"RimeUserDir",
+        MessageBoxW(NULL, (L"Not found: " + dir).c_str(), L"UserDataDir",
                     MB_ICONERROR | MB_OK);
       break;
     case ID_WEASELTRAY_LOGDIR:
       open(WeaselLogPath().wstring());
       break;
     case ID_WEASELTRAY_WIKI:
-      open(L"https://rime.im/docs/");
+      open(L"https://github.com/amzxyz/wanxiang-ime");
       break;
     case ID_WEASELTRAY_FORUM:
-      open(L"https://rime.im/discuss/");
+      open(L"https://github.com/amzxyz/wanxiang-ime/discussions");
       break;
     default:
       m_client.TrayCommand(wID);

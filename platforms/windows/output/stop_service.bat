@@ -1,2 +1,3 @@
-cd "%~dp0"
-weaselserver.exe /q
+@echo off
+cd /d "%~dp0"
+"%~dp0WanxiangServer.exe" /q

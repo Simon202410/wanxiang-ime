@@ -1,4 +1,4 @@
-﻿// WeaselSetup.cpp : main source file for WeaselSetup.exe
+﻿// WeaselSetup.cpp : main source file for WanxiangSetup.exe
 //
 
 #include "stdafx.h"
@@ -60,7 +60,7 @@ static int CustomInstall(bool installing) {
   bool silent = false;
   std::wstring user_dir;
 
-  const WCHAR KEY[] = L"Software\\Rime\\Weasel";
+  const WCHAR KEY[] = L"Software\\Wanxiang\\IME";
   HKEY hKey;
   LSTATUS ret = RegOpenKey(HKEY_CURRENT_USER, KEY, &hKey);
   if (ret == ERROR_SUCCESS) {
@@ -69,7 +69,7 @@ static int CustomInstall(bool installing) {
     DWORD type = 0;
     DWORD data = 0;
     ret =
-        RegQueryValueEx(hKey, L"RimeUserDir", NULL, &type, (LPBYTE)value, &len);
+        RegQueryValueEx(hKey, L"UserDataDir", NULL, &type, (LPBYTE)value, &len);
     if (ret == ERROR_SUCCESS && type == REG_SZ) {
       user_dir = value;
     }
@@ -110,12 +110,9 @@ static int CustomInstall(bool installing) {
       return 1;
 
   if (user_dir.empty()) {
-    // default user dir %APPDATA%\Rime
-    WCHAR _path[MAX_PATH] = {0};
-    ExpandEnvironmentStringsW(L"%APPDATA%\\Rime", _path, _countof(_path));
-    user_dir = std::wstring(_path);
+    user_dir = WanxiangDefaultUserDataPath().wstring();
   }
-  ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"RimeUserDir", user_dir.c_str(),
+  ret = SetRegKeyValue(HKEY_CURRENT_USER, KEY, L"UserDataDir", user_dir.c_str(),
                        REG_SZ, false);
   if (FAILED(HRESULT_FROM_WIN32(ret))) {
     MSG_BY_IDS(IDS_STR_ERR_WRITE_USER_DIR, IDS_STR_INSTALL_FAILED,
@@ -140,13 +137,13 @@ static int CustomInstall(bool installing) {
   if (_has_installed) {
     std::wstring dir(install_dir());
     std::thread th([dir]() {
-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"/q",
+      ShellExecuteW(NULL, NULL, (dir + L"\\WanxiangServer.exe").c_str(), L"/q",
                     NULL, SW_SHOWNORMAL);
       Sleep(500);
-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"",
+      ShellExecuteW(NULL, NULL, (dir + L"\\WanxiangServer.exe").c_str(), L"",
                     NULL, SW_SHOWNORMAL);
       Sleep(500);
-      ShellExecuteW(NULL, NULL, (dir + L"\\WeaselDeployer.exe").c_str(),
+      ShellExecuteW(NULL, NULL, (dir + L"\\WanxiangDeployer.exe").c_str(),
                     L"/deploy", NULL, SW_HIDE);
     });
     th.detach();
@@ -170,22 +167,22 @@ static int Run(LPTSTR lpCmdLine) {
     WCHAR msg[1024] = {0};
     if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,
                    sizeof(msg) / sizeof(TCHAR))) {
-      MessageBox(NULL, msg, L"WeaselSetup", MB_ICONINFORMATION | MB_OK);
+      MessageBox(NULL, msg, L"WanxiangSetup", MB_ICONINFORMATION | MB_OK);
     } else {
       MessageBox(
           NULL,
-          L"Usage: WeaselSetup.exe [options]\n"
+          L"Usage: WanxiangSetup.exe [options]\n"
           L"/? or /help    - Show this help message\n"
-          L"/u             - Uninstall Weasel\n"
-          L"/i             - Install Weasel\n"
-          L"/s             - Install Weasel (Simplified Chinese)\n"
-          L"/t             - Install Weasel (Traditional Chinese)\n"
-          L"/hk            - Install Weasel (Traditional Chinese, Hong Kong)\n"
-          L"/mc            - Install Weasel (Traditional Chinese, Macao)\n"
-          L"/sg            - Install Weasel (Simplified Chinese, Singapore)\n"
-          L"/ls            - Set Weasel language to Simplified Chinese\n"
-          L"/lt            - Set Weasel language to Traditional Chinese\n"
-          L"/le            - Set Weasel language to English\n"
+          L"/u             - Uninstall Wanxiang Pinyin\n"
+          L"/i             - Install Wanxiang Pinyin\n"
+          L"/s             - Install Wanxiang Pinyin (Simplified Chinese)\n"
+          L"/t             - Install Wanxiang Pinyin (Traditional Chinese)\n"
+          L"/hk            - Install Wanxiang Pinyin (Traditional Chinese, Hong Kong)\n"
+          L"/mc            - Install Wanxiang Pinyin (Traditional Chinese, Macao)\n"
+          L"/sg            - Install Wanxiang Pinyin (Simplified Chinese, Singapore)\n"
+          L"/ls            - Set Wanxiang language to Simplified Chinese\n"
+          L"/lt            - Set Wanxiang language to Traditional Chinese\n"
+          L"/le            - Set Wanxiang language to English\n"
           L"/eu            - Enable automatic update check\n"
           L"/du            - Disable automatic update check\n"
           L"/toggleime     - Toggle IME on open/close(ctrl+space)\n"
@@ -193,7 +190,7 @@ static int Run(LPTSTR lpCmdLine) {
           L"/testing       - Set update channel to testing\n"
           L"/release       - Set update channel to release\n"
           L"/userdir:<dir> - Set user directory\n",
-          L"WeaselSetup", MB_ICONINFORMATION | MB_OK);
+          L"WanxiangSetup", MB_ICONINFORMATION | MB_OK);
     }
     return 0;
   }
@@ -206,44 +203,44 @@ static int Run(LPTSTR lpCmdLine) {
   }
 
   if (auto res = GetParamByPrefix(lpCmdLine, L"/userdir:")) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
-                          L"RimeUserDir", res, REG_SZ);
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
+                          L"UserDataDir", res, REG_SZ);
   }
 
   if (!wcscmp(L"/ls", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"Language", L"chs", REG_SZ);
   } else if (!wcscmp(L"/lt", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"Language", L"cht", REG_SZ);
   } else if (!wcscmp(L"/le", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"Language", L"eng", REG_SZ);
   }
 
   if (!wcscmp(L"/eu", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME\\Updates",
                           L"CheckForUpdates", L"1", REG_SZ);
   }
   if (!wcscmp(L"/du", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME\\Updates",
                           L"CheckForUpdates", L"0", REG_SZ);
   }
 
   if (!wcscmp(L"/toggleime", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"ToggleImeOnOpenClose", L"yes", REG_SZ);
   }
   if (!wcscmp(L"/toggleascii", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"ToggleImeOnOpenClose", L"no", REG_SZ);
   }
   if (!wcscmp(L"/testing", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"UpdateChannel", L"testing", REG_SZ);
   }
   if (!wcscmp(L"/release", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                           L"UpdateChannel", L"release", REG_SZ);
   }
 

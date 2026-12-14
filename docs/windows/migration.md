@@ -1,20 +1,24 @@
-# Windows 前端迁移说明
+# Windows 开发与接入
 
-## 来源
+来源：小狼毫 Nightly `0.17.4.101.78ca35b` 的完整原始树保存在 [f2413e2](https://github.com/amzxyz/wanxiang-ime/commit/f2413e2bbb8e5a9a8b33716a43baa5ec19a55a98)。许可证及作者声明保留。
 
-小狼毫 Nightly `0.17.4.101.78ca35b` 完整原始 Git 树见导入提交 [f2413e2](https://github.com/amzxyz/wanxiang-ime/commit/f2413e2bbb8e5a9a8b33716a43baa5ec19a55a98)。
-[来源清单](../../shared/manifests/windows-upstream.json) 固定了上游提交和树对象。原始许可证与第三方声明保留。
+## 产品边界
 
-## 首期构建
+- CLSID：CB0B825B-73F3-5BA8-8BDD-16542F398D0D
+- Profile GUID：CDBC08D6-F015-5BD5-8D83-641E58F01D3D
+- 注册表：HKLM/HKCU Software\\Wanxiang\\IME（机器配置使用 Win32 注册表视图）
+- IPC：WanxiangNamedPipe、WanxiangIPCWindow_1.0；独立服务与部署 Mutex
+- 进程：WanxiangServer.exe、WanxiangDeployer.exe、WanxiangSetup.exe；TSF：wanxiang.dll / wanxiangx64.dll
+- 用户数据：%APPDATA%\\wanxiang-ime；不读取小狼毫的用户目录和注册表。
+- 安装目录固定为 Program Files\\wanxiang-ime，升级仅替换本产品共享方案资源；卸载保留用户数据。
+- 当前保留 `weasel.yaml` 和内部 C++ 工程名称，避免影响已有的方案前端配置以及上游源码同步。
 
-[Windows SDK 锁](../../shared/manifests/windows-evo-sdk.json) 使用 EVO 当前 Nightly 的 MSVC x64/x86 发布归档，包含明确的核心提交及 SHA-256。旧官方内核的子模块已从活动构建中移除。不允许静默回退旧内核；归档被滚动替换时构建应失败，更新锁后再试。
+## 构建
 
-Windows CI 复用 Android 的方案白名单和打包校验，暂时独立固定一次方案提交；安装器尚未改造。现有 WinSparkle 资源仅用于编译验证，不启用上游更新发布。
+Windows CI 读取 [EVO SDK 锁](../../shared/manifests/windows-evo-sdk.json)，验证 x86/x64 归档 SHA-256、内核与插件来源。方案复用 Android 的白名单和文件哈希校验。旧 librime 和 plum 子模块已移除；不再支持传统 OpenCC / 旧预设安装路径。
 
-`windows-build.yml` 构建 x64/x86 并验证 PE 架构、SDK DLL 哈希和 C API 导出。仅上传编译报告，不注册输入法、不打包、不发布安装器。ARM64、完整插件源码快照构建、统一 Release 和 WinSparkle 更新源仍待后续接入。
+MSBuild + NSIS 是当前构建方式。CI 从 Android Versions.kt 读取产品版本；生成双架构安装器和 SHA-256 清单，上传 Actions artifacts。先验证 GUI 产品标识、安装、部署、重复安装和卸载；不要在未验证的机器上覆盖正式输入法。实际输入、候选、学习、同步及 ARM64、统一正式 Release 仍需独立验收。DLM 模型不随首次安装器分发。首次安装后从开始菜单启动万象服务，或重新登录；避免安装器以管理员权限启动常驻输入服务。
 
-## 安装与运行边界
+开发机使用 Visual Studio 2022 C++、Boost 1.84.0、Python 3.12、7-Zip、NSIS。参考根目录 .github/workflows/windows-build.yml 的资源准备步骤；在 `platforms/windows` 下运行 `build.bat installer`。需先准备锁定 SDK、方案和许可文件，并设置 WANXIANG_EVO_SDK=1。旧 Xmake 与传统安装脚本不再是产品构建入口。
 
-目前内部仍为 Weasel，TSF CLSID、Profile GUID、注册表、IPC、服务与用户目录仍使用上游标识。**不要安装或启动该移植版覆盖已有小狼毫。** 必须先隔离产品身份，再在 Windows 测试机验证部署、输入、学习和同步。
-
-MSBuild 为当前唯一支持的迁移构建入口；上游 Xmake 路径、安装器与数据下载脚本是待适配的原始代码。
+新安装统一使用 `wanxiang-ime` 目录及发行标识。若已安装此前的测试版，保留经注册表和安装标记确认的原程序目录；已有用户目录及自定义位置不移动、不删除。内部可执行文件名称、系统 DLL、GUID、注册表结构及 `weasel.yaml` 保持不变。

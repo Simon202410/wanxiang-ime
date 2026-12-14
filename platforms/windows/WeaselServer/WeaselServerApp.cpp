@@ -21,17 +21,7 @@ int WeaselServerApp::Run() {
   }
   LOG(INFO) << "IPC server window started";
 
-  // win_sparkle_set_appcast_url("http://localhost:8000/weasel/update/appcast.xml");
-  win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
-  if (GetThreadUILanguage() ==
-      MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
-    win_sparkle_set_lang("zh-TW");
-  else if (GetThreadUILanguage() ==
-           MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED))
-    win_sparkle_set_lang("zh-CN");
-  else
-    win_sparkle_set_lang("en");
-  win_sparkle_init();
+  // Automatic updating is deliberately disabled until the unified release feed exists.
   LOG(INFO) << "creating candidate UI";
   if (!m_ui.Create(m_server.GetHWnd())) {
     LOG(ERROR) << "failed to create candidate UI";
@@ -60,7 +50,6 @@ int WeaselServerApp::Run() {
   m_handler->Finalize();
   m_ui.Destroy();
   tray_icon.RemoveIcon();
-  win_sparkle_cleanup();
 
   return ret;
 }
@@ -70,23 +59,23 @@ void WeaselServerApp::SetupMenuHandlers() {
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });
   m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
+                          std::bind(execute, dir / L"WanxiangDeployer.exe",
                                     std::wstring(L"/deploy")));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SETTINGS,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
+      std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring()));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_DICT_MANAGEMENT,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
+      std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring(L"/dict")));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SYNC,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/sync")));
+      std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring(L"/sync")));
   m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
-                          std::bind(open, L"https://rime.im/docs/"));
+                          std::bind(open, L"https://github.com/amzxyz/wanxiang-ime"));
   m_server.AddMenuHandler(ID_WEASELTRAY_HOMEPAGE,
-                          std::bind(open, L"https://rime.im/"));
+                          std::bind(open, L"https://github.com/amzxyz/wanxiang-ime"));
   m_server.AddMenuHandler(ID_WEASELTRAY_FORUM,
-                          std::bind(open, L"https://rime.im/discuss/"));
+                          std::bind(open, L"https://github.com/amzxyz/wanxiang-ime/discussions"));
   m_server.AddMenuHandler(ID_WEASELTRAY_CHECKUPDATE, check_update);
   m_server.AddMenuHandler(ID_WEASELTRAY_INSTALLDIR, std::bind(explore, dir));
   m_server.AddMenuHandler(ID_WEASELTRAY_USERCONFIG,

@@ -1,17 +1,21 @@
 name: Wanxiang Debug APK
 on:
   push:
-    branches: [dev, migration/windows]
+    branches: [dev]
     paths:
       - 'platforms/android/**'
-      - 'shared/**'
+      - 'shared/common/**'
+      - 'shared/android/**'
+      - 'shared/manifests/android-*.json'
       - '.github/workflows/android-debug.yml'
       - '.gitmodules'
   pull_request:
     branches: [wanxiang]
     paths:
       - 'platforms/android/**'
-      - 'shared/**'
+      - 'shared/common/**'
+      - 'shared/android/**'
+      - 'shared/manifests/android-*.json'
       - '.github/workflows/android-debug.yml'
       - '.gitmodules'
   workflow_dispatch:

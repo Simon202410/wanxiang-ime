@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Verify product identity and forbid active upstream registration/download paths."""
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+source_dirs = ["RimeWithWeasel", "WeaselDeployer", "WeaselIPC", "WeaselIPCServer",
+               "WeaselServer", "WeaselSetup", "WeaselTSF", "WeaselUI", "include"]
+forbidden = re.compile(
+    r'Software\\+(?:WOW6432Node\\+)?Rime\\+Weasel'
+    r'|%AppData%\\+Rime\b|rime\.weasel\b'
+    r'|rime-install\.bat'
+    r'|WeaselNamedPipe|WeaselIPCWindow_1\.0|WeaselDeployer(?:Exclusive)?Mutex'
+    r'|(?:WeaselServer|WeaselDeployer|WeaselSetup)\.exe'
+    r'|(?:A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A|3D02CAB6-2B8E-4781-BA20-1C9267529467)'
+    r'|rime\.github\.io/(?:release|testing)/weasel'
+    r'|win_sparkle_(?:init|check_update_with_ui|set_appcast_url)\s*\(', re.I
+)
+errors = []
+for directory in source_dirs:
+    for path in (ROOT / directory).glob("*"):
+        if path.suffix.lower() not in {".cpp", ".h", ".rc", ".ps1", ".vcxproj"}:
+            continue
+        if path.name.startswith("winsparkle"):
+            continue
+        encoding = "utf-16" if path.suffix.lower() == ".rc" else "utf-8-sig"
+        for no, line in enumerate(path.read_text(encoding=encoding).splitlines(), 1):
+            if line.strip().startswith(("//", "/*", "*", "# ")):
+                continue
+            if forbidden.search(line):
+                errors.append(f"{path.relative_to(ROOT)}:{no}: {line.strip()}")
+if errors:
+    raise SystemExit("\n".join(errors))
+constants = (ROOT / "include/WeaselConstants.h").read_text(encoding="utf-8-sig")
+for token in ("wanxiang-ime", "0xcb0b825b", "0xcdbc08d6",
+              "WANXIANG_CLSID_TEXT_SERVICE", "WANXIANG_GUID_PROFILE"):
+    assert token in constants, token
+for name in ("WeaselTSF/Globals.cpp", "WeaselSetup/imesetup.cpp"):
+    s = (ROOT / name).read_text(encoding="utf-8-sig")
+    assert "c_clsidTextService = WANXIANG_CLSID_TEXT_SERVICE;" in s
+    assert "c_guidProfile = WANXIANG_GUID_PROFILE;" in s
+installer = (ROOT / "output/install.nsi").read_text(encoding="utf-8-sig")
+assert 'File /r "data\\*.*"' in installer
+assert "Software\\Wanxiang\\IME" in installer
+assert "Uninstall\\WanxiangIME" in installer
+assert 'InstallDir "$PROGRAMFILES\\wanxiang-ime"' in installer
+assert "wanxiang-ime-windows-" in installer
+assert "Software\\Rime" not in installer
+assert "$APPDATA" not in installer
+assert "rime-install" not in installer.lower() and "opencc" not in installer.lower()
+for name in ("get-rime.ps1", "plum", "output/rime-install-config.bat"):
+    assert not (ROOT / name).exists(), name
+# Git stores UTF-8 text; rc.exe receives native UTF-16LE with a BOM.
+for project in ("WeaselServer", "WeaselDeployer", "WeaselSetup", "WeaselTSF"):
+    resource = ROOT / project / (project + ".rc")
+    data = resource.read_bytes()
+    assert data.startswith(b"\xff\xfe"), project + ": expected UTF-16LE BOM in working tree"
+    rc = data.decode("utf-16")
+    assert "#pragma code_page" not in rc, project
+    assert 'VALUE "FileVersion", FILE_VERSION' not in rc, project
+    assert 'VALUE "FileVersion", STRZ(FILE_VERSION)' in rc, project
+registry = (ROOT / "include/WeaselUtility.h").read_text(encoding="utf-8-sig")
+language_bar = (ROOT / "WeaselTSF/LanguageBar.cpp").read_text(encoding="utf-8-sig")
+assert "RegOpenKeyExW(key, lpSubKey, 0, KEY_QUERY_VALUE | view" in registry
+assert "RegGetValueW(subkey, nullptr" in registry
+assert "KEY_WOW64_32KEY" in language_bar
+assert "RRF_SUBKEY_WOW6432KEY" not in language_bar
+print("Windows product identity, resource encoding and installer isolation verified.")

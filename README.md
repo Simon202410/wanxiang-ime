@@ -5,7 +5,7 @@
 | 平台 | 工程 | 状态 |
 | --- | --- | --- |
 | Android | [platforms/android](platforms/android/README.md) | 已有前端；迁移分支验证中 |
-| Windows | [platforms/windows](platforms/windows/) | 已导入 Nightly；EVO x86/x64 编译验证阶段 |
+| Windows | [platforms/windows](platforms/windows/) | EVO x86/x64 已接入；独立产品与安装器验证阶段 |
 
 ## 开发
 
@@ -16,6 +16,6 @@
 
 内核 [librime-evo](https://github.com/amzxyz/librime-evo)、[Lua](https://github.com/amzxyz/librime-evo-lua)、[Octagram](https://github.com/amzxyz/librime-evo-octagram) 及 [万象方案](https://github.com/amzxyz/rime-wanxiang) 继续独立维护。
 
-正式分支为 `wanxiang`，开发分支为 `dev`。临时迁移分支不得发布正式安装包。Windows 版在产品身份隔离、部署和输入测试完成之前不得作为万象正式版分发。
+正式分支为 `wanxiang`，开发分支为 `dev`。Windows 测试安装器仅由 Actions 提供；实际输入及统一发布流程通过验收后再作为正式版本分发。
 
 许可证：[各平台许可说明](LICENSE.md)。Windows 来源：[小狼毫](https://github.com/rime/weasel)。

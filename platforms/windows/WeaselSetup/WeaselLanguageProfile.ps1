@@ -23,8 +23,7 @@ function Get-LanguageId([object]$Language) {
 function Update-WeaselLanguageList(
   [System.Collections.IEnumerable]$LanguageList,
   [string]$ProfileTip,
-  [switch]$Remove,
-  [string[]]$LegacyLayouts = @()) {
+  [switch]$Remove) {
   $changed = $false
   $profileLanguageId, $profileGuid = $ProfileTip -split ':', 2
 
@@ -41,12 +40,8 @@ function Update-WeaselLanguageList(
     $remaining = @()
     foreach ($tip in $language.InputMethodTips) {
       $id = $tip.Substring($tip.IndexOf(':') + 1)
-      if ($Remove -and ($id -ieq $profileGuid -or $LegacyLayouts -icontains $id)) {
+      if ($Remove -and $id -ieq $profileGuid) {
         continue
-      }
-      if (-not $Remove -and $LegacyLayouts -icontains $id) {
-        $tip = $tip.Substring(0, $tip.IndexOf(':') + 1) + $profileGuid
-        $id = $profileGuid
       }
       if ($id -ieq $profileGuid -and $remaining -icontains $tip) {
         continue
@@ -73,94 +68,19 @@ if ($Library) {
   return
 }
 
-$legacyLayouts = @(Get-ChildItem `
-    'Registry::HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Keyboard Layouts' |
-  Where-Object {
-    $imeFile = $_.GetValue('Ime File')
-    $_.PSChildName -match '^[0-9a-f]{8}$' -and
-    $imeFile -is [string] -and $imeFile -ieq 'weasel.ime'
-  })
-$legacyIds = @($legacyLayouts | ForEach-Object { $_.PSChildName })
-$substitutesPath = 'Registry::HKEY_CURRENT_USER\Keyboard Layout\Substitutes'
-$aliases = @()
-if ($legacyIds.Count -and (Test-Path $substitutesPath)) {
-  $substitutes = Get-Item $substitutesPath
-  $aliases = @($substitutes.GetValueNames() | Where-Object {
-      $_ -match '^[0-9a-f]{8}$' -and $legacyIds -icontains $substitutes.GetValue($_)
-    })
-  $legacyIds += $aliases
+# Never migrate or delete an existing Weasel IMM/TSF layout.
+if ($Tip -notmatch '^[0-9A-Fa-f]{4}:\{CB0B825B-73F3-5BA8-8BDD-16542F398D0D\}\{CDBC08D6-F015-5BD5-8D83-641E58F01D3D\}$') {
+  throw 'Not a Wanxiang TSF profile'
 }
-$defaultTip = if ($legacyLayouts.Count) { (Get-WinDefaultInputMethodOverride).InputMethodTip }
 $languageList = Get-WinUserLanguageList
-$result = Update-WeaselLanguageList $languageList $Tip `
-  -Remove:$Uninstall -LegacyLayouts $legacyIds
-if ($result -eq 2) {
-  exit 2
-}
-if ($result) {
-  Set-WinUserLanguageList -LanguageList $languageList -Force
-}
-
-# Migrate this user's input methods; other accounts may still use the shared IMM.
-if ($legacyLayouts.Count) {
-  if (-not $Uninstall) {
-    $updatedList = Get-WinUserLanguageList
-    foreach ($language in $languageList) {
-      $actual = @($updatedList | Where-Object { $_.LanguageTag -ieq $language.LanguageTag })
-      if (($actual.InputMethodTips -join ',') -ine ($language.InputMethodTips -join ',')) {
-        throw 'Input methods changed unexpectedly while migrating the legacy Weasel installation.'
-      }
-    }
-  }
-  if ($defaultTip -and $legacyIds -icontains ($defaultTip -split ':', 2)[1]) {
-    if ($Uninstall) {
-      Set-WinDefaultInputMethodOverride
-    } else {
-      Set-WinDefaultInputMethodOverride -InputTip (
-        ($defaultTip -split ':', 2)[0] + ':' + ($Tip -split ':', 2)[1])
-    }
-  }
-  # Windows may remove an old alias or reuse it for another keyboard.
-  $legacyIds = @($legacyLayouts | ForEach-Object { $_.PSChildName })
-  if ($aliases.Count -and (Test-Path $substitutesPath)) {
-    $substitutes = Get-Item $substitutesPath
-    $aliases = @($aliases | Where-Object {
-        $value = $substitutes.GetValue($_)
-        -not $value -or $legacyIds -icontains $value
-      })
-  }
-  $legacyIds += $aliases
-  $preloadPath = 'Registry::HKEY_CURRENT_USER\Keyboard Layout\Preload'
-  if (Test-Path $preloadPath) {
-    $preload = Get-Item $preloadPath
-    $names = @($preload.GetValueNames() | Where-Object { $_ -match '^[1-9][0-9]*$' } |
-      Sort-Object { [int]$_ })
-    $remaining = @($names | ForEach-Object { $preload.GetValue($_) } |
-      Where-Object { $legacyIds -inotcontains $_ })
-    if ($remaining.Count -ne $names.Count) {
-      for ($i = 0; $i -lt $remaining.Count; $i++) {
-        New-ItemProperty -LiteralPath $preloadPath -Name ($i + 1) -Value $remaining[$i] `
-          -PropertyType String -Force | Out-Null
-      }
-      foreach ($name in $names) {
-        if ([int]$name -gt $remaining.Count) {
-          Remove-ItemProperty -LiteralPath $preloadPath -Name $name
-        }
-      }
-    }
-  }
-  if ($aliases.Count -and (Test-Path $substitutesPath)) {
-    $substitutes = Get-Item $substitutesPath
-    foreach ($alias in $aliases) {
-      if ($legacyIds -icontains $substitutes.GetValue($alias)) {
-        Remove-ItemProperty -LiteralPath $substitutesPath -Name $alias
-      }
-    }
-  }
-  if ($Uninstall) {
-    foreach ($layout in $legacyLayouts) {
-      Remove-Item -LiteralPath $layout.PSPath
-    }
+$result = Update-WeaselLanguageList $languageList $Tip -Remove:$Uninstall
+if ($result -eq 2) { exit 2 }
+if ($result) { Set-WinUserLanguageList -LanguageList $languageList -Force }
+# Clear only our own now-uninstalled default override.
+if ($Uninstall) {
+  $defaultTip = (Get-WinDefaultInputMethodOverride).InputMethodTip
+  if ($defaultTip -and ($defaultTip -split ':', 2)[1] -ieq ($Tip -split ':', 2)[1]) {
+    Set-WinDefaultInputMethodOverride
   }
 }
 exit 0

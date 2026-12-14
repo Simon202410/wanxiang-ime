@@ -15,6 +15,7 @@ $cache = Join-Path $root '.ci/evo-sdk'
 New-Item -ItemType Directory -Force -Path $cache | Out-Null
 $receipt = [ordered]@{ engine_commit = $manifest.commit; repository = $manifest.repository; archives = @{}; dlls = @{} }
 $headers = @{}
+$versionInfo = $null
 foreach ($asset in $manifest.assets) {
     $arch = [string]$asset.arch
     $expectedName = "rime-$($manifest.commit.Substring(0,7))-Windows-msvc-$arch.7z"
@@ -36,6 +37,15 @@ foreach ($asset in $manifest.assets) {
     New-Item -ItemType Directory -Force -Path $extract | Out-Null
     & 7z x $archive "-o$extract" -y
     if ($LASTEXITCODE -ne 0) { throw "Cannot extract SDK: $arch" }
+    $versionPath = Join-Path $extract 'version-info.txt'
+    if (-not (Test-Path -LiteralPath $versionPath -PathType Leaf)) { throw "SDK $arch has no version information" }
+    $info = Get-Content -LiteralPath $versionPath -Raw
+    if ($info -notmatch [regex]::Escape($manifest.commit.Substring(0,7)) -or
+        $info -notmatch 'amzxyz/librime-evo-lua' -or $info -notmatch 'amzxyz/librime-evo-octagram') {
+        throw "SDK $arch has unexpected engine/plugin provenance"
+    }
+    if ($null -ne $versionInfo -and $versionInfo -cne $info) { throw 'SDK plugin snapshots differ between architectures' }
+    $versionInfo = $info
     $dist = Join-Path $extract 'dist'
     foreach ($required in @('include/rime_api.h','include/rime_levers_api.h','lib/rime.dll','lib/rime.lib')) {
         if (-not (Test-Path -LiteralPath (Join-Path $dist $required) -PathType Leaf)) {
@@ -59,4 +69,6 @@ foreach ($asset in $manifest.assets) {
     $receipt.dlls[$arch] = (Get-FileHash -LiteralPath (Join-Path $root "$outputDir/rime.dll") -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $cache 'receipt.json') -Encoding utf8
+Copy-Item -LiteralPath (Join-Path $cache 'receipt.json') -Destination (Join-Path $root 'output/evo-sdk-receipt.json') -Force
+$versionInfo | Set-Content -LiteralPath (Join-Path $root 'output/evo-version-info.txt') -Encoding utf8
 Write-Host "Prepared locked EVO SDK $($manifest.commit)"
