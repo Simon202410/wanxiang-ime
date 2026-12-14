@@ -146,7 +146,8 @@ class PreeditLayoutTest {
             assertEquals(0, styled.getSpanStart(background))
             assertEquals(2, styled.getSpanEnd(background))
             assertEquals(ColorUtils.setAlphaComponent(theme.accentKeyBackgroundColor, 30), background.backgroundColor)
-            val underline = styled.getSpans(0, styled.length, UnderlineSpan::class.java).single()
+            assertTrue(styled.getSpans(0, styled.length, UnderlineSpan::class.java).isEmpty())
+            val underline = styled.getSpans(0, styled.length, PreeditUnderlineSpan::class.java).single()
             assertEquals(2, styled.getSpanStart(underline))
             assertEquals(8, styled.getSpanEnd(underline))
             val colors = styled.getSpans(0, styled.length, ForegroundColorSpan::class.java)
@@ -164,6 +165,101 @@ class PreeditLayoutTest {
             assertTrue(reset !is Spanned || reset.getSpans(0, reset.length, BackgroundColorSpan::class.java).isEmpty())
         }
     }
+
+    @Test
+    fun underlineClearsDescendersAndOnlyDecoratesTheActiveRange() = onMain {
+        for (theme in listOf(ThemePreset.MaterialLight, ThemePreset.MaterialDark)) {
+            val ui = createUi(theme = theme)
+            val value = "agypqjz"
+            update(ui, value)
+            layout(ui, 600)
+            val view = textViews(ui).first()
+            val plain = textBitmap(view)
+            try {
+                val formatted = FormattedText(
+                    arrayOf("a", "gypqj", "z"),
+                    intArrayOf(0, TextFormatFlag.Underline.flag, 0),
+                    value.length
+                )
+                // The client composing text still uses the native Android underline.
+                val native = formatted.toSpannedString(theme.genericActiveBackgroundColor)
+                assertEquals(1, native.getSpans(0, native.length, UnderlineSpan::class.java).size)
+                ui.update(FcitxEvent.InputPanelEvent.Data(preedit = formatted))
+                layout(ui, 600)
+                val decorated = textBitmap(view)
+                try {
+                    assertEquals(plain.width, decorated.width)
+                    assertEquals(plain.height, decorated.height)
+                    val textLayout = view.layout
+                    val glyphBottom = view.totalPaddingTop + textLayout.getLineBottom(0)
+                    val left = view.totalPaddingLeft + textLayout.getPrimaryHorizontal(1)
+                    val right = view.totalPaddingLeft + textLayout.getPrimaryHorizontal(value.length - 1)
+                    var changed = 0
+                    for (y in 0 until plain.height) {
+                        for (x in 0 until plain.width) {
+                            if (plain.getPixel(x, y) == decorated.getPixel(x, y)) continue
+                            assertTrue("underline intersects the glyph area at y=$y", y >= glyphBottom)
+                            assertTrue("underline escapes the active range at x=$x", x >= left - 1 && x < right + 1)
+                            changed++
+                        }
+                    }
+                    assertTrue("underline must be visible", changed > 0)
+                } finally {
+                    decorated.recycle()
+                }
+            } finally {
+                plain.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun wrappedUnderlineReservesSpaceOnEveryLine() = onMain {
+        val ui = createUi()
+        val value = "gyjp qgyp ".repeat(8).trimEnd()
+        update(ui, value)
+        layout(ui, 420)
+        val view = textViews(ui).first()
+        assertTrue(view.lineCount > 1)
+        val plain = textBitmap(view)
+        try {
+            ui.update(FcitxEvent.InputPanelEvent.Data(preedit = FormattedText(
+                arrayOf(value), intArrayOf(TextFormatFlag.Underline.flag), value.length
+            )))
+            layout(ui, 420)
+            val decorated = textBitmap(view)
+            try {
+                assertEquals(plain.width, decorated.width)
+                assertEquals(plain.height, decorated.height)
+                val textLayout = view.layout
+                val space = view.lineSpacingExtra.toInt()
+                val bands = (0 until textLayout.lineCount).map { line ->
+                    val bottom = view.totalPaddingTop + textLayout.getLineBottom(line)
+                    if (line < textLayout.lineCount - 1) (bottom - space) until bottom
+                    else bottom until view.height
+                }
+                val seen = BooleanArray(bands.size)
+                for (y in 0 until plain.height) {
+                    for (x in 0 until plain.width) {
+                        if (plain.getPixel(x, y) == decorated.getPixel(x, y)) continue
+                        val line = bands.indexOfFirst { y in it }
+                        assertTrue("underline intersects wrapped text at y=$y", line >= 0)
+                        seen[line] = true
+                    }
+                }
+                assertTrue("every wrapped line must have an underline", seen.all { it })
+            } finally {
+                decorated.recycle()
+            }
+        } finally {
+            plain.recycle()
+        }
+    }
+
+    private fun textBitmap(view: TextView): Bitmap =
+        Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+            view.draw(Canvas(it))
+        }
 
     private fun createUi(toolbarRadius: Float = 32f, preeditRadius: Float = 20f, theme: Theme = ThemePreset.MaterialLight) = PreeditUi(
         instrumentation.targetContext,

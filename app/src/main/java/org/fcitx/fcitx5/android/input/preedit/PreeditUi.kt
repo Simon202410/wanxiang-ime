@@ -30,7 +30,6 @@ import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.add
 import splitties.views.dsl.core.lParams
-import splitties.views.dsl.core.textView
 import splitties.views.dsl.core.verticalLayout
 import kotlin.math.ceil
 
@@ -82,10 +81,11 @@ open class PreeditUi(
         view.typeface = FontProviders.resolveTypeface("preedit_font", view.typeface)
     }
 
-    private fun createTextView() = textView {
+    private fun createTextView() = PreeditTextView(ctx).apply {
         setTextColor(theme.keyTextColor)
         setupTextView?.invoke(this)
         applyConfiguredFont(this)
+        reserveUnderlineSpace()
     }
 
     /**
@@ -254,8 +254,8 @@ open class PreeditUi(
         wrapper.configureDecoration(color)
     }
 
-    private fun updateTextView(view: TextView, str: CharSequence, visible: Boolean) {
-        view.text = str
+    private fun updateTextView(view: PreeditTextView, str: CharSequence, visible: Boolean) {
+        view.setPreeditText(str)
         view.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
