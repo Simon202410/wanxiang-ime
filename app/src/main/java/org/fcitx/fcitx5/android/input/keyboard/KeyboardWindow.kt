@@ -63,7 +63,15 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         InputViewTaskDispatcher(ownerService, owningInputView) { ownerService.inputView }
     }
 
+    private var appliedIconThemeGeneration = IconThemeManager.iconThemeGeneration
+
     private val iconThemeListener = IconThemeManager.OnIconThemeChangeListener {
+        refreshIconThemeIfNeeded()
+    }
+
+    private fun refreshIconThemeIfNeeded() {
+        val generation = IconThemeManager.iconThemeGeneration
+        if (!::keyboardView.isInitialized || generation == appliedIconThemeGeneration) return
         returnKeyDrawable.onIconThemeChanged()
         refreshCurrentKeyboard()
         // refreshCurrentKeyboard() 会复用未变的行，行里的 KeyView 仍带着上一套图标的位图；
@@ -73,6 +81,7 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
         // refreshIconTheme() 又会把回车键按构造时的默认槽位重画，覆盖掉上面刚装好的
         // 搜索／发送／完成等动作图标；最后再交还一次当前动作的覆盖图。
         reapplyReturnKeyDrawable()
+        appliedIconThemeGeneration = generation
     }
 
     init {
@@ -770,6 +779,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean) {
+        // Android can retain the keyboard across editor/window changes.
+        refreshIconThemeIfNeeded()
         currentKeyboard?.updatePinyinSelector(null, FcitxDaemon.currentInputSession)
         preeditEmpty = true
         candidateEmpty = true
@@ -948,6 +959,9 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
             }
             it.onAttach()
         }
+        // Picker/clipboard/etc. keep this essential window and its rows in memory.
+        // Catch up with changes made while its icon-theme listener was detached.
+        refreshIconThemeIfNeeded()
         applyPendingFontRefresh()
         viewTasks.post { applyPendingFontRefresh() }
         refreshAuxBar()

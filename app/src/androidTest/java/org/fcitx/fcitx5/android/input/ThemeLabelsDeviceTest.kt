@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
@@ -27,6 +28,8 @@ import kotlinx.serialization.json.jsonObject
 import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.theme.IconTheme
+import org.fcitx.fcitx5.android.data.theme.IconThemeManager
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
@@ -107,6 +110,7 @@ class ThemeLabelsDeviceTest {
                     .showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
             }
             await("The real input method must attach") { inputView() != null }
+            assertIconThemeRefreshWhenKeyboardReturns()
 
             for ((name, theme) in listOf("light" to light, "dark" to dark)) {
                 onMain { ThemeManager.setNormalModeTheme(theme) }
@@ -201,6 +205,43 @@ class ThemeLabelsDeviceTest {
             }
             if (previousHardwareIme == "null") shell("settings delete secure show_ime_with_hard_keyboard")
             else shell("settings put secure show_ime_with_hard_keyboard $previousHardwareIme")
+        }
+    }
+
+    private fun assertIconThemeRefreshWhenKeyboardReturns() {
+        val previous = onMainValue { IconThemeManager.activeTheme }
+        val owner = onMainValue { checkNotNull(inputView()) }
+        fun iconTheme(name: String, color: String) = IconTheme(
+            name = name,
+            icons = mapOf("keys.backspace" to
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>" +
+                "<rect x='0' y='0' width='24' height='24' fill='$color'/></svg>")
+        )
+        fun backspacePixel(): Int? {
+            val key = keys(owner).filterIsInstance<ImageAltTextKeyView>()
+                .firstOrNull { it.themedIconSlot == "keys.backspace" } ?: return null
+            val bitmap = (key.img.drawable as? BitmapDrawable)?.bitmap ?: return null
+            return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+        }
+        try {
+            onMain { IconThemeManager.selectTheme(iconTheme("icon-refresh-first", "#FF0000")) }
+            await("The attached keyboard must update its icon") { backspacePixel() == Color.RED }
+            onMain {
+                val manager = windows(owner)
+                manager.attachWindow(PickerWindow.Key.Symbol)
+                assertTrue(manager.currentWindowOrNull() is PickerWindow)
+                // KeyboardWindow has unregistered its listener but retains the old key rows.
+                IconThemeManager.selectTheme(iconTheme("icon-refresh-second", "#0000FF"))
+                manager.attachWindow(KeyboardWindow)
+            }
+            await("The retained keyboard must catch up without changing the color theme") {
+                inputView() === owner && backspacePixel() == Color.BLUE
+            }
+        } finally {
+            onMain {
+                windows(owner).attachWindow(KeyboardWindow)
+                IconThemeManager.selectTheme(previous)
+            }
         }
     }
 

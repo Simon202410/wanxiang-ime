@@ -134,6 +134,10 @@ object IconThemeManager {
     /** 每次换主题自增；后台预解析任务据此丢弃旧主题的结果，不污染新主题的缓存。 */
     private val svgPrewarmGeneration = java.util.concurrent.atomic.AtomicInteger()
 
+    // Retained keyboard views can miss change notifications while detached.
+    internal val iconThemeGeneration: Int
+        get() = svgPrewarmGeneration.get()
+
     /** 命中只有内容一致才算数：同名主题换了内容时旧条目自动失效。 */
     private fun cachedSvg(key: String, content: String): com.caverock.androidsvg.SVG? =
         synchronized(svgCacheLock) {

@@ -140,6 +140,24 @@ class IconThemeManagerCacheSelectionTest {
         manualFiles.clear()
     }
 
+    @Test
+    fun iconThemeGenerationTracksContentChangesButNotRepeatedSelection() {
+        val first = IconTheme(name = "keyboard generation test", icons = mapOf("keys.letter.q" to svgText))
+        IconThemeManager.selectTheme(first)
+        val original = IconThemeManager.iconThemeGeneration
+        assertEquals(generation(), original)
+
+        IconThemeManager.selectTheme(first.copy())
+        assertEquals(original, IconThemeManager.iconThemeGeneration)
+
+        // A same-name edit also invalidates already rendered keyboard icons.
+        IconThemeManager.selectTheme(first.copy(icons = mapOf("keys.letter.q" to otherSvgText)))
+        val changed = IconThemeManager.iconThemeGeneration
+        assertTrue(changed != original)
+        IconThemeManager.selectTheme(first)
+        assertTrue(IconThemeManager.iconThemeGeneration != changed)
+    }
+
     /** 旧代次的解析结果即使晚到，也不能写进新主题的缓存键。 */
     @Test
     fun staleGenerationPublishIsRejected() {
