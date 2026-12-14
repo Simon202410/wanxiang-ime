@@ -36,6 +36,19 @@ inline std::wstring getUsername() {
 std::filesystem::path WeaselSharedDataPath();
 std::filesystem::path WeaselUserDataPath();
 
+// Program installation and per-user deployment are independent lifecycles.
+inline bool WanxiangDeploymentPending() {
+  const auto marker = WeaselSharedDataPath().parent_path() / L"wanxiang-deployment.marker";
+  std::error_code ec;
+  if (!fs::is_regular_file(marker, ec))
+    return ec && ec != std::errc::no_such_file_or_directory;
+  const auto installed = fs::last_write_time(marker, ec);
+  if (ec) return true;
+  const auto stamp = WeaselUserDataPath() / L"build" / L".wanxiang-deployed";
+  const auto deployed = fs::last_write_time(stamp, ec);
+  return ec || deployed < installed;
+}
+
 // Keep existing test-version user data in place; only new users get the
 // unified directory. Explicit UserDataDir settings still take precedence.
 inline fs::path WanxiangDefaultUserDataPath() {

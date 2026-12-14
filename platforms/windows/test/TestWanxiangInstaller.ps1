@@ -1,8 +1,17 @@
-param([Parameter(Mandatory=$true)][string]$Installer)
+﻿param(
+    [Parameter(Mandatory=$true)][string]$Installer,
+    [Parameter(Mandatory=$true)][string]$ShortcutVerifier
+)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This integration test is for a disposable CI runner only.' }
-$Installer = (Resolve-Path $Installer).Path
-$root = Join-Path $env:ProgramFiles 'wanxiang-ime'
+$Installer = (Resolve-Path -LiteralPath $Installer).Path
+$ShortcutVerifier = (Resolve-Path -LiteralPath $ShortcutVerifier).Path
+$root = Join-Path $env:ProgramFiles 'Wanxiang CI Custom'
+$build = Join-Path $env:APPDATA 'wanxiang-ime/build'
+$reg = 'HKLM:\SOFTWARE\WOW6432Node\Wanxiang\IME'
+if (Test-Path (Join-Path $build 'default.yaml')) {
+    throw 'CI runner already contains a deployed workspace'
+}
 if (Test-Path $root) { throw 'CI runner already contains a Wanxiang installation' }
 $oldReg = 'HKCU:\Software\Rime\Weasel'
 $oldDir = Join-Path $env:APPDATA 'Rime'
@@ -13,6 +22,59 @@ New-Item -ItemType Directory -Force -Path $oldDir | Out-Null
 New-Item -Path $oldReg -Force | Out-Null
 New-ItemProperty -Path $oldReg -Name 'WanxiangCISentinel' -Value $token -PropertyType String -Force | Out-Null
 Set-Content -LiteralPath $oldFile -Value $token
+$startMenu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) '万象拼音'
+$settingsLink = Join-Path $startMenu '输入法设置.lnk'
+$legacyLinks = @('万象拼音.lnk','重新部署.lnk','用户词典管理.lnk','同步用户数据.lnk','用户文件夹.lnk','检查新版本.lnk','卸载万象拼音.lnk')
+# Compare actual existing paths, not the spelling returned by Shell COM.
+# A shell link can expose an 8.3 name even when the installed path is long.
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class WanxiangPathCheck {
+    [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    public static extern uint GetLongPathName(string path, StringBuilder output, uint size);
+}
+'@
+function Get-ExistingLongPath([string]$path, [string]$kind) {
+    if ([string]::IsNullOrWhiteSpace($path)) { throw 'Empty filesystem path' }
+    $path = [Environment]::ExpandEnvironmentVariables($path)
+    if (-not (Test-Path -LiteralPath $path -PathType $kind)) {
+        throw "Expected existing $kind path: [$path]"
+    }
+    $buffer = [System.Text.StringBuilder]::new(32768)
+    $length = [WanxiangPathCheck]::GetLongPathName($path, $buffer, [uint32]$buffer.Capacity)
+    if ($length -eq 0 -or $length -ge $buffer.Capacity) {
+        throw "Cannot normalize filesystem path: [$path]"
+    }
+    return [System.IO.Path]::GetFullPath($buffer.ToString()).TrimEnd('\')
+}
+function Assert-SamePath([string]$actual, [string]$expected, [string]$kind, [string]$name) {
+    $actualPath = Get-ExistingLongPath $actual $kind
+    $expectedPath = Get-ExistingLongPath $expected $kind
+    if (-not [StringComparer]::OrdinalIgnoreCase.Equals($actualPath, $expectedPath)) {
+        throw "$name mismatch: actual=[$actual] ($actualPath); expected=[$expected] ($expectedPath)"
+    }
+}
+function Check-InstallRoot {
+    $registered = Get-ItemProperty -LiteralPath $reg
+    Write-Host "Registered installation: InstallDir=[$($registered.InstallDir)]; WanxiangRoot=[$($registered.WanxiangRoot)]; expected=[$root]"
+    Assert-SamePath $registered.InstallDir $root Container 'InstallDir'
+    Assert-SamePath $registered.WanxiangRoot $root Container 'WanxiangRoot'
+}
+function Check-StartMenu {
+    $links = @(Get-ChildItem -LiteralPath $startMenu -File -Filter '*.lnk')
+    if ($links.Count -ne 1 -or $links[0].Name -ne '输入法设置.lnk') {
+        throw "Unexpected Wanxiang Start menu shortcuts: $($links.Name -join ', ')"
+    }
+    # WScript.Shell returned empty properties for a valid Unicode .lnk on
+    # the hosted runner. Load the file with IShellLinkW/IPersistFile instead.
+    & $ShortcutVerifier $settingsLink $root
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Settings shortcut bytes (base64): $([Convert]::ToBase64String([IO.File]::ReadAllBytes($settingsLink)))"
+        throw "Native settings shortcut verification failed: exit code $LASTEXITCODE"
+    }
+}
 function Check-Original {
     if ((Get-ItemPropertyValue $oldReg 'WanxiangCISentinel') -ne $token -or
         (Get-Content -LiteralPath $oldFile -Raw).Trim() -ne $token) {
@@ -57,33 +119,96 @@ function Check-Payload {
     }
     Write-Host "Verified all $($expected.Count) installed scheme files and engine SHA-256."
 }
-function Run-Silent([string]$exe) {
-    $process = Start-Process -FilePath $exe -ArgumentList '/S' -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "Installer/uninstaller exit code $($process.ExitCode): $exe" }
+$installErrors = @{
+    1 = 'Installer aborted (platform or unexpected error)'
+    10 = 'Invalid absolute path or non-fixed drive'
+    11 = 'Protected path, reparse point, non-directory, or inaccessible ancestor'
+    12 = 'Registered installation or ownership marker is invalid'
+    13 = 'User data directory overlaps the install target or is invalid'
+    14 = 'Fresh installation target is not empty'
+    15 = 'Cannot inspect the installation target'
+    20 = 'Cannot create the destination or stop the existing service'
+    21 = 'Cannot write the ownership marker, binaries, or licenses'
+    22 = 'Cannot stage or replace shared scheme resources'
+    23 = 'Cannot write deployment marker, registration, or uninstaller'
+    24 = 'TSF setup/registration failed'
+    25 = 'Cannot register service autostart'
+    26 = 'Cannot create the settings shortcut'
+    27 = 'Cannot remove obsolete shortcuts'
+}
+function Run-Silent([string]$exe, [string]$arguments = '/S') {
+    Write-Host "Running: $exe $arguments"
+    $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
+    if ($process.ExitCode -ne 0) {
+        $reason = if ($exe -eq $Installer) { $installErrors[$process.ExitCode] } else { 'Operation failed' }
+        throw "Process exit code $($process.ExitCode) ($reason): $exe $arguments"
+    }
+    Write-Host "Completed: $exe $arguments"
 }
 try {
-    Run-Silent $Installer
+    $blocked = Join-Path $env:RUNNER_TEMP 'Wanxiang unsafe destination'
+    New-Item -ItemType Directory -Force -Path $blocked | Out-Null
+    $sentinel = Join-Path $blocked 'other-product.txt'
+    Set-Content -LiteralPath $sentinel -Value $token
+    $rejected = Start-Process -FilePath $Installer -ArgumentList "/S /D=$blocked" -Wait -PassThru
+    if ($rejected.ExitCode -ne 14 -or
+        (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne $token -or
+        (Test-Path (Join-Path $blocked 'wanxiang-install.marker'))) {
+        throw "Nonempty destination was not correctly rejected: exit code $($rejected.ExitCode)"
+    }
+    Write-Host 'Verified unrelated nonempty directory rejected (14).'
+    Remove-Item -LiteralPath $sentinel -Force
+    Remove-Item -LiteralPath $blocked
+    # This directory deliberately does not exist: normalization must not
+    # require an existing final component. /D must be last and unquoted.
+    Write-Host "Fresh install into a nonexistent custom path: $root"
+    if (Test-Path -LiteralPath $root) { throw 'Fresh custom path unexpectedly exists' }
+    Run-Silent $Installer "/S /D=$root"
     Check-Original
+    Check-InstallRoot
+    Check-StartMenu
+    if (Test-Path (Join-Path $build 'default.yaml')) {
+        throw 'Silent program installation unexpectedly deployed user resources'
+    }
+    if (-not (Test-Path (Join-Path $root 'wanxiang-deployment.marker'))) {
+        throw 'Missing pending-deployment marker'
+    }
+    Run-Silent (Join-Path $root 'WanxiangDeployer.exe') '/deploy'
+    if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
+        throw 'Successful deployment did not record completion'
+    }
     foreach ($name in @('WanxiangServer.exe','WanxiangDeployer.exe','WanxiangSetup.exe',
                          'wanxiang.dll','wanxiangx64.dll','rime.dll','data/wanxiang.schema.yaml',
                          'data/dicts/jichu.dict.yaml','data/data/charset.txt','data/lua/wanxiang/user_predict.lua',
                          'uninstall.exe')) {
         if (-not (Test-Path (Join-Path $root $name) -PathType Leaf)) { throw "Installed resource missing: $name" }
     }
-    $reg = 'HKLM:\SOFTWARE\WOW6432Node\Wanxiang\IME'
-    if ((Get-ItemPropertyValue $reg 'WanxiangRoot') -ne $root) { throw 'Wrong registered installation root' }
     if (-not (Test-Path "$env:APPDATA/wanxiang-ime/build/wanxiang.schema.yaml")) { throw 'EVO scheme was not deployed' }
     Check-Payload
     & (Join-Path $PSScriptRoot 'TestEvoModules.ps1') -Dll (Join-Path $root 'rime.dll') -ExpectedBits 64
     Set-Content -LiteralPath $ourFile -Value $token
-    # Reinstall must preserve both products' user data and use the same identity.
+    # Upgrade must retain the custom install directory, but not deploy.
+    $stamp = Join-Path $build '.wanxiang-deployed'
+    $before = (Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc
+    # Simulate shortcuts left by a previous installer; upgrade must remove them.
+    foreach ($name in $legacyLinks) {
+        New-Item -ItemType File -Path (Join-Path $startMenu $name) -Force | Out-Null
+    }
+    Write-Host 'Upgrade using the registered custom install root'
     Run-Silent $Installer
     Check-Original
+    Check-InstallRoot
+    Check-StartMenu
     Check-Payload
+    if ((Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc -ne $before) {
+        throw 'Upgrade unexpectedly deployed user resources'
+    }
+    Run-Silent (Join-Path $root 'WanxiangDeployer.exe') '/deploy'
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Upgrade removed user data' }
     Run-Silent (Join-Path $root 'uninstall.exe')
     Check-Original
     if (Test-Path $reg) { throw 'Product registration remains after uninstall' }
+    if (Test-Path -LiteralPath $startMenu) { throw 'Start menu folder remains after uninstall' }
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Uninstall removed user data' }
     Write-Host 'Install, redeploy, reinstall, uninstall and original namespace isolation passed.'
 } finally {

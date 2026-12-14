@@ -25,7 +25,11 @@ SetCompressor /SOLID lzma
 
 Name "${PRODUCT_TITLE} ${WEASEL_VERSION}"
 OutFile "archives\wanxiang-ime-windows-${PRODUCT_VERSION}-installer.exe"
-InstallDir "$PROGRAMFILES\wanxiang-ime"
+InstallDir "$PROGRAMFILES64\wanxiang-ime"
+Var RegisteredRoot
+Var RootOK
+Var RootFailure
+Var FailureCode
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
 VIAddVersionKey /LANG=2052 "ProductName" "万象拼音"
 VIAddVersionKey /LANG=2052 "CompanyName" "Wanxiang IME"
@@ -35,12 +39,52 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Based on GPL-3.0 Weasel, RIME Devel
 !define MUI_ICON "..\resource\wanxiang.ico"
 !define MUI_UNICON "..\resource\wanxiang.ico"
 !insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPagePre
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryPageLeave
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\WanxiangDeployer.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "打开万象拼音设置"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+; NSIS GetFullPathName rejects a path whose final component does not exist.
+; Normalize with the Win32 API before checking existence/ownership separately.
+; Accept only drive-qualified absolute paths, and never truncate the result.
+!macro NormalizeAbsolutePath INPUT OUTPUT
+  StrCpy $5 "${INPUT}"
+  StrCpy ${OUTPUT} ""
+  StrCpy $6 $5 2 1
+  ${If} $6 == ":\"
+    System::Call 'kernel32::GetFullPathNameW(w r5, i ${NSIS_MAX_STRLEN}, w .r6, p 0) i.r7'
+    ${If} $7 > 0
+    ${AndIf} $7 < ${NSIS_MAX_STRLEN}
+      StrCpy ${OUTPUT} $6
+      ; Expand an existing long name where possible, but a missing directory
+      ; is not an error here (fresh /D installs intentionally use one).
+      System::Call 'kernel32::GetLongPathNameW(w r6, w .r5, i ${NSIS_MAX_STRLEN}) i.r7'
+      ${If} $7 > 0
+      ${AndIf} $7 < ${NSIS_MAX_STRLEN}
+        StrCpy ${OUTPUT} $5
+      ${EndIf}
+      ${Do}
+        StrLen $7 ${OUTPUT}
+        ${If} $7 <= 3
+          ${ExitDo}
+        ${EndIf}
+        StrCpy $6 ${OUTPUT} 1 -1
+        ${If} $6 != "\"
+          ${ExitDo}
+        ${EndIf}
+        StrCpy ${OUTPUT} ${OUTPUT} -1
+      ${Loop}
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 Function .onInit
   ; Native ARM64 requires its own TSF binaries and is not part of this package.
@@ -56,42 +100,221 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
-  ; A fixed, private directory avoids overwriting an unrelated installation.
-  ${If} ${RunningX64}
-    StrCpy $INSTDIR "$PROGRAMFILES64\wanxiang-ime"
-    StrCpy $3 "$PROGRAMFILES64\Wanxiang"
-  ${Else}
-    StrCpy $INSTDIR "$PROGRAMFILES\wanxiang-ime"
-    StrCpy $3 "$PROGRAMFILES\Wanxiang"
-  ${EndIf}
   SetRegView 32
-  ReadRegStr $0 HKLM "${PRODUCT_KEY}" "InstallDir"
-  ; Previous test installs keep their verified location, never move/delete it.
-  ${If} $0 == $3
-    IfFileExists "$0\${MARKER}" 0 invalid_root
-    StrCpy $INSTDIR $0
-  ${ElseIf} $0 != ""
-  ${AndIf} $0 != $INSTDIR
-    Goto invalid_root
-  ${EndIf}
-  IfFileExists "$INSTDIR\*.*" 0 ready
-  IfFileExists "$INSTDIR\${MARKER}" ready
+  ReadRegStr $RegisteredRoot HKLM "${PRODUCT_KEY}" "InstallDir"
+  ; Keep a fresh /D override; upgrades retain their registered installation.
+  StrCmp $RegisteredRoot "" init_done
+  !insertmacro NormalizeAbsolutePath "$RegisteredRoot" $RegisteredRoot
+  StrCpy $RootFailure 12
+  StrCmp $RegisteredRoot "" invalid_registered_root
+  StrCpy $INSTDIR $RegisteredRoot
+  Call ValidateInstallRoot
+  StrCmp $RootOK 1 init_done
+invalid_registered_root:
+  SetErrorLevel $RootFailure
   IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "The destination is not an existing Wanxiang installation."
-  SetErrorLevel 1
+  MessageBox MB_OK|MB_ICONSTOP "已有安装目录无法验证（错误 $RootFailure），请检查原安装位置。"
   Abort
-ready:
+init_done:
+FunctionEnd
+
+; Validate a dedicated absolute directory on a local fixed drive. Walk
+; ancestors explicitly; do not follow junctions or overwrite system files.
+!macro DefineSafeRoot PREFIX
+Function ${PREFIX}CheckSafeRoot
+  StrCpy $RootOK 0
+  StrCpy $RootFailure 10
+  !insertmacro NormalizeAbsolutePath "$INSTDIR" $INSTDIR
+  StrLen $0 $INSTDIR
+  IntCmp $0 3 safe_done safe_done
+  StrCpy $0 $INSTDIR 2
+  StrCpy $1 $INSTDIR 2 1
+  StrCmp $1 ":\" 0 safe_done
+  StrCpy $5 "$0\"
+  System::Call 'kernel32::GetDriveTypeW(w r5) i.r1'
+  StrCmp $1 3 0 safe_done
+  StrCpy $RootFailure 11
+  StrCpy $2 $INSTDIR
+safe_trim:
+  StrCpy $1 $2 1 -1
+  StrCmp $1 "\" 0 safe_trimmed
+  StrCpy $2 $2 -1
+  Goto safe_trim
+safe_trimmed:
+  StrCmp $2 $0 safe_done
+  StrCpy $INSTDIR $2
+safe_loop:
+  StrCmp $2 $WINDIR safe_done
+  System::Call 'kernel32::GetFileAttributesW(w r2) i.r1 ?e'
+  Pop $5
+  StrCmp $1 "-1" 0 safe_existing
+  ; Access-denied and other failures are not equivalent to a missing path.
+  StrCmp $5 2 safe_parent
+  StrCmp $5 3 safe_parent
+  Goto safe_done
+safe_existing:
+  IntOp $3 $1 & 0x400
+  IntCmp $3 0 0 safe_done safe_done
+  IntOp $3 $1 & 0x10
+  IntCmp $3 0 safe_done
+safe_parent:
+  StrLen $3 $2
+safe_find_separator:
+  IntOp $3 $3 - 1
+  IntCmp $3 2 safe_good safe_done
+  StrCpy $1 $2 1 $3
+  StrCmp $1 "\" 0 safe_find_separator
+  StrCpy $2 $2 $3
+  Goto safe_loop
+safe_good:
+  StrCpy $RootOK 1
+safe_done:
+FunctionEnd
+!macroend
+!insertmacro DefineSafeRoot ""
+!insertmacro DefineSafeRoot "un."
+
+!macro CheckOwnedChild NAME
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${NAME}") i.r1'
+  IntCmp $1 -1 +3
+  IntOp $3 $1 & 0x400
+  IntCmp $3 0 0 owned_done owned_done
+!macroend
+
+!macro DefineOwnedRoot PREFIX
+Function ${PREFIX}CheckOwnedRoot
+  StrCpy $RootOK 0
+  StrCpy $RootFailure 12
+  StrCmp $RegisteredRoot "" owned_done
+  StrCmp $INSTDIR $RegisteredRoot 0 owned_done
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\${MARKER}") i.r1'
+  IntCmp $1 -1 owned_done
+  IntOp $3 $1 & 0x410
+  IntCmp $3 0 0 owned_done owned_done
+  ClearErrors
+  FileOpen $1 "$INSTDIR\${MARKER}" r
+  IfErrors owned_done
+  FileRead $1 $2
+  FileClose $1
+  StrCmp $2 "WanxiangIME$\r$\n" 0 owned_done
+  !insertmacro CheckOwnedChild "data"
+  !insertmacro CheckOwnedChild "data.next"
+  !insertmacro CheckOwnedChild "data.previous"
+  !insertmacro CheckOwnedChild "licenses"
+  !insertmacro CheckOwnedChild "wanxiang-deployment.marker"
+  !insertmacro CheckOwnedChild "WanxiangServer.exe"
+  !insertmacro CheckOwnedChild "WanxiangDeployer.exe"
+  !insertmacro CheckOwnedChild "WanxiangSetup.exe"
+  !insertmacro CheckOwnedChild "rime.dll"
+  !insertmacro CheckOwnedChild "wanxiang.dll"
+  !insertmacro CheckOwnedChild "wanxiangx64.dll"
+  StrCpy $RootOK 1
+owned_done:
+FunctionEnd
+!macroend
+!insertmacro DefineOwnedRoot ""
+!insertmacro DefineOwnedRoot "un."
+
+Function ValidateInstallRoot
+  Call CheckSafeRoot
+  StrCmp $RootOK 1 0 validate_done
+  StrCmp $RegisteredRoot "" new_root
+  Call CheckOwnedRoot
   Return
-invalid_root:
-  SetErrorLevel 1
+new_root:
+  ; Never install program files into an existing or future user workspace.
+  SetShellVarContext current
+  StrCpy $RootFailure 13
+  ReadRegStr $4 HKCU "${PRODUCT_KEY}" "UserDataDir"
+  StrCmp $4 "" user_root_ready
+  !insertmacro NormalizeAbsolutePath "$4" $4
+  StrCmp $4 "" user_path_bad
+user_root_ready:
+  StrCpy $2 $INSTDIR
+user_path_loop:
+  StrCmp $2 "$APPDATA\wanxiang-ime" user_path_bad
+  StrCmp $2 "$APPDATA\Wanxiang" user_path_bad
+  StrCmp $4 "" +2
+  StrCmp $2 $4 user_path_bad
+  StrLen $3 $2
+user_find_separator:
+  IntOp $3 $3 - 1
+  IntCmp $3 2 user_path_good user_path_good
+  StrCpy $1 $2 1 $3
+  StrCmp $1 "\" 0 user_find_separator
+  StrCpy $2 $2 $3
+  Goto user_path_loop
+user_path_bad:
+  StrCpy $RootOK 0
+  Return
+user_path_good:
+  StrCpy $RootOK 0
+  StrCpy $RootFailure 15
+  StrCpy $5 $INSTDIR
+  System::Call 'kernel32::GetFileAttributesW(w r5) i.r1 ?e'
+  Pop $6
+  StrCmp $1 "-1" 0 scan_existing
+  StrCmp $6 2 empty_root
+  StrCmp $6 3 empty_root
+  Return
+scan_existing:
+  ClearErrors
+  FindFirst $1 $2 "$INSTDIR\*"
+  IfErrors validate_done
+  StrCpy $RootFailure 14
+scan_root:
+  StrCmp $2 "" scan_empty
+  StrCmp $2 "." scan_next
+  StrCmp $2 ".." scan_next
+  FindClose $1
+  Return
+scan_next:
+  ClearErrors
+  FindNext $1 $2
+  IfErrors scan_empty
+  Goto scan_root
+scan_empty:
+  FindClose $1
+empty_root:
+  StrCpy $RootOK 1
+validate_done:
+FunctionEnd
+
+Function DirectoryPagePre
+  ; A registered installation must be upgraded in place.
+  StrCmp $RegisteredRoot "" +2
   Abort
+FunctionEnd
+
+Function DirectoryPageLeave
+  Call ValidateInstallRoot
+  StrCmp $RootOK 1 +3
+  MessageBox MB_OK|MB_ICONEXCLAMATION "请选择本机磁盘上的独立空目录，不要选择系统目录或其他软件目录。"
+  Abort
+FunctionEnd
+
+Function LaunchSettings
+  ; Launch through the interactive shell from the completed installer page.
+  ; No deployment or waiting for the settings window in the install section.
+  SetShellVarContext all
+  Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\${START_MENU}\输入法设置.lnk"'
 FunctionEnd
 
 Section "Wanxiang Pinyin"
   SetRegView 32
+  ; Also validate silent /D installs before touching the destination.
+  Call ValidateInstallRoot
+  StrCmp $RootOK 1 root_verified
+  SetErrorLevel $RootFailure
+  IfSilent +2
+  MessageBox MB_OK|MB_ICONSTOP "安装目录无效或包含其他文件（错误 $RootFailure）。"
+  Abort
+root_verified:
+  StrCpy $FailureCode 20
   SetShellVarContext all
-  SetOutPath "$INSTDIR"
   ClearErrors
+  SetOutPath "$INSTDIR"
+  IfErrors install_failed
   ; Never stop another input method's service.
   IfFileExists "$INSTDIR\WanxiangServer.exe" 0 service_stopped
   ExecWait '"$INSTDIR\WanxiangServer.exe" /q' $0
@@ -99,6 +322,7 @@ Section "Wanxiang Pinyin"
   StrCmp $0 "0" 0 install_failed
   Sleep 800
 service_stopped:
+  StrCpy $FailureCode 21
   FileOpen $1 "$INSTDIR\${MARKER}" w
   IfErrors install_failed
   FileWrite $1 "WanxiangIME$\r$\n"
@@ -131,6 +355,7 @@ service_stopped:
   File /r "licenses\*.*"
   IfErrors install_failed
 
+  StrCpy $FailureCode 22
   ; Stage the entire validated scheme, including nested Lua, dicts and Rewrite inputs.
   ; Only these owned installation directories are replaced; AppData is never removed.
   SetOutPath "$INSTDIR"
@@ -162,8 +387,15 @@ restore_data:
   Rename "$INSTDIR\data.previous" "$INSTDIR\data"
   Goto install_failed
 data_ready:
+  StrCpy $FailureCode 23
   ClearErrors
-  ; Leave a usable uninstaller even if registration or deployment fails.
+  ; Gate per-user deployment before registering the new TSF binaries.
+  FileOpen $1 "$INSTDIR\wanxiang-deployment.marker" w
+  IfErrors install_failed
+  FileWrite $1 "WanxiangIME$\r$\n${PRODUCT_VERSION}$\r$\n"
+  FileClose $1
+  IfErrors install_failed
+  ; Leave a usable uninstaller even if registration fails.
   WriteRegStr HKLM "${PRODUCT_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_TITLE}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
@@ -190,64 +422,66 @@ data_ready:
     StrCpy $2 "/sg"
   ${EndIf}
   ClearErrors
+  StrCpy $FailureCode 24
   ExecWait '"$INSTDIR\WanxiangSetup.exe" $2' $0
   IfErrors install_failed
   StrCmp $0 "0" 0 install_failed
-  ; Silent installs must remain non-interactive. Interactive first installs
-  ; use the same settings center as subsequent configuration.
-  IfSilent deploy_silent
-  ExecWait '"$INSTDIR\WanxiangDeployer.exe" /install' $0
-  Goto deploy_checked
-deploy_silent:
-  ExecWait '"$INSTDIR\WanxiangDeployer.exe" /deploy' $0
-deploy_checked:
-  IfErrors install_failed
-  StrCmp $0 "0" 0 install_failed
-
   ; The Win32 setup and both TSF architectures use the 32-bit product key.
   ; Autostart uses the native machine registry view.
   ${If} ${RunningX64}
     SetRegView 64
   ${EndIf}
+  StrCpy $FailureCode 25
+  ClearErrors
   WriteRegStr HKLM "${RUN_KEY}" "WanxiangServer" '"$INSTDIR\WanxiangServer.exe"'
+  IfErrors install_failed
   SetRegView 32
+  StrCpy $FailureCode 26
+  ClearErrors
   CreateDirectory "$SMPROGRAMS\${START_MENU}"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\万象拼音.lnk" "$INSTDIR\WanxiangServer.exe"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\输入法设置.lnk" "$INSTDIR\WanxiangDeployer.exe"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\重新部署.lnk" "$INSTDIR\WanxiangDeployer.exe" "/deploy-ui"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\用户词典管理.lnk" "$INSTDIR\WanxiangDeployer.exe" "/dict"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\同步用户数据.lnk" "$INSTDIR\WanxiangDeployer.exe" "/sync"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\用户文件夹.lnk" "$INSTDIR\WanxiangServer.exe" "/userdir"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\检查新版本.lnk" "$INSTDIR\WanxiangServer.exe" "/update"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\卸载万象拼音.lnk" "$INSTDIR\uninstall.exe"
-  ; Start automatically at the next logon, or from the Start menu. Avoid running
-  ; the persistent input service from the elevated installer.
+  IfErrors install_failed
+  ; Explicit working directory and empty arguments for the unified GUI entry.
+  SetOutPath "$INSTDIR"
+  IfErrors install_failed
+  IfFileExists "$INSTDIR\WanxiangDeployer.exe" 0 install_failed
+  CreateShortCut "$SMPROGRAMS\${START_MENU}\输入法设置.lnk" "$INSTDIR\WanxiangDeployer.exe" "" "$INSTDIR\WanxiangDeployer.exe" 0 SW_SHOWNORMAL
+  IfErrors install_failed
+  ; Remove only previously installed shortcuts when upgrading.
+  StrCpy $FailureCode 27
+  Delete "$SMPROGRAMS\${START_MENU}\万象拼音.lnk"
+  Delete "$SMPROGRAMS\${START_MENU}\重新部署.lnk"
+  Delete "$SMPROGRAMS\${START_MENU}\用户词典管理.lnk"
+  Delete "$SMPROGRAMS\${START_MENU}\同步用户数据.lnk"
+  Delete "$SMPROGRAMS\${START_MENU}\用户文件夹.lnk"
+  Delete "$SMPROGRAMS\${START_MENU}\检查新版本.lnk"
+  Delete "$SMPROGRAMS\${START_MENU}\卸载万象拼音.lnk"
+  IfErrors install_failed
+  ; The service is registered for logon; interactive setup uses the settings link.
+  ; Avoid running the persistent service from the elevated installer.
   Goto install_done
 install_failed:
-  SetErrorLevel 1
+  SetErrorLevel $FailureCode
   IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "Wanxiang installation or deployment failed. See the log and retry."
+  MessageBox MB_OK|MB_ICONSTOP "Wanxiang installation failed (error $FailureCode). See the log and retry."
   Abort
 install_done:
 SectionEnd
 
 Function un.onInit
-  ${If} ${RunningX64}
-    StrCpy $0 "$PROGRAMFILES64\wanxiang-ime"
-    StrCpy $1 "$PROGRAMFILES64\Wanxiang"
-  ${Else}
-    StrCpy $0 "$PROGRAMFILES\wanxiang-ime"
-    StrCpy $1 "$PROGRAMFILES\Wanxiang"
-  ${EndIf}
-  StrCmp $INSTDIR $0 check_marker
-  StrCmp $INSTDIR $1 0 reject
-check_marker:
-  IfFileExists "$INSTDIR\${MARKER}" accepted reject
+  SetRegView 32
+  ReadRegStr $RegisteredRoot HKLM "${PRODUCT_KEY}" "InstallDir"
+  StrCpy $RootFailure 12
+  StrCmp $RegisteredRoot "" reject
+  !insertmacro NormalizeAbsolutePath "$RegisteredRoot" $RegisteredRoot
+  StrCmp $RegisteredRoot "" reject
+  Call un.CheckSafeRoot
+  StrCmp $RootOK 1 0 reject
+  Call un.CheckOwnedRoot
+  StrCmp $RootOK 1 accepted
 reject:
-  SetErrorLevel 1
+  SetErrorLevel $RootFailure
   Abort
 accepted:
-  SetRegView 32
 FunctionEnd
 
 Section "Uninstall"
@@ -286,6 +520,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\data.next"
   RMDir /r "$INSTDIR\data.previous"
   RMDir /r "$INSTDIR\licenses"
+  Delete "$INSTDIR\wanxiang-deployment.marker"
   Delete "$INSTDIR\${MARKER}"
   Delete /REBOOTOK "$INSTDIR\uninstall.exe"
   RMDir /REBOOTOK "$INSTDIR"

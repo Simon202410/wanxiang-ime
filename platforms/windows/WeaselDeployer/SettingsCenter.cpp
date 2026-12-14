@@ -338,7 +338,7 @@ class SettingsCenter {
       return 1;
     ready_ = WorkspaceReady();
     wizard_ = !ready_;
-    upgrade_ = installing_ && ready_;
+    upgrade_ = ready_ && (installing_ || WanxiangDeploymentPending());
     LoadSchemas();
     if (ready_)
       LoadThemes();
@@ -476,9 +476,9 @@ class SettingsCenter {
     if (child) children_.push_back({child, x, y, w, h});
   }
   void Label(const std::wstring& text, int x, int y, int width, int height,
-             bool title = false, bool small = false) {
+             bool title = false, bool use_small_font = false) {
     Add(Control(page_hwnd_, L"STATIC", text, SS_LEFT | SS_NOPREFIX,
-                0, title ? title_ : small ? small_ : font_), x, y, width, height);
+                0, title ? title_ : use_small_font ? small_ : font_), x, y, width, height);
   }
   HWND PageButton(const std::wstring& text, int x, int y, int w, int h,
                   std::function<void()> action, ButtonKind kind = ButtonKind::Normal) {
@@ -546,7 +546,13 @@ class SettingsCenter {
     Place(primary_, w - 126, h - 49, 108, 34);
     Place(deploy_, w - 216, h - 49, 82, 34);
     Place(sync_, w - 306, h - 49, 82, 34);
-    BuildPage();
+    // Never re-enter core reads on the UI thread during an asynchronous write.
+    if (busy_ && page_ != Page::Deploy) {
+      ScrollTo(scroll_);
+      UpdateChrome();
+    } else {
+      BuildPage();
+    }
     InvalidateRect(hwnd_, nullptr, TRUE);
   }
 
@@ -911,6 +917,7 @@ class SettingsCenter {
     }, [this, target](bool ok) {
       ready_ = ok && WorkspaceReady();
       if (!ready_) {
+        wizard_ = true;
         status_ = L"部署失败，请修正后重试";
         BuildPage();
         return;
@@ -920,11 +927,7 @@ class SettingsCenter {
       LoadSchemas();
       LoadThemes();
       status_ = L"部署完成";
-      if (upgrade_) {
-        result_ = 0;
-        DestroyWindow(hwnd_);
-        return;
-      }
+      upgrade_ = false;
       ChangePage(target);
     });
     BuildPage();
@@ -1618,7 +1621,9 @@ class SettingsCenter {
         stage_ = static_cast<DeploymentStage>(w);
         if (stage_label_) SetWindowTextW(stage_label_, StageLabel(stage_));
         return 0;
-      case kStartUpgrade: StartDeploy(Page::Theme, false); return 0;
+      case kStartUpgrade:
+        if (!busy_ && ready_) StartDeploy(Page::Theme, false);
+        return 0;
       case kJobDone: {
         if (worker_.joinable()) worker_.join();
         busy_ = false;

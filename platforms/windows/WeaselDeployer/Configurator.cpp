@@ -205,6 +205,16 @@ int Configurator::UpdateWorkspace(bool report_errors,
         progress(DeploymentStage::Frontend);
       deployed = rime->deploy_config_file("weasel.yaml", "config_version");
     }
+    if (deployed) {
+      const auto stamp = WeaselUserDataPath() / L"build" / L".wanxiang-deployed";
+      std::ofstream done(stamp, std::ios::binary | std::ios::trunc);
+      done << WEASEL_PRODUCT_VERSION << '\n';
+      done.close();
+      if (!done) {
+        LOG(ERROR) << "Cannot record successful installation deployment.";
+        deployed = false;
+      }
+    }
     if (progress)
       progress(DeploymentStage::Resuming);
     return deployed ? 0 : 1;

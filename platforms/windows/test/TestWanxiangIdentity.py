@@ -43,10 +43,21 @@ installer = (ROOT / "output/install.nsi").read_text(encoding="utf-8-sig")
 assert 'File /r "data\\*.*"' in installer
 assert "Software\\Wanxiang\\IME" in installer
 assert "Uninstall\\WanxiangIME" in installer
-assert 'InstallDir "$PROGRAMFILES\\wanxiang-ime"' in installer
+assert 'InstallDir "$PROGRAMFILES64\\wanxiang-ime"' in installer
+assert '!insertmacro MUI_PAGE_DIRECTORY' in installer
+assert '!define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings' in installer
+section = installer.split('Section "Wanxiang Pinyin"', 1)[1].split('SectionEnd', 1)[0]
+assert 'WanxiangDeployer.exe" /install' not in section
+assert 'ExecWait \'"$INSTDIR\\WanxiangDeployer.exe" /deploy' not in section
+assert 'Call ValidateInstallRoot' in section
+assert 'kernel32::GetFullPathNameW(w r5,' in installer
+assert not re.search(r'(?m)^\s*GetFullPathName\s', installer), (
+    'NSIS GetFullPathName rejects nonexistent custom installation destinations')
+assert 'wanxiang-deployment.marker' in section
+assert 'Call un.CheckOwnedRoot' in installer
 assert "wanxiang-ime-windows-" in installer
 assert "Software\\Rime" not in installer
-assert "$APPDATA" not in installer
+assert 'RMDir /r "$APPDATA' not in installer  # Read-only destination checks are allowed.
 assert "rime-install" not in installer.lower() and "opencc" not in installer.lower()
 for name in ("get-rime.ps1", "plum", "output/rime-install-config.bat"):
     assert not (ROOT / name).exists(), name

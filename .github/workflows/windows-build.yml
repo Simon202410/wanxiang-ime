@@ -194,7 +194,10 @@ jobs:
         timeout-minutes: 20
         run: |
           $installer = @(Get-ChildItem output/archives/wanxiang-ime-windows-*-installer.exe -File)[0].FullName
-          ./test/TestWanxiangInstaller.ps1 -Installer $installer
+          $shortcutVerifier = Join-Path $env:RUNNER_TEMP 'TestSettingsShortcut.exe'
+          cl.exe /nologo /std:c++17 /EHsc test/TestSettingsShortcut.cpp /Fo"$env:RUNNER_TEMP\TestSettingsShortcut.obj" /Fe"$shortcutVerifier" /link ole32.lib uuid.lib shell32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./test/TestWanxiangInstaller.ps1 -Installer $installer -ShortcutVerifier $shortcutVerifier
       - uses: actions/upload-artifact@v7
         with:
           name: wanxiang-ime-windows-installer

@@ -102,20 +102,25 @@ void RimeWithWeaselHandler::_Setup() {
 }
 
 void RimeWithWeaselHandler::Initialize() {
-  m_disabled = _IsDeployerRunning();
+  if (m_initialized)
+    return;
+  m_disabled = _IsDeployerRunning() || WanxiangDeploymentPending();
   if (m_disabled) {
+    if (m_ui) m_ui->status().disabled = true;
     return;
   }
 
   LOG(INFO) << "Initializing la rime.";
   LOG(INFO) << "calling rime_api->initialize";
   rime_api->initialize(NULL);
+  m_initialized = true;
   LOG(INFO) << "starting Rime maintenance";
   if (rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
     LOG(INFO) << "waiting for Rime maintenance";
     rime_api->join_maintenance_thread();
   }
+  m_disabled = false;
 
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
@@ -153,8 +158,11 @@ void RimeWithWeaselHandler::Finalize() {
   m_active_session = 0;
   m_disabled = true;
   m_session_status_map.clear();
-  LOG(INFO) << "Finalizing la rime.";
-  rime_api->finalize();
+  if (m_initialized) {
+    LOG(INFO) << "Finalizing la rime.";
+    rime_api->finalize();
+    m_initialized = false;
+  }
 }
 
 DWORD RimeWithWeaselHandler::FindSession(WeaselSessionId ipc_id) {
@@ -231,6 +239,8 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
 }
 
 void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
+  if (!m_initialized)
+    return;
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
@@ -503,7 +513,6 @@ void RimeWithWeaselHandler::EndMaintenance() {
     Initialize();
     _UpdateUI(0);
   }
-  m_session_status_map.clear();
 }
 
 bool RimeWithWeaselHandler::SelectRuntimeSetting(
