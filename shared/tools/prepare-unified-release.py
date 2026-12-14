@@ -15,8 +15,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
 PLATFORMS = ("android", "windows")
 LOCK = "shared/manifests/windows-evo-sdk.json"
-COMMON = {"platforms/android/tools/bundle-wanxiang-scheme.py",
-          "platforms/android/native/wanxiang-scheme.json"}
+COMMON = {"shared/tools/bundle-wanxiang-scheme.py",
+          "shared/manifests/wanxiang-scheme.json"}
 MOBILE_ONLY = {f"wanxiang_{n}key.schema.yaml" for n in (9, 14, 17, 18)}
 
 

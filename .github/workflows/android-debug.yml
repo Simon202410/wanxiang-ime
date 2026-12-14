@@ -8,6 +8,9 @@ on:
       - 'shared/android/**'
       - 'shared/manifests/android-*.json'
       - 'shared/manifests/windows-evo-sdk.json'
+      - 'shared/manifests/wanxiang-scheme.json'
+      - 'shared/tools/bundle-wanxiang-scheme.py'
+      - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'version.txt'
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
@@ -20,6 +23,9 @@ on:
       - 'shared/android/**'
       - 'shared/manifests/android-*.json'
       - 'shared/manifests/windows-evo-sdk.json'
+      - 'shared/manifests/wanxiang-scheme.json'
+      - 'shared/tools/bundle-wanxiang-scheme.py'
+      - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'version.txt'
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
@@ -73,7 +79,7 @@ jobs:
         id: scheme
         run: |
           set -euo pipefail
-          commit=$(python3 tools/bundle-wanxiang-scheme.py --resolve)
+          commit=$(python3 ../../shared/tools/bundle-wanxiang-scheme.py --resolve)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "Wanxiang scheme: $commit" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
@@ -98,8 +104,8 @@ jobs:
       - run: python3 -m unittest discover -s ../../shared/tools -p test_unified_release.py
       - run: python3 -m unittest discover -s tools -p test_resolve_evo_sources.py
       - run: python3 -m unittest discover -s tools -p test_generate_release_notes.py
-      - run: python3 tools/test_bundle_wanxiang_scheme.py
-      - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ steps.scheme.outputs.commit }}'
+      - run: python3 ../../shared/tools/test_bundle_wanxiang_scheme.py
+      - run: python3 ../../shared/tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --output native/wanxiang-bundle --expected-commit '${{ steps.scheme.outputs.commit }}'
       - run: python3 tools/prepare-ci-ndk.py
       - run: ./prepare_personal_build.sh
       - name: Build current EVO engine against verified dependency SDK
@@ -164,7 +170,7 @@ jobs:
           test "$package" = wanxiang.pinyin.ime.debug
           cp "${apks[0]}" dist/wanxiang-debug.apk
           python3 tools/verify-direct-rime-apk.py dist/wanxiang-debug.apk
-          python3 tools/bundle-wanxiang-scheme.py --verify-apk dist/wanxiang-debug.apk --expected-commit '${{ steps.scheme.outputs.commit }}'
+          python3 ../../shared/tools/bundle-wanxiang-scheme.py --verify-apk dist/wanxiang-debug.apk --output native/wanxiang-bundle --expected-commit '${{ steps.scheme.outputs.commit }}'
           cp native/wanxiang-bundle/manifest.json dist/wanxiang-scheme-manifest.json
           cp "$RUNNER_TEMP/evo-sdk/librime/$BUILD_ABI/share/rime/source-manifest.json" dist/evo-source-manifest.json
           python3 -c 'import json, subprocess, zipfile; m = json.loads(zipfile.ZipFile("dist/wanxiang-debug.apk").read("assets/bundled/rime-sdk-manifest.json")); assert m["engine_family"] == "evo"; assert m["librime_commit"] == subprocess.check_output(["git", "-C", ".ci/evo", "rev-parse", "HEAD"], text=True).strip()'

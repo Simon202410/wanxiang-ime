@@ -28,7 +28,10 @@ class UnifiedReleaseTest(unittest.TestCase):
         self.assertEqual(release.affected("version.txt"), set())
         self.assertEqual(release.affected("CHANGELOG.md"), set())
         self.assertEqual(release.affected("platforms/windows/WeaselTSF/Composition.cpp"), {"windows"})
-        self.assertEqual(release.affected("platforms/android/tools/bundle-wanxiang-scheme.py"), {"android", "windows"})
+        for path in ("shared/tools/bundle-wanxiang-scheme.py",
+                     "shared/tools/test_bundle_wanxiang_scheme.py",
+                     "shared/manifests/wanxiang-scheme.json"):
+            self.assertEqual(release.affected(path), {"android", "windows"})
         self.assertEqual(release.affected("platforms/android/build-logic/convention/src/main/kotlin/Versions.kt"), {"android"})
 
     def test_first_unified_release_marks_both_platforms(self):

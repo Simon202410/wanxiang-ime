@@ -7,9 +7,9 @@ on:
       - 'shared/common/**'
       - 'shared/windows/**'
       - 'shared/manifests/windows-evo-sdk.json'
-      # These Android-hosted files are actual shared build inputs.
-      - 'platforms/android/tools/bundle-wanxiang-scheme.py'
-      - 'platforms/android/native/wanxiang-scheme.json'
+      - 'shared/tools/bundle-wanxiang-scheme.py'
+      - 'shared/tools/test_bundle_wanxiang_scheme.py'
+      - 'shared/manifests/wanxiang-scheme.json'
       - 'version.txt'
       - '.github/workflows/windows-build.yml'
   workflow_dispatch:
@@ -76,10 +76,11 @@ jobs:
           ref: ${{ steps.sources.outputs.scheme_commit }}
           path: .ci/windows-scheme-source
           persist-credentials: false
-      - name: Build the same validated scheme bundle as Android
-        working-directory: platforms/android
+      - name: 构建并校验万象公共方案资源包
         run: |
-          python tools/bundle-wanxiang-scheme.py --source ../../.ci/windows-scheme-source --output ../../.ci/windows-scheme-bundle --expected-commit '${{ steps.sources.outputs.scheme_commit }}'
+          python ../../shared/tools/test_bundle_wanxiang_scheme.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ../../shared/tools/bundle-wanxiang-scheme.py --source ../../.ci/windows-scheme-source --output ../../.ci/windows-scheme-bundle --expected-commit '${{ steps.sources.outputs.scheme_commit }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exclude mobile-only schemas from the Windows bundle
         run: |

@@ -49,6 +49,7 @@ jobs:
           python3 -m unittest discover -s tools -p test_validate_release_version.py
           python3 -m unittest discover -s tools -p test_generate_release_notes.py
           python3 -m unittest discover -s tools -p test_resolve_evo_sources.py
+          python3 ../../shared/tools/test_bundle_wanxiang_scheme.py
           python3 tools/validate-release-version.py --tag "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - name: Read the unified locked scheme snapshot
         id: scheme
@@ -162,7 +163,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.scheme_commit }}
           path: platforms/android/.ci/wanxiang-scheme
           persist-credentials: false
-      - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+      - run: python3 ../../shared/tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --output native/wanxiang-bundle --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
       - name: Build locked EVO Android SDK
         run: python3 tools/build-evo-sdk.py --core .ci/evo --dependencies native/rime-sdk --output "$RUNNER_TEMP/evo-sdk" --abi "$BUILD_ABI"
       - name: Build signed Release APK
@@ -197,7 +198,7 @@ jobs:
           set -euo pipefail
           apk="$RUNNER_TEMP/release-product/direct.apk"
           "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs "$apk"
-          python3 tools/bundle-wanxiang-scheme.py --verify-apk "$apk" --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+          python3 ../../shared/tools/bundle-wanxiang-scheme.py --verify-apk "$apk" --output native/wanxiang-bundle --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
           test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")" = wanxiang.pinyin.ime
           test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-name "$apk")" = "$BUILD_VERSION_NAME"
           case "$BUILD_ABI" in
@@ -288,7 +289,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.scheme_commit }}
           path: platforms/android/.ci/wanxiang-scheme
           persist-credentials: false
-      - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+      - run: python3 ../../shared/tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --output native/wanxiang-bundle --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
       - name: Build locked EVO Android SDK
         run: python3 tools/build-evo-sdk.py --core .ci/evo --dependencies native/rime-sdk --output "$RUNNER_TEMP/evo-sdk" --abi "$BUILD_ABI"
       - run: ./gradlew :app:testDebugUnitTest -PreleaseEvoSdkDir="$RUNNER_TEMP/evo-sdk"
@@ -320,7 +321,7 @@ jobs:
           set -euo pipefail
           python3 tools/foxy-perf/prepare-release-assets.py --artifacts release-artifacts --output final-release --expected-abis "$EXPECTED_ABIS" --expected-commit "$SOURCE_SHA"
           test "$(cat final-release/version.txt)" = "$BUILD_VERSION_NAME"
-          python3 tools/bundle-wanxiang-scheme.py --verify-release final-release --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+          python3 ../../shared/tools/bundle-wanxiang-scheme.py --verify-release final-release --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
           cp "release-artifacts/wanxiang-release-${EXPECTED_ABIS%%,*}/evo-release.lock.json" final-release/
           cd final-release
           sha256sum wanxiang-*.apk > SHA256SUMS.txt

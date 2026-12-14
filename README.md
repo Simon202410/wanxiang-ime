@@ -12,6 +12,7 @@
 - Android：从 `platforms/android/` 运行 Gradle Wrapper，保留原有构建、签名、SDK 和诊断流程。
 - Windows：在 `platforms/windows/` 使用 Visual Studio/MSBuild；初始移植保持上游工程结构，见 [EVO 接入说明](docs/windows/migration.md)。
 - `shared/` 用于跨平台版本、来源锁定与资源准备；不复制引擎和词库仓库。
+- 万象方案由 `shared/tools/bundle-wanxiang-scheme.py` 统一构建，读取 `shared/manifests/wanxiang-scheme.json`，各平台显式指定输出目录。Android 校验 APK 内嵌方案，Windows 仅在公共包基础上过滤移动端专用方案。
 - `.github/workflows/` 是唯一自动执行的 CI 入口。
 
 内核 [librime-evo](https://github.com/amzxyz/librime-evo)、[Lua](https://github.com/amzxyz/librime-evo-lua)、[Octagram](https://github.com/amzxyz/librime-evo-octagram) 及 [万象方案](https://github.com/amzxyz/rime-wanxiang) 继续独立维护。

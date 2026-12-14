@@ -11,7 +11,7 @@
 | `app/src/main/` | 输入、键盘／候选、设置、布局／主题、语音／AI、数据与更新 |
 | `app/src/main/java/org/fcitx/fcitx5/android/core/engine/` | 运行时引擎来源、授权、探测与配置绑定 |
 | `direct-rime/src/engine/java/`、`direct-rime/src/main/cpp/` | EVO 引擎接口、快照和 JNI，主应用与诊断模块共用（此处为现存内部目录名） |
-| `native/evo-release.lock.json`、`native/rime-sdk.lock.json`、`native/wanxiang-scheme.json` | CI 每次运行生成的 EVO 源码快照校验文件、过渡依赖归档锁及万象方案来源 |
+| `native/evo-release.lock.json`、`native/rime-sdk.lock.json`、`../../shared/manifests/wanxiang-scheme.json` | CI 每次运行生成的 EVO 源码快照校验文件、过渡依赖归档锁及万象方案来源 |
 
 EVO 前端的引擎桥接位于 `app/src/main/java/org/fcitx/fcitx5/android/core/`。`DirectRimeBackend` 保留唯一 native owner、实时 Binding／Snapshot／started、输入 epoch、keyGate 与事件交付；展示缓存及发布版本由 `DirectRimePublicationState` 持有。
 

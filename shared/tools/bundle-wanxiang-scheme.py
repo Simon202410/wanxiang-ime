@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import zipfile
 
-SOURCE = Path("native/wanxiang-scheme.json")
+SOURCE = Path(__file__).resolve().parents[1] / "manifests/wanxiang-scheme.json"
 REQUIRED = {"default.yaml", "wanxiang.schema.yaml", "wanxiang.dict.yaml",
             "aux_code.yaml", "wanxiang_algebra.yaml", "dicts/zi.dict.yaml",
             "dicts/jichu.dict.yaml"}
@@ -73,7 +73,7 @@ def file_digests(archive):
 
 
 def source_config():
-    config = json.loads(SOURCE.read_text())
+    config = json.loads(SOURCE.read_text(encoding="utf-8"))
     if config != {"repository": "amzxyz/rime-wanxiang",
                   "branch": "rime-wanxiang-for-librime-evo"}:
         raise ValueError("Unexpected Wanxiang scheme source")
@@ -231,7 +231,7 @@ def verify_release(directory, expected):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path)
-    parser.add_argument("--output", type=Path, default=Path("native/wanxiang-bundle"))
+    parser.add_argument("--output", type=Path, help="Platform-selected bundle directory")
     parser.add_argument("--resolve", action="store_true")
     parser.add_argument("--expected-commit")
     parser.add_argument("--high-compression", action="store_true",
@@ -246,8 +246,12 @@ if __name__ == "__main__":
             parser.error("--verify-release requires --expected-commit")
         verify_release(args.verify_release, args.expected_commit)
     elif args.verify_apk:
+        if args.output is None:
+            parser.error("--verify-apk requires --output pointing to the staged bundle")
         verify(args.verify_apk, args.expected_commit, args.output)
     elif args.source:
+        if args.output is None:
+            parser.error("--source requires --output")
         build(args.source, args.output, args.expected_commit,
               high_compression=args.high_compression or os.environ.get("GITHUB_ACTIONS") == "true")
     else:
