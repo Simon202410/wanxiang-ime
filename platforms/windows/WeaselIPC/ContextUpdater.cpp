@@ -111,6 +111,11 @@ void StatusUpdater::Store(Deserializer::KeyType const& k,
     return;
   }
 
+  if (k[1] == L"caps_lock") {
+    m_pTarget->p_status->caps_lock = bool_value;
+    return;
+  }
+
   if (k[1] == L"composing") {
     m_pTarget->p_status->composing = bool_value;
     return;

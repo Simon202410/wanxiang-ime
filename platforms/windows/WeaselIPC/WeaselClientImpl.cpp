@@ -59,8 +59,15 @@ bool ClientImpl::ProcessKeyEvent(KeyEvent const& keyEvent) {
   if (!_Active())
     return false;
 
+  KeyEvent event = keyEvent;
+  // A zero keycode is an existing status refresh request on thread focus.
+  if (!event.keycode) {
+    event.mask &= ~ibus::LOCK_MASK;
+    if (::GetKeyState(VK_CAPITAL) & 1)
+      event.mask |= ibus::LOCK_MASK;
+  }
   LRESULT ret =
-      _SendMessage(WEASEL_IPC_PROCESS_KEY_EVENT, keyEvent, session_id);
+      _SendMessage(WEASEL_IPC_PROCESS_KEY_EVENT, event, session_id);
   return ret != 0;
 }
 
@@ -130,7 +137,10 @@ void ClientImpl::UpdateInputPosition(RECT const& rc) {
 }
 
 void ClientImpl::FocusIn() {
-  DWORD client_caps = 0; /* TODO */
+  if (!_Active())
+    return;
+  const DWORD client_caps = (::GetKeyState(VK_CAPITAL) & 1)
+                                ? CLIENT_CAPS_LOCK_ON : 0;
   _SendMessage(WEASEL_IPC_FOCUS_IN, client_caps, session_id);
 }
 
@@ -186,6 +196,8 @@ bool ClientImpl::_WriteClientInfo() {
   channel << L"action=session\n";
   channel << L"session.client_app=" << app_name.c_str() << L"\n";
   channel << L"session.client_type=" << (is_ime ? L"ime" : L"tsf") << L"\n";
+  channel << L"session.caps_lock=" << ((::GetKeyState(VK_CAPITAL) & 1) ? L"1" : L"0")
+          << L"\n";
   channel << L".\n";
   return true;
 }

@@ -57,10 +57,15 @@ LRESULT ServerImpl::OnColorChange(UINT uMsg,
                                   WPARAM wParam,
                                   LPARAM lParam,
                                   BOOL& bHandled) {
-  if (IsUserDarkMode() != m_darkMode) {
-    m_darkMode = IsUserDarkMode();
-    m_pRequestHandler->UpdateColorTheme(m_darkMode);
+  const BOOL dark = IsUserDarkMode();
+  if (dark != m_darkMode) {
+    m_darkMode = dark;
+    if (m_pRequestHandler)
+      m_pRequestHandler->UpdateColorTheme(m_darkMode);
   }
+  // SystemUsesLightTheme can change independently of AppsUseLightTheme.
+  // Queue the tray refresh, rather than contacting the shell during broadcast.
+  PostMessage(WM_WEASEL_SERVICE_NOTIFY, 1, 0);
   return 0;
 }
 
@@ -139,7 +144,7 @@ LRESULT ServerImpl::OnServiceNotifyMessage(UINT uMsg,
   // without holding g_api_mutex, so that Shell_NotifyIcon inside the tray
   // update can never deadlock against the taskbar UI thread.
   if (m_trayRefreshCallback) {
-    m_trayRefreshCallback();
+    m_trayRefreshCallback(wParam != 0);
   }
   return 0;
 }
@@ -482,7 +487,7 @@ void Server::AddMenuHandler(UINT uID, CommandHandler handler) {
   m_pImpl->AddMenuHandler(uID, handler);
 }
 
-void Server::SetTrayRefreshCallback(std::function<void()> callback) {
+void Server::SetTrayRefreshCallback(std::function<void(bool)> callback) {
   m_pImpl->SetTrayRefreshCallback(callback);
 }
 

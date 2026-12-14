@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include <InputModeIcon.h>
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
@@ -270,7 +271,16 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
              << ", mask = " << keyEvent.mask << ", ipc_id = " << ipc_id;
   if (m_disabled)
     return FALSE;
-  RimeSessionId session_id = to_session_id(ipc_id);
+  SessionStatus& session = get_session_status(ipc_id);
+  session.caps_lock = weasel::CapsLockAfterKeyEvent(
+      (keyEvent.mask & ibus::LOCK_MASK) != 0,
+      keyEvent.keycode == ibus::Caps_Lock,
+      (keyEvent.mask & ibus::RELEASE_MASK) != 0);
+  // The zero-key focus refresh carries the lock bit only for the UI.
+  // Keep the original synthetic event unchanged when calling Rime.
+  if (!keyEvent.keycode)
+    keyEvent.mask &= ~ibus::LOCK_MASK;
+  RimeSessionId session_id = session.session_id;
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
@@ -350,6 +360,8 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
              << ", client_caps = " << client_caps;
   if (m_disabled)
     return;
+  get_session_status(ipc_id).caps_lock =
+      (client_caps & weasel::CLIENT_CAPS_LOCK_ON) != 0;
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
 }
@@ -412,6 +424,7 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
 void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
                                             LPWSTR buffer) {
   std::string app_name;
+  bool caps_lock = false;
   // parse request text
   wbufferstream bs(buffer, WEASEL_IPC_BUFFER_LENGTH);
   std::wstring line;
@@ -427,9 +440,12 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
       std::wstring lwr = line;
       to_lower(lwr);
       app_name = wtou8(lwr.substr(kClientAppKey.length()));
+    } else if (line == L"session.caps_lock=1") {
+      caps_lock = true;
     }
   }
   SessionStatus& session_status = get_session_status(ipc_id);
+  session_status.caps_lock = caps_lock;
   RimeSessionId session_id = session_status.session_id;
   // set app specific options
   if (!app_name.empty()) {
@@ -769,6 +785,9 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     actions.push_back("status");
     body.append(L"status.ascii_mode=")
         .append(Bool_wstring[!!status.is_ascii_mode])
+        .append(L"\n")
+        .append(L"status.caps_lock=")
+        .append(Bool_wstring[session_status.caps_lock])
         .append(L"\n")
         .append(L"status.composing=")
         .append(Bool_wstring[!!status.is_composing])
@@ -1443,6 +1462,7 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
     stat.schema_name = u8tow(status.schema_name);
     stat.schema_id = u8tow(status.schema_id);
     stat.ascii_mode = !!status.is_ascii_mode;
+    stat.caps_lock = session_status.caps_lock;
     stat.composing = !!status.is_composing;
     stat.disabled = !!status.is_disabled;
     stat.full_shape = !!status.is_full_shape;

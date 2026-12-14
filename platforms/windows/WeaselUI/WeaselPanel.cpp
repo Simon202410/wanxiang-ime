@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <resource.h>
+#include <InputModeIcon.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
@@ -76,6 +77,20 @@ void LoadIconIfNeed(wstring& oicofile,
                              STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
 }
 
+// Custom schema icons are owned handles. Built-in theme icons remain shared.
+static void LoadModeOverride(wstring& previous, const wstring& path,
+                             HICON& icon) {
+  if (previous == path)
+    return;
+  if (icon)
+    DestroyIcon(icon);
+  previous = path;
+  const int size = GetSystemMetrics(SM_CXICON);
+  icon = path.empty() ? nullptr
+      : (HICON)LoadImageW(nullptr, path.c_str(), IMAGE_ICON, size, size,
+                          LR_LOADFROMFILE);
+}
+
 WeaselPanel::WeaselPanel(UI& ui)
     : m_hWnd(nullptr),
       m_ctx(ui.ctx()),
@@ -91,11 +106,30 @@ WeaselPanel::WeaselPanel(UI& ui)
       hide_candidates(false) {
   // Prepare shared graphics resources early to reduce first paint latency.
   m_pD2D = std::make_shared<D2D>(m_style);
-  auto hInstance = GetModuleHandle(nullptr);
+  // The UI is linked into both the server EXE and TSF DLL. Resolve the
+  // module containing this code rather than the foreground application's EXE.
+  HMODULE hInstance = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                         reinterpret_cast<LPCWSTR>(&LoadModeOverride),
+                         &hInstance))
+    hInstance = GetModuleHandle(nullptr);
   m_iconAlpha = (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN), IMAGE_ICON,
                                  STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
+  m_iconUpper =
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_UPPER), IMAGE_ICON,
+                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
   m_iconEnabled =
       (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_ZH), IMAGE_ICON,
+                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
+  m_iconAlphaDark =
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_DARK), IMAGE_ICON,
+                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
+  m_iconUpperDark =
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_UPPER_DARK), IMAGE_ICON,
+                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
+  m_iconEnabledDark =
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_ZH_DARK), IMAGE_ICON,
                        STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
   m_iconFull =
       (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_FULL_SHAPE), IMAGE_ICON,
@@ -501,19 +535,27 @@ void WeaselPanel::DoPaint() {
     }
     if (m_layout->ShouldDisplayStatusIcon()) {
       ComPtr<ID2D1Bitmap1> pBitmap;
+      LoadModeOverride(m_current_ascii_icon, m_style.current_ascii_icon,
+                       m_customAscii);
+      LoadModeOverride(m_current_zhung_icon, m_style.current_zhung_icon,
+                       m_customChinese);
 #define LOADICON(x, icon, id) LoadIconIfNeed(m_##x, m_style.##x, icon, id)
-      LOADICON(current_ascii_icon, m_iconAlpha, IDI_EN);
-      LOADICON(current_zhung_icon, m_iconEnabled, IDI_ZH);
       LOADICON(current_full_icon, m_iconFull, IDI_FULL_SHAPE);
       LOADICON(current_half_icon, m_iconHalf, IDI_HALF_SHAPE);
 #undef LOADICON
 
-      HICON& ico =
+      const bool dark = IsUserDarkMode() != FALSE;
+      const HICON ascii = m_customAscii ? m_customAscii
+          : dark ? m_iconAlphaDark : m_iconAlpha;
+      const HICON chinese = m_customChinese ? m_customChinese
+          : dark ? m_iconEnabledDark : m_iconEnabled;
+      const HICON upper = dark ? m_iconUpperDark : m_iconUpper;
+      HICON ico =
           m_status.disabled ? m_iconDisabled
           : m_status.ascii_mode
-              ? m_iconAlpha
+              ? (m_status.caps_lock ? upper : ascii)
               : (m_status.type == SCHEMA
-                     ? m_iconEnabled
+                     ? chinese
                      : (m_status.full_shape ? m_iconFull : m_iconHalf));
       HRESULT hrIcon = m_pD2D->GetCachedBmpFromIcon(ico, pBitmap);
       // Draw the bitmap
@@ -1231,6 +1273,12 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
       return 0;
     case WM_PAINT:
       DoPaint();
+      break;
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+      if (::IsWindowVisible(hwnd))
+        RedrawWindow();
       break;
     case WM_DESTROY:
       OnDestroy();

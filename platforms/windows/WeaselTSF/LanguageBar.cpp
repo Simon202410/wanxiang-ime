@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include <resource.h>
+#include <InputModeIcon.h>
 #include <thread>
 #include <shellapi.h>
 #include "WeaselTSF.h"
@@ -59,10 +60,88 @@ CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
   _pTextService = pTextService;
   _guid = guid;
   ascii_mode = false;
+  caps_lock = (::GetKeyState(VK_CAPITAL) & 1) != 0;
+  _dark_taskbar = IsSystemDarkMode();
+  StartThemeWatch();
 }
 
 CLangBarItemButton::~CLangBarItemButton() {
+  StopThemeWatch();
   DllRelease();
+}
+
+namespace {
+constexpr UINT WM_WANXIANG_THEME_REFRESH = WM_APP + 1;
+}
+
+void CLangBarItemButton::StartThemeWatch() {
+  // A hidden top-level window receives WM_SETTINGCHANGE broadcasts even
+  // when no candidate window is open. Message-only windows do not.
+  _theme_window_class = L"WanxiangLangBarTheme_" +
+      std::to_wstring(reinterpret_cast<ULONG_PTR>(this));
+  WNDCLASSW wc = {};
+  wc.lpfnWndProc = ThemeWindowProc;
+  wc.hInstance = g_hInst;
+  wc.lpszClassName = _theme_window_class.c_str();
+  if (!RegisterClassW(&wc)) {
+    _theme_window_class.clear();
+    return;
+  }
+  _theme_window = CreateWindowExW(
+      WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, _theme_window_class.c_str(), L"",
+      WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g_hInst, this);
+  if (!_theme_window)
+    StopThemeWatch();
+}
+
+void CLangBarItemButton::StopThemeWatch() {
+  if (_theme_window) {
+    DestroyWindow(_theme_window);
+    _theme_window = nullptr;
+  }
+  if (!_theme_window_class.empty()) {
+    UnregisterClassW(_theme_window_class.c_str(), g_hInst);
+    _theme_window_class.clear();
+  }
+}
+
+LRESULT CALLBACK CLangBarItemButton::ThemeWindowProc(
+    HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+  if (msg == WM_NCCREATE) {
+    const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                      reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+  }
+  auto* self = reinterpret_cast<CLangBarItemButton*>(
+      GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  switch (msg) {
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+      // Notify TSF asynchronously; never call its sink during a shell broadcast.
+      PostMessageW(hwnd, WM_WANXIANG_THEME_REFRESH, 0, 0);
+      return 0;
+    case WM_WANXIANG_THEME_REFRESH:
+      if (self) {
+        self->AddRef();
+        self->RefreshIconTheme();
+        self->Release();
+      }
+      return 0;
+    case WM_NCDESTROY:
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+      break;
+  }
+  return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+void CLangBarItemButton::RefreshIconTheme() {
+  const bool dark = IsSystemDarkMode();
+  if (dark == _dark_taskbar)
+    return;
+  _dark_taskbar = dark;
+  if (_pLangBarItemSink)
+    _pLangBarItemSink->OnUpdate(TF_LBI_ICON);
 }
 
 STDMETHODIMP CLangBarItemButton::QueryInterface(REFIID riid, void** ppvObject) {
@@ -111,6 +190,8 @@ STDMETHODIMP CLangBarItemButton::GetStatus(DWORD* pdwStatus) {
 }
 
 STDMETHODIMP CLangBarItemButton::Show(BOOL fShow) {
+  if (fShow)
+    RefreshIconTheme();
   SetLangbarStatus(TF_LBI_STATUS_HIDDEN, fShow ? FALSE : TRUE);
   return S_OK;
 }
@@ -192,27 +273,27 @@ STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
 }
 
 STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
-  if (ascii_mode) {
-    if (_style.current_ascii_icon.empty())
-      *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_EN), IMAGE_ICON,
-                                  GetSystemMetrics(SM_CXSMICON),
-                                  GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-    else
-      *phIcon =
-          (HICON)LoadImageW(NULL, _style.current_ascii_icon.c_str(), IMAGE_ICON,
-                            GetSystemMetrics(SM_CXSMICON),
-                            GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
-  } else {
-    if (_style.current_zhung_icon.empty())
-      *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_ZH), IMAGE_ICON,
-                                  GetSystemMetrics(SM_CXSMICON),
-                                  GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-    else
-      *phIcon =
-          (HICON)LoadImageW(NULL, _style.current_zhung_icon.c_str(), IMAGE_ICON,
-                            GetSystemMetrics(SM_CXSMICON),
-                            GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
-  }
+  if (!phIcon)
+    return E_INVALIDARG;
+  *phIcon = NULL;
+  if (!_theme_window)
+    _dark_taskbar = IsSystemDarkMode();
+  const auto mode = weasel::SelectInputMode(ascii_mode, caps_lock);
+  // Preserve explicit schema icons for Chinese/lowercase. Uppercase has its
+  // own built-in icon so a custom ASCII icon cannot hide the lock state.
+  const auto& custom = mode == weasel::InputMode::Chinese
+                           ? _style.current_zhung_icon
+                           : _style.current_ascii_icon;
+  const int width = GetSystemMetrics(SM_CXSMICON);
+  const int height = GetSystemMetrics(SM_CYSMICON);
+  if (mode != weasel::InputMode::Uppercase && !custom.empty())
+    *phIcon = (HICON)LoadImageW(NULL, custom.c_str(), IMAGE_ICON, width, height,
+                               LR_LOADFROMFILE);
+  if (!*phIcon)
+    *phIcon = (HICON)LoadImageW(
+        g_hInst,
+        MAKEINTRESOURCEW(weasel::InputModeIconId(mode, _dark_taskbar)),
+        IMAGE_ICON, width, height, LR_SHARED);
   return (*phIcon == NULL) ? E_FAIL : S_OK;
 }
 
@@ -245,7 +326,20 @@ STDMETHODIMP CLangBarItemButton::UnadviseSink(DWORD dwCookie) {
   return S_OK;
 }
 
+void CLangBarItemButton::RefreshCapsLock() {
+  const bool locked = (::GetKeyState(VK_CAPITAL) & 1) != 0;
+  const bool dark = IsSystemDarkMode();
+  const bool changed = (ascii_mode && locked != caps_lock) ||
+                       dark != _dark_taskbar;
+  caps_lock = locked;
+  _dark_taskbar = dark;
+  if (changed && _pLangBarItemSink)
+    _pLangBarItemSink->OnUpdate(TF_LBI_ICON);
+}
+
 void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {
+  // Read the TSF client's own keyboard queue, not the server's queue.
+  caps_lock = (::GetKeyState(VK_CAPITAL) & 1) != 0;
   if (stat.ascii_mode != ascii_mode) {
     ascii_mode = stat.ascii_mode;
   }

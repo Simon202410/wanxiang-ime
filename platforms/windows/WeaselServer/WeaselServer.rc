@@ -110,7 +110,15 @@ IDI_WEASEL              ICON                    "..\\resource\\wanxiang.ico"
 
 IDI_EN                  ICON                    "..\\resource\\en.ico"
 
+IDI_EN_UPPER            ICON                    "..\\resource\\en_upper.ico"
+
 IDI_ZH                  ICON                    "..\\resource\\zh.ico"
+
+IDI_ZH_DARK             ICON                    "..\\resource\\zh_dark.ico"
+
+IDI_EN_DARK             ICON                    "..\\resource\\en_dark.ico"
+
+IDI_EN_UPPER_DARK       ICON                    "..\\resource\\en_upper_dark.ico"
 
 IDI_RELOAD              ICON                    "..\\resource\\reload.ico"
 

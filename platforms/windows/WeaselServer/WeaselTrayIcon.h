@@ -18,7 +18,8 @@ struct WeaselTrayIconState {
       : valid(false),
         display_tray_icon(false),
         disabled(false),
-        ascii_mode(false) {}
+        ascii_mode(false),
+        caps_lock(false) {}
 
   static WeaselTrayIconState From(const weasel::UIStyle& style,
                                   const weasel::Status& status) {
@@ -27,6 +28,7 @@ struct WeaselTrayIconState {
     state.display_tray_icon = style.display_tray_icon;
     state.disabled = status.disabled;
     state.ascii_mode = status.ascii_mode;
+    state.caps_lock = status.caps_lock;
     state.current_zhung_icon = style.current_zhung_icon;
     state.current_ascii_icon = style.current_ascii_icon;
     return state;
@@ -35,6 +37,7 @@ struct WeaselTrayIconState {
   bool operator==(const WeaselTrayIconState& rhs) const {
     return valid == rhs.valid && display_tray_icon == rhs.display_tray_icon &&
            disabled == rhs.disabled && ascii_mode == rhs.ascii_mode &&
+           caps_lock == rhs.caps_lock &&
            current_zhung_icon == rhs.current_zhung_icon &&
            current_ascii_icon == rhs.current_ascii_icon;
   }
@@ -47,6 +50,7 @@ struct WeaselTrayIconState {
   bool display_tray_icon;
   bool disabled;
   bool ascii_mode;
+  bool caps_lock;
   std::wstring current_zhung_icon;
   std::wstring current_ascii_icon;
 };
@@ -57,6 +61,7 @@ class WeaselTrayIcon : public CSystemTray {
     INITIAL,
     ZHUNG,
     ASCII,
+    ASCII_UPPER,
     DISABLED,
   };
 
@@ -70,12 +75,12 @@ class WeaselTrayIcon : public CSystemTray {
   void DisableRefresh();
 
   // Runs on the server message thread (no g_api_mutex held).
-  void ApplyRefresh();
+  void ApplyRefresh(bool check_theme = false);
 
  protected:
   virtual void CustomizeMenu(HMENU hMenu);
 
-  void Refresh(const WeaselTrayIconState& state);
+  void Refresh(const WeaselTrayIconState& state, bool force_icon = false);
 
   weasel::UIStyle& m_style;
   weasel::Status& m_status;
@@ -83,6 +88,7 @@ class WeaselTrayIcon : public CSystemTray {
   std::wstring m_schema_zhung_icon;
   std::wstring m_schema_ascii_icon;
   bool m_disabled;
+  bool m_dark_taskbar = false;  // server message thread only
 
   // Guarded by m_state_mutex.
   bool m_refresh_enabled = true;

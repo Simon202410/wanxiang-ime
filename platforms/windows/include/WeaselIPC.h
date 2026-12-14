@@ -40,6 +40,9 @@ enum WEASEL_IPC_COMMAND {
 #define WM_WEASEL_SERVICE_NOTIFY (WEASEL_IPC_LAST_COMMAND + 200)
 
 namespace weasel {
+// FocusIn's previously unused client capability word carries keyboard state.
+constexpr DWORD CLIENT_CAPS_LOCK_ON = 1;
+
 struct PipeMessage {
   WEASEL_IPC_COMMAND Msg;
   DWORD wParam;
@@ -167,9 +170,9 @@ class Server {
   void AddMenuHandler(UINT uID, CommandHandler handler);
   HWND GetHWnd();
 
-  // Callback invoked on the server message thread when a tray icon refresh is
-  // requested from a pipe worker thread.
-  void SetTrayRefreshCallback(std::function<void()> callback);
+  // Callback on the server message thread. The bool requests a theme check
+  // after a system settings broadcast, independently of a pipe worker update.
+  void SetTrayRefreshCallback(std::function<void(bool)> callback);
 
  private:
   ServerImpl* m_pImpl;

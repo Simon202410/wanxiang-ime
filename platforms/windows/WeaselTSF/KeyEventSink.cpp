@@ -3,6 +3,7 @@
 #include "WeaselTSF.h"
 #include <KeyEvent.h>
 #include "CandidateList.h"
+#include "LanguageBar.h"
 
 static weasel::KeyEvent prevKeyEvent;
 static BOOL prevfEaten = FALSE;
@@ -36,6 +37,9 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
     }
     if (!keyCountToSimulate)
       *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+    else if (ke.keycode == ibus::Caps_Lock)
+      // The synthetic key must not reach Rime, but its real lock state must.
+      m_client.FocusIn();
 
     if (ke.keycode == ibus::Caps_Lock) {
       if (prevKeyEvent.keycode == ibus::Caps_Lock && prevfEaten == TRUE &&
@@ -55,6 +59,8 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
       }
       if (keyCountToSimulate)
         keyCountToSimulate--;
+      if (_pLangBarButton)
+        _pLangBarButton->RefreshCapsLock();
     }
 
     prevfEaten = *pfEaten;
@@ -63,9 +69,11 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
 }
 
 STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
-  if (fForeground)
+  if (fForeground) {
     m_client.FocusIn();
-  else {
+    if (_pLangBarButton)
+      _pLangBarButton->RefreshCapsLock();
+  } else {
     m_client.FocusOut();
     _AbortComposition();
   }

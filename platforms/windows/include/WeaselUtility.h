@@ -79,6 +79,18 @@ inline BOOL IsUserDarkMode() {
   return false;
 }
 
+// Windows can use different modes for system surfaces (taskbar) and apps.
+inline bool IsSystemDarkMode() {
+  constexpr LPCWSTR key =
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+  DWORD data = 0;
+  DWORD size = sizeof(data);
+  if (RegGetValueW(HKEY_CURRENT_USER, key, L"SystemUsesLightTheme",
+                   RRF_RT_REG_DWORD, nullptr, &data, &size) == ERROR_SUCCESS)
+    return data == 0;
+  return IsUserDarkMode() != FALSE;
+}
+
 inline std::wstring string_to_wstring(const std::string& str,
                                       int code_page = CP_ACP) {
   // support CP_ACP and CP_UTF8 only

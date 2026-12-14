@@ -28,6 +28,7 @@ struct SessionStatus {
   }
   weasel::UIStyle style;
   RimeStatus status;
+  bool caps_lock = false;
   bool __synced;
   RimeSessionId session_id;
 };

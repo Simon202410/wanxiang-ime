@@ -11,10 +11,10 @@ class WeaselPanel {
   WeaselPanel(UI& ui);
   ~WeaselPanel() {
     ReleaseAllResources();
-    if (!m_current_zhung_icon.empty())
-      DestroyIcon(m_iconEnabled);
-    if (!m_current_ascii_icon.empty())
-      DestroyIcon(m_iconAlpha);
+    if (m_customChinese)
+      DestroyIcon(m_customChinese);
+    if (m_customAscii)
+      DestroyIcon(m_customAscii);
     if (!m_current_half_icon.empty())
       DestroyIcon(m_iconHalf);
     if (!m_current_full_icon.empty())
@@ -107,7 +107,13 @@ class WeaselPanel {
   an<D2D> m_pD2D;
   the<Layout> m_layout;
   HICON m_iconAlpha;
+  HICON m_iconUpper;
   HICON m_iconEnabled;
+  HICON m_iconAlphaDark;
+  HICON m_iconUpperDark;
+  HICON m_iconEnabledDark;
+  HICON m_customChinese = nullptr;
+  HICON m_customAscii = nullptr;
   HICON m_iconFull;
   HICON m_iconHalf;
   HICON m_iconDisabled;

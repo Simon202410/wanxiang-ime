@@ -7,6 +7,7 @@
 - 安装目录：Program Files 下的 wanxiang-ime；用户目录默认 `%APPDATA%\wanxiang-ime`。
 - 与小狼毫使用独立 TSF、IPC、服务、注册表及系统 DLL 名称；不会自动迁移旧小狼毫资料。
 - 内置万象方案（含 Lua、词库、Rewrite 数据），不下载传统 Rime 方案，不保留上游默认 `weasel.yaml`；界面配置直接来自万象方案的同名文件。Windows 打包时排除 9、14、17、18 键专用方案，保留全键盘及英文方案；不内置体积较大的 DLM 模型。
+- Windows 语言栏及可选托盘使用透明底万象绿三态字形：中文「中」、英文小写「a」、英文 Caps Lock 锁定「A」。自动跟随系统任务栏明暗主题，候选状态提示跟随应用主题。不改变引擎中英文切换或临时 Shift 输入行为；显式方案中文/英文小写图标仍可覆盖默认图标。
 - 自动更新暂未接通；手动检查打开 [万象发布页](https://github.com/amzxyz/wanxiang-ime/releases)。
 
 构建和验收详见 [迁移及开发说明](../../docs/windows/migration.md)。内部 Weasel 工程、配置文件名 `weasel.yaml` 暂时保留，方便上游修复同步；它只在万象自己的目录中使用。

@@ -153,6 +153,7 @@ struct Status {
   Status()
       : type(SCHEMA),
         ascii_mode(false),
+        caps_lock(false),
         composing(false),
         disabled(false),
         full_shape(false) {}
@@ -160,6 +161,7 @@ struct Status {
     schema_name.clear();
     schema_id.clear();
     ascii_mode = false;
+    caps_lock = false;
     composing = false;
     disabled = false;
     full_shape = false;
@@ -168,7 +170,7 @@ struct Status {
   bool operator==(const Status& status) const {
     return (status.schema_name == schema_name &&
             status.schema_id == schema_id && status.ascii_mode == ascii_mode &&
-            status.composing == composing && status.disabled == disabled &&
+            status.caps_lock == caps_lock && status.composing == composing && status.disabled == disabled &&
             status.full_shape == full_shape && status.type == type);
   }
   // 輸入方案
@@ -177,6 +179,7 @@ struct Status {
   std::wstring schema_id;
   // 轉換開關
   bool ascii_mode;
+  bool caps_lock;  // physical Caps Lock state, sampled by the focused client
   // 寫作狀態
   bool composing;
   // 維護模式（暫停輸入功能）

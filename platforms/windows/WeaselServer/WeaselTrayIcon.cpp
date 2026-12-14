@@ -4,10 +4,16 @@
 
 // nasty
 #include <resource.h>
+#include <InputModeIcon.h>
+#include <WeaselUtility.h>
 
-static UINT mode_icon[] = {IDI_ZH, IDI_ZH, IDI_EN, IDI_RELOAD};
-static const WCHAR* mode_label[] = {NULL, /*L"中文"*/ NULL, /*L"西文"*/ NULL,
-                                    L"Under maintenance"};
+// Select the icon's native small-size frame. Shared resource handles remain
+// valid for taskbar recreation and don't need to be destroyed after SetIcon.
+static HICON LoadSmallModeIcon(UINT id) {
+  return (HICON)LoadImageW(GetModuleHandle(NULL), MAKEINTRESOURCEW(id),
+                          IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                          GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+}
 
 WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
     : m_style(ui.style()),
@@ -21,8 +27,9 @@ void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {}
 
 BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {
   HMODULE hModule = GetModuleHandle(NULL);
-  CIcon icon;
-  icon.LoadIconW(IDI_ZH);
+  m_dark_taskbar = IsSystemDarkMode();
+  HICON icon = LoadSmallModeIcon(
+      weasel::InputModeIconId(weasel::InputMode::Chinese, m_dark_taskbar));
   BOOL bRet =
       CSystemTray::Create(hModule, NULL, WM_WEASEL_TRAY_NOTIFY,
                           get_weasel_ime_name().c_str(), icon, IDR_MENU_POPUP);
@@ -52,18 +59,25 @@ void WeaselTrayIcon::RequestRefresh() {
   }
 }
 
-void WeaselTrayIcon::ApplyRefresh() {
+void WeaselTrayIcon::ApplyRefresh(bool check_theme) {
+  bool theme_changed = false;
+  if (check_theme) {
+    const bool dark = IsSystemDarkMode();
+    theme_changed = dark != m_dark_taskbar;
+    m_dark_taskbar = dark;
+  }
   WeaselTrayIconState state;
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
-    if (!m_refresh_pending || !m_refresh_enabled) {
+    if ((!m_refresh_pending && !theme_changed) || !m_refresh_enabled ||
+        !m_pending_state.valid) {
       return;
     }
     state = m_pending_state;
     m_refresh_pending = false;
     m_refresh_in_progress = true;
   }
-  Refresh(state);
+  Refresh(state, theme_changed);
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
     m_refresh_in_progress = false;
@@ -78,7 +92,8 @@ void WeaselTrayIcon::DisableRefresh() {
   m_state_cv.wait(lock, [this] { return !m_refresh_in_progress; });
 }
 
-void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
+void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state,
+                             bool force_icon) {
   if (!state.display_tray_icon &&
       !state.disabled)  // display notification when deploying
   {
@@ -89,38 +104,28 @@ void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
     m_disabled = false;
     return;
   }
-  WeaselTrayMode mode = state.disabled     ? DISABLED
-                        : state.ascii_mode ? ASCII
-                                           : ZHUNG;
-  /* change icon, when
-          1,mode changed
-          2,icon changed
-          3,both m_schema_zhung_icon and state.current_zhung_icon empty(for
-     initialize) 4,both m_schema_ascii_icon and state.current_ascii_icon
-     empty(for initialize)
-  */
-  if (mode != m_mode || m_schema_zhung_icon != state.current_zhung_icon ||
-      (m_schema_zhung_icon.empty() && state.current_zhung_icon.empty()) ||
-      m_schema_ascii_icon != state.current_ascii_icon ||
-      (m_schema_ascii_icon.empty() && state.current_ascii_icon.empty())) {
+  const auto input_mode = weasel::SelectInputMode(state.ascii_mode, state.caps_lock);
+  const WeaselTrayMode mode =
+      state.disabled ? DISABLED
+      : input_mode == weasel::InputMode::Chinese ? ZHUNG
+      : input_mode == weasel::InputMode::Uppercase ? ASCII_UPPER
+                                                   : ASCII;
+  if (force_icon || mode != m_mode ||
+      m_schema_zhung_icon != state.current_zhung_icon ||
+      m_schema_ascii_icon != state.current_ascii_icon) {
     ShowIcon();
     m_mode = mode;
     m_schema_zhung_icon = state.current_zhung_icon;
     m_schema_ascii_icon = state.current_ascii_icon;
-    if (mode == ASCII) {
-      if (m_schema_ascii_icon.empty())
-        SetIcon(mode_icon[mode]);
-      else
-        SetIcon(m_schema_ascii_icon.c_str());
-    } else if (mode == ZHUNG) {
-      if (m_schema_zhung_icon.empty())
-        SetIcon(mode_icon[mode]);
-      else
-        SetIcon(m_schema_zhung_icon.c_str());
-    } else
-      SetIcon(mode_icon[mode]);
+    const auto& custom = mode == ZHUNG ? m_schema_zhung_icon : m_schema_ascii_icon;
+    const UINT id = state.disabled
+                        ? IDI_RELOAD
+                        : weasel::InputModeIconId(input_mode, m_dark_taskbar);
+    if ((mode != ZHUNG && mode != ASCII) || custom.empty() ||
+        !SetIcon(custom.c_str()))
+      SetIcon(LoadSmallModeIcon(id));
 
-    if (mode_label[mode] && m_disabled == false) {
+    if (mode == DISABLED && !m_disabled) {
       CString info;
       info.LoadStringW(IDS_STR_UNDER_MAINTENANCE);
       ShowBalloon(info, get_weasel_ime_name().c_str());

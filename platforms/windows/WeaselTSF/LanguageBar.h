@@ -33,15 +33,26 @@ class CLangBarItemButton : public ITfLangBarItemButton, public ITfSource {
   BOOL IsLangBarDisabled() { return (_status & TF_LBI_STATUS_DISABLED); }
 
   void UpdateWeaselStatus(weasel::Status stat);
+  void RefreshCapsLock();
   void SetLangbarStatus(DWORD dwStatus, BOOL fSet);
 
  private:
+  void StartThemeWatch();
+  void StopThemeWatch();
+  void RefreshIconTheme();
+  static LRESULT CALLBACK ThemeWindowProc(HWND hwnd, UINT msg,
+                                          WPARAM wparam, LPARAM lparam);
+
   GUID _guid;
   com_ptr<WeaselTSF> _pTextService;
   com_ptr<ITfLangBarItemSink> _pLangBarItemSink;
   LONG _cRef; /* COM Reference count */
   DWORD _status;
   bool ascii_mode;
+  bool caps_lock;
+  bool _dark_taskbar = false;
+  HWND _theme_window = nullptr;
+  std::wstring _theme_window_class;
   weasel::UIStyle& _style;
   std::wstring _current_schema_zhung_icon;
   std::wstring _current_schema_ascii_icon;
