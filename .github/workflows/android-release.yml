@@ -1,4 +1,4 @@
-name: "正式版构建｜Android APK 签名打包"
+name: "内部构建｜安卓正式 APK（仅由正式发行调用）"
 
 on:
   workflow_call:

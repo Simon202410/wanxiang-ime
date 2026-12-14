@@ -1,4 +1,4 @@
-name: "正式发行｜版本 PR 与双端统一发布"
+name: "正式发行入口｜版本 PR 与安卓、Windows 同步发布"
 
 on:
   push:

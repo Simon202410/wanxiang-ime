@@ -1,4 +1,4 @@
-name: "Windows 安装包｜dev 开发测试与正式版共用"
+name: "开发测试｜Windows 安装包（兼供正式发行）"
 on:
   push:
     branches: [dev]

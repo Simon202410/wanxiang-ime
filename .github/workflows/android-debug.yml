@@ -1,4 +1,4 @@
-name: "开发测试｜Android APK 打包（dev / PR）"
+name: "开发测试｜安卓测试包（dev / PR）"
 on:
   push:
     branches: [dev]
