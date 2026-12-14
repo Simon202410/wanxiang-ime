@@ -12,45 +12,47 @@
       "changelog-sections": [
         {
           "type": "feat",
-          "section": "功能与改进"
+          "section": "变更记录"
         },
         {
           "type": "fix",
-          "section": "问题修复"
+          "section": "变更记录"
         },
         {
           "type": "perf",
-          "section": "性能优化"
+          "section": "变更记录"
         },
         {
           "type": "refactor",
-          "section": "重构"
+          "section": "变更记录"
         },
         {
           "type": "revert",
-          "section": "撤销"
+          "section": "变更记录"
         },
         {
           "type": "build",
-          "section": "构建"
+          "section": "变更记录"
         },
         {
           "type": "ci",
-          "section": "持续集成"
+          "section": "变更记录"
         },
         {
           "type": "dict",
-          "section": "词库更新"
+          "section": "变更记录"
         },
         {
           "type": "docs",
-          "section": "文档"
+          "section": "变更记录"
         },
         {
           "type": "chore",
-          "section": "其他变更"
+          "section": "变更记录"
         }
       ]
     }
-  }
+  },
+  "skip-changelog": true,
+  "pull-request-header": "此 PR 用于确认统一发行版本；以下为提交预览，正式发行说明按平台整理并随安装包发布。"
 }
