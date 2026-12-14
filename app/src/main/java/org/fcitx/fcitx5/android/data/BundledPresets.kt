@@ -68,21 +68,31 @@ object BundledPresets {
      */
     private val assetSizes = mapOf(
         "bundled/icon_themes/谷歌.json" to 68073,
-        "bundled/icon_themes/林间手札.json" to 27911,
-        "bundled/icon_themes/苔色漫游.json" to 64793,
-        "bundled/icon_themes/松影线稿.json" to 34656,
-        "bundled/icon_themes/秋林拾色.json" to 28298
+        "bundled/icon_themes/林间手札.json" to 95571,
+        "bundled/icon_themes/苔色漫游.json" to 42702,
+        "bundled/icon_themes/松影线稿.json" to 61625,
+        "bundled/icon_themes/秋林拾色.json" to 98787
     )
 
     // 森林系内置历史版本：允许跨版本升级，只替换字节完全一致的原版。
     private val assetPreviousBlobs = mapOf(
-        "bundled/icon_themes/林间手札.json" to setOf("4b2791fa13aa24b403b2b9172e5221f509825609"),
+        "bundled/icon_themes/林间手札.json" to setOf(
+            "4b2791fa13aa24b403b2b9172e5221f509825609",
+            "ac8765fed9510a82d66f34d62279ca25d636d6b9"
+        ),
         "bundled/icon_themes/苔色漫游.json" to setOf(
             "e89df16faede2941d06f874035909f8a8575ad7d",
-            "3b49b0db81501fac5f7d40116e1c09bcce1e16d4"
+            "3b49b0db81501fac5f7d40116e1c09bcce1e16d4",
+            "240f7cd69e70dd0910035568962ffe82cbb26c8e"
         ),
-        "bundled/icon_themes/松影线稿.json" to setOf("e1637781b0db63e0f350c27c2a8e0db51dd2279e"),
-        "bundled/icon_themes/秋林拾色.json" to setOf("bc625dcef547ed128822bdf99e11c36106a4239f")
+        "bundled/icon_themes/松影线稿.json" to setOf(
+            "e1637781b0db63e0f350c27c2a8e0db51dd2279e",
+            "c1854a3c2413bafacce7c15cb8e57714f8ef12f3"
+        ),
+        "bundled/icon_themes/秋林拾色.json" to setOf(
+            "bc625dcef547ed128822bdf99e11c36106a4239f",
+            "d7d353a797111600cbfb61bdc008cda79d2e5c78"
+        )
     )
 
     /**

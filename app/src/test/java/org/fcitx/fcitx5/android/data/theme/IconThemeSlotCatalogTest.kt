@@ -72,6 +72,18 @@ class IconThemeSlotCatalogTest {
                 IconTheme.LETTER_SLOTS.map { icons.getValue(it).jsonPrimitive.content }.toSet().size)
             val digits = ('0'..'9').map { icons.getValue("keys.numpad.$it").jsonPrimitive.content }
             assertEquals("$name digit glyphs", 10, digits.toSet().size)
+            val numberSwitch = icons.getValue("keys.numpad").jsonPrimitive.content
+            for (digit in 1..3) {
+                assertTrue("$name number switch must display digit $digit",
+                    numberSwitch.contains("id=\"digit-$digit\""))
+            }
+            assertTrue("$name number switch must use vector numerals",
+                "<text" !in numberSwitch && "<circle" !in numberSwitch)
+            for (slot in listOf("keys.comma", "keys.period")) {
+                val svg = icons.getValue(slot).jsonPrimitive.content
+                assertTrue("$name/$slot should sit below its original position",
+                    svg.contains("translate(0 "))
+            }
             for (slot in listOf("keys.comma", "keys.period", "keys.numpad.decimal")) {
                 val svg = icons.getValue(slot).jsonPrimitive.content
                 assertTrue("$name/$slot should use unwrapped punctuation",

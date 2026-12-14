@@ -77,7 +77,7 @@ class BundledPresetsUpgradeTest {
             ClassParameter.from(ByteArray::class.java, latest)
         )
 
-        for (version in listOf(1, 2)) {
+        for (version in listOf(1, 2, 3)) {
             val old = requireNotNull(javaClass.classLoader!!.getResourceAsStream(
                 "bundled/forest-roam-icon-theme-v$version.json"
             )).use { it.readBytes() }
