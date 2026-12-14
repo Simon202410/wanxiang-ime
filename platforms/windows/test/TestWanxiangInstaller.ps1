@@ -34,6 +34,13 @@ function Check-Payload {
         $_.FullName.Substring($dataRoot.Length + 1).Replace('\','/')
     })
     if (Compare-Object $expected $actual) { throw 'Installed shared scheme file list differs from manifest' }
+    foreach ($keys in @(9,14,17,18)) {
+        $name = "wanxiang_${keys}key.schema.yaml"
+        if ($name -in $actual) { throw "Mobile-only schema shipped on Windows: $name" }
+    }
+    foreach ($name in @('wanxiang.schema.yaml','wanxiang_english.schema.yaml')) {
+        if ($name -notin $actual) { throw "Desktop schema missing: $name" }
+    }
     foreach ($file in $manifest.file_hashes.PSObject.Properties) {
         $p = Join-Path $dataRoot $file.Name
         if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $file.Value.sha256) {

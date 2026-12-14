@@ -71,6 +71,10 @@ jobs:
         run: |
           python tools/bundle-wanxiang-scheme.py --source ../../.ci/windows-scheme-source --output ../../.ci/windows-scheme-bundle --expected-commit '${{ steps.sources.outputs.scheme_commit }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exclude mobile-only schemas from the Windows bundle
+        run: |
+          python tools/filter-wanxiang-bundle.py ../../.ci/windows-scheme-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage EVO SDK and scheme resources
         run: |
           ./tools/prepare-evo-sdk.ps1
