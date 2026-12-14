@@ -58,7 +58,8 @@ class IconThemeSlotCatalogTest {
     @Test fun bundledForestIconThemesUseRegisteredSlotsAndValidSvg() {
         val dir = File("src/main/assets/bundled/icon_themes")
             .takeIf { it.isDirectory } ?: File("app/src/main/assets/bundled/icon_themes")
-        val names = listOf("林间手札.json", "苔色漫游.json", "松影线稿.json", "秋林拾色.json")
+        val names = listOf("林间手札", "苔色漫游", "松影线稿", "秋林拾色")
+            .flatMap { listOf("$it.json", "${it}·文楷版.json") }
         val known = IconTheme.ALL_SLOTS.toSet()
         for (name in names) {
             val file = File(dir, name)
@@ -79,10 +80,14 @@ class IconThemeSlotCatalogTest {
             }
             assertTrue("$name number switch must use vector numerals",
                 "<text" !in numberSwitch && "<circle" !in numberSwitch)
-            for (slot in listOf("keys.comma", "keys.period")) {
-                val svg = icons.getValue(slot).jsonPrimitive.content
-                assertTrue("$name/$slot should sit below its original position",
-                    svg.contains("translate(0 "))
+            // The original forest assets use a translation; the WenKai variants
+            // have their adjusted punctuation baselines baked into the outlines.
+            if (!name.endsWith("·文楷版.json")) {
+                for (slot in listOf("keys.comma", "keys.period")) {
+                    val svg = icons.getValue(slot).jsonPrimitive.content
+                    assertTrue("$name/$slot should sit below its original position",
+                        svg.contains("translate(0 "))
+                }
             }
             for (slot in listOf("keys.comma", "keys.period", "keys.numpad.decimal")) {
                 val svg = icons.getValue(slot).jsonPrimitive.content
@@ -100,6 +105,28 @@ class IconThemeSlotCatalogTest {
             }
             assertTrue("$name thumbnail is not supported by AndroidSVG", SVG.getFromString(thumbnail) != null)
         }
+    }
+
+    @Test fun wenKaiVariantsReplaceGlyphsWithoutChangingFunctionIcons() {
+        val dir = File("src/main/assets/bundled/icon_themes")
+            .takeIf { it.isDirectory } ?: File("app/src/main/assets/bundled/icon_themes")
+        val glyphSlots = IconTheme.LETTER_SLOTS.toSet() + ('0'..'9').map { "keys.numpad.$it" } +
+            setOf("keys.numpad", "keys.comma", "keys.period", "keys.numpad.decimal",
+                "keys.numpad.add", "keys.numpad.multiply", "keys.numpad.divide",
+                "keys.numpad.equal", "keys.numpad.at", "keys.numpad.percent")
+        for (name in listOf("林间手札", "苔色漫游", "松影线稿", "秋林拾色")) {
+            val original = Json.decodeFromString<IconTheme>(File(dir, "$name.json").readText())
+            val variant = Json.decodeFromString<IconTheme>(File(dir, "${name}·文楷版.json").readText())
+            assertEquals("${name}·文楷版", variant.name)
+            assertTrue(variant.author.contains("LXGW WenKai Mono Latin"))
+            assertEquals(original.icons.keys, variant.icons.keys)
+            assertEquals(glyphSlots, original.icons.keys.filter { original.icons[it] != variant.icons[it] }.toSet())
+            for (slot in glyphSlots) {
+                val svg = variant.icons.getValue(slot)
+                assertTrue("$name/$slot must be an outline", "<path" in svg && "<text" !in svg && "<image" !in svg)
+            }
+        }
+        assertTrue(File(dir.parentFile, "icon-licenses/LXGW-WenKai-OFL.txt").isFile)
     }
 
     @Test fun mossWalkHasDistinctGlyphsAndConsistentPunctuation() {

@@ -148,7 +148,11 @@ object BundledPresets {
         "林间手札.json",
         "苔色漫游.json",
         "松影线稿.json",
-        "秋林拾色.json"
+        "秋林拾色.json",
+        "林间手札·文楷版.json",
+        "苔色漫游·文楷版.json",
+        "松影线稿·文楷版.json",
+        "秋林拾色·文楷版.json"
     )
 
     /**

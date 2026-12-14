@@ -259,7 +259,9 @@ class BundledPresetsUpgradeTest {
         val registered = ReflectionHelpers.getField<List<String>>(BundledPresets, "iconThemeAssets")
         val required = setOf(
             "水彩.json", "经典.json", "谷歌.json", "无题.json", "长日将烬.json",
-            "林间手札.json", "苔色漫游.json", "松影线稿.json", "秋林拾色.json"
+            "林间手札.json", "苔色漫游.json", "松影线稿.json", "秋林拾色.json",
+            "林间手札·文楷版.json", "苔色漫游·文楷版.json",
+            "松影线稿·文楷版.json", "秋林拾色·文楷版.json"
         )
         val names = registered.toSet()
         assertTrue("Missing bundled icon themes: ${required - names}", names.containsAll(required))
