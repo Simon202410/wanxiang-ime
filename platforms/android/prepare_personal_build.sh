@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 # The only remaining submodule supplies Rime presets. Engine artifacts are
 # downloaded from the pinned librime SDK release with checksum verification.

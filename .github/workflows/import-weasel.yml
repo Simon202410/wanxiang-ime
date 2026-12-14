@@ -1,0 +1,39 @@
+name: Import Weasel Nightly (migration only)
+on:
+  push:
+    branches: [migration/windows]
+    paths:
+      - '.github/workflows/import-weasel.yml'
+      - 'shared/tools/import-weasel.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wanxiang-windows-import
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.repository == 'amzxyz/wanxiang-ime' && github.ref == 'refs/heads/migration/windows'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: migration/windows
+          fetch-depth: 0
+          submodules: false
+      - name: Import exact upstream source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git cat-file -e HEAD:platforms/windows 2>/dev/null; then
+            test "$(git rev-parse HEAD:platforms/windows)" = 3ec73f62dffec0e96affdf80fcafb3ef110a8bc7
+            exit 0
+          fi
+          bash shared/tools/import-weasel.sh
+          git push origin HEAD:refs/heads/migration/windows
+          echo "Imported source: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified upstream tree: $(git rev-parse HEAD:platforms/windows)" >> "$GITHUB_STEP_SUMMARY"

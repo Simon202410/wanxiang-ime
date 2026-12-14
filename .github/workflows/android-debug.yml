@@ -1,12 +1,25 @@
 name: Wanxiang Debug APK
 on:
   push:
-    branches: [dev]
+    branches: [dev, migration/windows]
+    paths:
+      - 'platforms/android/**'
+      - 'shared/**'
+      - '.github/workflows/android-debug.yml'
+      - '.gitmodules'
   pull_request:
     branches: [wanxiang]
+    paths:
+      - 'platforms/android/**'
+      - 'shared/**'
+      - '.github/workflows/android-debug.yml'
+      - '.gitmodules'
   workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: platforms/android
 jobs:
   debug:
     if: github.event_name != 'push' || !github.event.created
@@ -18,7 +31,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: recursive
+          submodules: false
+      - name: Initialize Android presets
+        run: git submodule update --init --depth 1 native/rime-prelude
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -30,21 +45,21 @@ jobs:
         with:
           repository: amzxyz/librime-evo
           ref: ${{ steps.evo.outputs.commit }}
-          path: .ci/evo
+          path: platforms/android/.ci/evo
           submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: amzxyz/librime-evo-lua
           ref: ${{ steps.evo.outputs.lua_commit }}
-          path: .ci/evo/plugins/lua
+          path: platforms/android/.ci/evo/plugins/lua
           submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: amzxyz/librime-evo-octagram
           ref: ${{ steps.evo.outputs.octagram_commit }}
-          path: .ci/evo/plugins/octagram
+          path: platforms/android/.ci/evo/plugins/octagram
           persist-credentials: false
       - name: Resolve latest Wanxiang scheme
         id: scheme
@@ -57,7 +72,7 @@ jobs:
         with:
           repository: amzxyz/rime-wanxiang
           ref: ${{ steps.scheme.outputs.commit }}
-          path: .ci/wanxiang-scheme
+          path: platforms/android/.ci/wanxiang-scheme
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -147,7 +162,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.USE_STABLE_DEBUG_SIGNING == 'true' && 'Wanxiang-IME-arm64-debug' || 'Wanxiang-IME-arm64-debug-ci-test-key' }}
-          path: dist/
+          path: platforms/android/dist/
           if-no-files-found: error
       - run: ./gradlew :app:testDebugUnitTest -PlocalRimeSdkDir="$RUNNER_TEMP/evo-sdk"
       - run: python3 tools/check-junit-results.py

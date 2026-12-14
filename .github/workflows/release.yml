@@ -13,6 +13,9 @@ concurrency:
   group: wanxiang-release-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    working-directory: platforms/android
 jobs:
   prepare:
     runs-on: ubuntu-22.04
@@ -74,8 +77,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+      - name: Initialize Android presets
+        run: git submodule update --init --depth 1 native/rime-prelude
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -100,22 +105,22 @@ jobs:
         with:
           repository: amzxyz/librime-evo
           ref: ${{ needs.prepare.outputs.evo_commit }}
-          path: .ci/evo
+          path: platforms/android/.ci/evo
           submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: amzxyz/librime-evo-lua
           ref: ${{ needs.prepare.outputs.lua_commit }}
-          path: .ci/evo/plugins/lua
+          path: platforms/android/.ci/evo/plugins/lua
           submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: amzxyz/librime-evo-octagram
           ref: ${{ needs.prepare.outputs.octagram_commit }}
-          path: .ci/evo/plugins/octagram
-          submodules: recursive
+          path: platforms/android/.ci/evo/plugins/octagram
+          submodules: false
           persist-credentials: false
       - name: Write resolved EVO source snapshot
         env:
@@ -141,7 +146,7 @@ jobs:
         with:
           repository: amzxyz/rime-wanxiang
           ref: ${{ needs.prepare.outputs.scheme_commit }}
-          path: .ci/wanxiang-scheme
+          path: platforms/android/.ci/wanxiang-scheme
           persist-credentials: false
       - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
       - name: Build locked EVO Android SDK
@@ -206,8 +211,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+      - name: Initialize Android presets
+        run: git submodule update --init --depth 1 native/rime-prelude
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -225,22 +232,22 @@ jobs:
         with:
           repository: amzxyz/librime-evo
           ref: ${{ needs.prepare.outputs.evo_commit }}
-          path: .ci/evo
+          path: platforms/android/.ci/evo
           submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: amzxyz/librime-evo-lua
           ref: ${{ needs.prepare.outputs.lua_commit }}
-          path: .ci/evo/plugins/lua
+          path: platforms/android/.ci/evo/plugins/lua
           submodules: recursive
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: amzxyz/librime-evo-octagram
           ref: ${{ needs.prepare.outputs.octagram_commit }}
-          path: .ci/evo/plugins/octagram
-          submodules: recursive
+          path: platforms/android/.ci/evo/plugins/octagram
+          submodules: false
           persist-credentials: false
       - name: Write resolved EVO source snapshot
         env:
@@ -266,7 +273,7 @@ jobs:
         with:
           repository: amzxyz/rime-wanxiang
           ref: ${{ needs.prepare.outputs.scheme_commit }}
-          path: .ci/wanxiang-scheme
+          path: platforms/android/.ci/wanxiang-scheme
           persist-credentials: false
       - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
       - name: Build locked EVO Android SDK
@@ -291,7 +298,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           pattern: wanxiang-release-*
-          path: release-artifacts
+          path: platforms/android/release-artifacts
       - name: Verify and prepare complete release
         shell: bash
         env:
@@ -329,7 +336,7 @@ jobs:
           prerelease: false
           fail_on_unmatched_files: true
           files: |
-            final-release/wanxiang-*.apk
-            final-release/SHA256SUMS.txt
-            final-release/evo-release.lock.json
-            final-release/wanxiang-scheme-manifest.json
+            platforms/android/final-release/wanxiang-*.apk
+            platforms/android/final-release/SHA256SUMS.txt
+            platforms/android/final-release/evo-release.lock.json
+            platforms/android/final-release/wanxiang-scheme-manifest.json
