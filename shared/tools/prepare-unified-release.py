@@ -142,43 +142,138 @@ def previous_release(repository, tag, target):
     return prior, manifest
 
 
-def notes(repository, tag, target, previous_tag, manifest):
+# Note classification is deliberately separate from package fingerprints:
+# build/test changes may affect reproducibility without being user-facing features.
+LEGACY_ANDROID_DIRS = (
+    "app/", "artwork/", "build-logic/", "codegen/", "direct-rime/",
+    "gradle/", "lib/", "native/", "tools/",
+)
+LEGACY_ANDROID_FILES = {
+    "build.gradle.kts", "settings.gradle.kts", "gradle.properties",
+    "gradlew", "gradlew.bat", "PopupPreset.json", "TextKeyboardLayout.json",
+    "fontset.json",
+}
+CONVENTIONAL = re.compile(r"^([a-z]+)(?:\(([^)]+)\))?!?:\s+(.+)$")
+MAINTENANCE_TYPES = {"ci", "build", "docs", "test", "chore", "style"}
+MAINTENANCE_SCOPES = {"ci", "build", "docs", "test", "release", "deps"}
+NOTE_METADATA = {"version.txt", "CHANGELOG.md", ".release-please-manifest.json"}
+
+
+def note_path(path):
+    if path in LEGACY_ANDROID_FILES or path.startswith(LEGACY_ANDROID_DIRS):
+        path = "platforms/android/" + path
+    return path
+
+
+def product_path(path):
+    path = note_path(path)
+    if (path.endswith((".md", ".mdx")) or path.startswith(".github/")
+            or path.startswith("shared/tools/")
+            or re.search(r"/(?:tests?|androidTest|tools|docs|build-logic)/", path)):
+        return set()
+    if path == LOCK:
+        return set(PLATFORMS)
+    return affected(path)
+
+
+def markdown_text(text):
+    return re.sub(r"([\\\x60*_\[\]~])", r"\\\1",
+                  html.escape(text, quote=False)).replace("@", "&#64;")
+
+
+def note_entry(subject, files):
+    """Return a single presentation group; never duplicate a shared commit."""
+    if not files or all(path in NOTE_METADATA for path in files):
+        return None
+    match = CONVENTIONAL.fullmatch(subject)
+    kind, scope, title = match.groups() if match else ("", "", subject)
+    if kind in MAINTENANCE_TYPES or scope in MAINTENANCE_SCOPES:
+        return "maintenance", title
+    platforms = set().union(*(product_path(path) for path in files))
+    if len(platforms) == 2:
+        return "common", title
+    if platforms:
+        return next(iter(platforms)), title
+    return "maintenance", title
+
+
+def notes(repository, tag, target, previous_tag, manifest, previous=None):
     base = f"https://github.com/{repository}"
-    grouped = {p: [] for p in PLATFORMS}
+    grouped = {p: [] for p in (*PLATFORMS, "common", "maintenance")}
     revision = f"refs/tags/{previous_tag}..{target}" if previous_tag else target
-    for row in run("git", "log", "--no-merges", "--format=%H%x09%s", "--max-count=120", revision).splitlines():
+    log_args = ["git", "log", "--no-merges", "--format=%H%x09%s"]
+    if not previous_tag:
+        log_args.append("--max-count=120")
+    for row in run(*log_args, revision).splitlines():
         commit, _, subject = row.partition("\t")
-        files = run("git", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", commit).splitlines()
-        if not files or all(f in {"version.txt", "CHANGELOG.md", ".release-please-manifest.json"} for f in files):
+        files = [p for p in run("git", "diff-tree", "--root", "--no-commit-id",
+                               "--name-only", "-r", "-z", commit).split("\0") if p]
+        entry = note_entry(subject, files)
+        if entry is None:
             continue
-        platforms = set().union(*(affected(f) for f in files))
-        if LOCK in files:
-            platforms.update(PLATFORMS)
-        title = html.escape(subject, quote=False).replace("@", "&#64;")
-        for p in platforms:
-            grouped[p].append(f"- {title} ([{commit[:8]}]({base}/commit/{commit}))")
-    rows = [f"## 万象拼音 {manifest['version']}", "", "统一滚动发行版本；以下按平台列出实际变更。", ""]
+        group, title = entry
+        grouped[group].append(
+            f"- {markdown_text(title)} ([{commit[:8]}]({base}/commit/{commit}))")
+
+    def limited(entries):
+        return entries[:25] + (["- 其余改动见完整提交记录。"] if len(entries) > 25 else [])
+
+    # The release title already contains the product/version; avoid a second
+    # large heading and conventional-commit category headings.
+    rows = []
     for platform in PLATFORMS:
         state = manifest[platform]
         rows += [f"### {'Android' if platform == 'android' else 'Windows'}", ""]
-        if state["changed"]:
-            rows += grouped[platform][:25] or ["- 内核、方案或构建资源有变化。"]
-            if len(grouped[platform]) > 25:
-                rows += ["- 其余改动见完整提交记录。"]
+        if not state["changed"]:
+            rows += ["本平台无实际变更，仅同步发行版本号。"]
+        elif grouped[platform]:
+            rows += limited(grouped[platform])
         else:
-            rows += ["本平台无功能或资源变更，仅同步发行版本号，无需为本次发行升级。"]
+            rows += ["本平台无独立的前端功能改动。"]
         rows += [""]
-    rows += ["### 内核与方案来源", ""]
-    repos = {"core": "librime-evo", "lua": "librime-evo-lua", "octagram": "librime-evo-octagram", "scheme": "rime-wanxiang"}
+
+    if grouped["common"]:
+        rows += ["**公共变更**", "", *limited(grouped["common"]), ""]
+
+    if grouped["maintenance"]:
+        rows += ["<details>", f"<summary>构建与维护（{len(grouped['maintenance'])} 项）</summary>",
+                 "", *limited(grouped["maintenance"]), "", "</details>", ""]
+
+    rows += ["**内核与方案来源**", ""]
+    repos = {"core": "librime-evo", "lua": "librime-evo-lua",
+             "octagram": "librime-evo-octagram", "scheme": "rime-wanxiang"}
+    links = []
     for key, repo in repos.items():
         sha = manifest["sources"][key]
-        rows += [f"- [{repo} {sha[:8]}](https://github.com/amzxyz/{repo}/commit/{sha})"]
-    rows += [""]
+        source_url = f"https://github.com/amzxyz/{repo}"
+        old_sha = (previous or {}).get("sources", {}).get(key)
+        if old_sha and SHA.fullmatch(old_sha) and old_sha != sha:
+            links.append(f"[{repo} {old_sha[:8]} → {sha[:8]}]({source_url}/compare/{old_sha}...{sha})")
+        else:
+            links.append(f"[{repo} {sha[:8]}]({source_url}/commit/{sha})")
+    rows += [" · ".join(links), ""]
     if previous_tag:
         rows += [f"[完整提交记录]({base}/compare/{previous_tag}...{tag})", ""]
     for platform in PLATFORMS:
         rows += [f"<!-- wanxiang-ime-{platform}-last-changed: v{manifest[platform]['last_changed_version']} -->"]
     return "\n".join(rows) + "\n"
+
+
+def stage_public_assets(output, apks, installer, manifest):
+    """Keep build receipts internal; publish only installables and the unified manifest."""
+    output.mkdir(parents=True, exist_ok=True)
+    packages = []
+    for source in (*apks, installer):
+        dest = output / source.name
+        shutil.copyfile(source, dest)
+        packages.append(dest)
+    manifest["packages"] = {p.name: {"sha256": digest(p), "size": p.stat().st_size}
+                            for p in packages}
+    (output / "SHA256SUMS.txt").write_text(
+        "".join(f"{manifest['packages'][p.name]['sha256']}  {p.name}\n" for p in packages),
+        encoding="utf-8")
+    (output / "release-manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 def verify_checksums(directory, packages):
@@ -237,25 +332,9 @@ def assemble(args):
     prior_tag, previous = previous_release(args.repository, args.tag, args.source)
     manifest = {"schema_version": 1, "version": version, "source_commit": args.source,
                 "sources": common, **change_status(version, fingerprints(args.source, lock), previous)}
-    args.output.mkdir(parents=True, exist_ok=True)
-    packages = []
-    for apk in apks:
-        dest = args.output / apk.name
-        shutil.copyfile(apk, dest)
-        packages.append(dest)
-    installer = args.output / f"wanxiang-ime-windows-{version}-installer.exe"
-    shutil.copyfile(installers[0], installer)
-    packages.append(installer)
-    for name in ("evo-release.lock.json", "wanxiang-scheme-manifest.json"):
-        shutil.copyfile(args.android / name, args.output / name)
-    for name in ("evo-sdk-receipt.json", "evo-version-info.txt"):
-        shutil.copyfile(args.windows / name, args.output / name)
-    shutil.copyfile(args.windows / "wanxiang-scheme-manifest.json", args.output / "windows-scheme-manifest.json")
-    manifest["packages"] = {p.name: {"sha256": digest(p), "size": p.stat().st_size} for p in packages}
-    (args.output / "SHA256SUMS.txt").write_text(
-        "".join(f"{manifest['packages'][p.name]['sha256']}  {p.name}\n" for p in packages), encoding="utf-8")
-    (args.output / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    args.notes.write_text(notes(args.repository, args.tag, args.source, prior_tag, manifest), encoding="utf-8")
+    stage_public_assets(args.output, apks, installers[0], manifest)
+    args.notes.write_text(notes(args.repository, args.tag, args.source, prior_tag, manifest, previous),
+                          encoding="utf-8")
 
 
 if __name__ == "__main__":

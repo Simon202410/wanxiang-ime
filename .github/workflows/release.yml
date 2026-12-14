@@ -141,5 +141,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
-          gh release upload "$TAG" .ci/release-dist/* --clobber
+          version=${TAG#v}
+          dist=.ci/release-dist
+          # Explicit public asset allowlist; receipts remain in workflow artifacts.
+          gh release upload "$TAG" \
+            "$dist/wanxiang-$version-arm64-v8a.apk" \
+            "$dist/wanxiang-$version-x86_64.apk" \
+            "$dist/wanxiang-ime-windows-$version-installer.exe" \
+            "$dist/SHA256SUMS.txt" "$dist/release-manifest.json" --clobber
           gh release edit "$TAG" --title "万象拼音 $TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest

@@ -1,5 +1,7 @@
 # Changelog
 
+后续发行说明统一见 [GitHub Releases](https://github.com/amzxyz/wanxiang-ime/releases)，以下保留历史记录。
+
 ## [0.1.23](https://github.com/amzxyz/wanxiang-ime/compare/v0.1.22...v0.1.23) (2026-12-14)
 
 
