@@ -12,13 +12,26 @@ TAG_RE = re.compile("v(" + VERSION_RE + ")")
 
 
 def read_version(source):
-    names = re.findall(r'^\s*const val baseVersionName\s*=\s*"([^"]+)"\s*$', source, re.M)
+    names = re.findall(r'^\s*const val baseVersionName\s*=\s*"([^"]+)"(?:[ \t]*//[^\n]*)?[ \t]*$', source, re.M)
     codes = re.findall(r'^\s*const val baseVersionCode\s*=\s*([0-9]+)\s*$', source, re.M)
     if len(names) != 1 or not re.fullmatch(VERSION_RE, names[0]):
         raise ValueError("Versions.kt must define one baseVersionName in X.Y.Z form")
-    if len(codes) != 1 or not 1 <= int(codes[0]) <= 209_999_999:
-        raise ValueError("Versions.kt must define a positive baseVersionCode within Android limits")
-    return names[0], int(codes[0])
+    if len(codes) == 1:
+        code = int(codes[0])  # Historical versions.
+    elif not codes and "val baseVersionCode: Int = baseVersionName.split" in source:
+        code = rolling_code(names[0])
+    else:
+        raise ValueError("Versions.kt has no recognized baseVersionCode")
+    if not 1 <= code <= 209_999_999:
+        raise ValueError("baseVersionCode is outside Android limits")
+    return names[0], code
+
+
+def rolling_code(version):
+    major, minor, patch = version_tuple(version)
+    if not (0 <= major <= 209 and 0 <= minor <= 999 and 0 <= patch <= 999):
+        raise ValueError("Version exceeds rolling versionCode bounds (209.999.999)")
+    return major * 1_000_000 + minor * 1_000 + patch
 
 
 def version_tuple(version):
@@ -48,12 +61,21 @@ def main():
     args = parser.parse_args()
     try:
         current = read_version(Path(VERSION_FILE).read_text(encoding="utf-8"))
+        unified = Path("../../version.txt")
+        if unified.exists() and unified.read_text(encoding="utf-8").strip() != current[0]:
+            raise ValueError("Root version.txt differs from Android version")
         if args.tag:
             previous = []
             for tag in git("tag", "--merged", "HEAD").splitlines():
                 if tag == args.tag or not TAG_RE.fullmatch(tag):
                     continue
-                previous.append((tag, read_version(git("show", f"refs/tags/{tag}:{VERSION_FILE}"))))
+                # Tags before the monorepo migration had Android at repository root.
+                historical = f"platforms/android/{VERSION_FILE}"
+                try:
+                    source = git("show", f"refs/tags/{tag}:{historical}")
+                except subprocess.CalledProcessError:
+                    source = git("show", f"refs/tags/{tag}:{VERSION_FILE}")
+                previous.append((tag, read_version(source)))
             validate_release(current, args.tag, previous)
         print(f"value={current[0]}")
         print(f"code={current[1]}")

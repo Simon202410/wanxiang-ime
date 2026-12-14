@@ -32,13 +32,11 @@
 
 ## 开发与发版
 
-- Debug 与 Release CI 每次运行开始时均解析 librime-evo、librime-evo-lua、librime-evo-octagram 的 `main` 最新提交，并固定本次运行的 SHA 快照；各发布架构与单元测试共用同一组提交。构建摘要、SDK 来源清单及 APK 内的来源信息记录实际版本。`dev` 推送以及从 `dev` 或 `wanxiang` 手动触发时，生成与 Release 共用固定签名的 `wanxiang.pinyin.ime.debug`。PR 和其他分支的检查构建使用测试签名，产物标记为 `ci-test-key`。
-- wanxiang：正式分支，Release 也动态获取上述三个仓库的最新 `main`，每次运行生成临时 `native/evo-release.lock.json` 作为本次构建的校验快照；包名 `wanxiang.pinyin.ime`。
-- 发版前在 `build-logic/convention/src/main/kotlin/Versions.kt` 修改 `baseVersionName`（X.Y.Z）并递增 `baseVersionCode`。Debug、Release 与原生构建均使用此版本来源；提交哈希独立记录。
-- 在正式分支提交上推送与源码一致的 `vX.Y.Z` 标签。CI 拒绝不匹配的标签及相对历史正式标签未递增的版本号/版本码。CI 为 `arm64-v8a` 和 `x86_64` 生成签名 APK，单元测试和两个包的校验通过后发布。手动运行正式工作流只生成产物。
-- Release 正文的「前端更新」比较本次与上一个已发布正式版的前端标签。「内核更新」比较两次实际打包的 librime-evo 提交，列出改动并链接到内核仓库。每次发布都附上构建使用的 `evo-release.lock.json`。旧版缺少这份附件时，发版工具从其 ARM64 APK 读取内核提交号。
-- Debug 和 Release 每次 CI 开始时都从 `native/wanxiang-scheme.json` 指定的 EVO 专用方案分支解析最新提交。各发布架构与单元测试使用同一个提交快照；APK 校验提交号和 ZIP SHA-256，产物附带方案来源清单。不将大词库提交到前端仓库。覆盖安装不会替换已经释放的用户方案，查看新内置方案请使用「恢复内置万象方案」。
-- [构建产物与 CI](https://github.com/amzxyz/wanxiang-ime/actions)；[原生 SDK 说明](native/README.md)。
+- dev：Android Debug CI 按本平台及共享依赖路径触发，构建时解析 EVO 内核和方案源码快照。
+- wanxiang：由根目录 Release Please 维护唯一发布 PR，合并后 Android 与 Windows 一同发行。版本源为根目录 `version.txt`，Release Please 同步 `Versions.kt`；版本码自动计算并校验历史升级顺序。
+- 正式版使用共享来源锁 `shared/manifests/windows-evo-sdk.json`，不在发布途中追踪 main。各 ABI 从锁定源码构建，校验签名、版本、内核及方案资源。
+- 正式发行包含 arm64-v8a 和 x86_64 APK；两个平台全部通过后才发布。失败保留草稿。发布说明和 `release-manifest.json` 分别记录各平台实际变更，避免无功能变更时提醒升级。
+- [构建产物与 CI](https://github.com/amzxyz/wanxiang-ime/actions)；[原生 SDK 说明](native/README.md)；[统一发行说明](../../README.md)。
 
 ## 隐私与数据
 

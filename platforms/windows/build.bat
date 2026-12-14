@@ -9,13 +9,23 @@ if not exist "%BOOST_ROOT%\boost" (
   echo ERROR: Boost not found.
   exit /b 1
 )
-if not defined VERSION_MAJOR set VERSION_MAJOR=0
-if not defined VERSION_MINOR set VERSION_MINOR=1
-if not defined VERSION_PATCH set VERSION_PATCH=22
-if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
-if not defined WEASEL_BUILD set WEASEL_BUILD=30
-set PRODUCT_VERSION=%WEASEL_VERSION%.%WEASEL_BUILD%
-set FILE_VERSION=%PRODUCT_VERSION%
+rem The repository-wide release version is authoritative for local and CI builds.
+if not exist "%~dp0..\..\version.txt" exit /b 1
+set "VERSION_MAJOR="
+set "VERSION_MINOR="
+set "VERSION_PATCH="
+for /f "usebackq tokens=1-3 delims=." %%a in ("%~dp0..\..\version.txt") do (
+  set "VERSION_MAJOR=%%a"
+  set "VERSION_MINOR=%%b"
+  set "VERSION_PATCH=%%c"
+)
+if not defined VERSION_MAJOR exit /b 1
+if not defined VERSION_MINOR exit /b 1
+if not defined VERSION_PATCH exit /b 1
+set "WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%"
+set "WEASEL_BUILD=0"
+set "PRODUCT_VERSION=%WEASEL_VERSION%"
+set "FILE_VERSION=%WEASEL_VERSION%.0"
 if not defined BJAM_TOOLSET set BJAM_TOOLSET=msvc-14.3
 if not defined PLATFORM_TOOLSET set PLATFORM_TOOLSET=v143
 if defined DEVTOOLS_PATH set PATH=%DEVTOOLS_PATH%%PATH%

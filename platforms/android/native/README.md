@@ -1,8 +1,8 @@
 # Android Rime SDK
 
-Debug 与 Release CI 在每次运行开始时分别解析 librime-evo、librime-evo-lua、librime-evo-octagram 的 `main` 最新提交，并将三个 SHA 固定为本次运行的不可变快照。Release 的 prepare job 解析一次，各发布架构与单元测试共用同一快照；各 job 生成本次运行的 `native/evo-release.lock.json`，逐 ABI 从源码编译并验证来源、链接和文件哈希。Release 必须传入 `-PreleaseEvoSdkDir=/absolute/path/to/evo-sdk`，拒绝未匹配本次快照的 SDK。
+Debug CI 在每次运行开始时解析 librime-evo、librime-evo-lua、librime-evo-octagram 的 `main` 最新提交，并将三个 SHA 固定为本次运行的不可变快照。Release 的 prepare job 从共享锁 `shared/manifests/windows-evo-sdk.json` 读取与 Windows 一致的提交，各发布架构与单元测试共用同一快照；各 job 生成本次运行的 `native/evo-release.lock.json`，逐 ABI 从源码编译并验证来源、链接和文件哈希。Release 必须传入 `-PreleaseEvoSdkDir=/absolute/path/to/evo-sdk`，拒绝未匹配本次快照的 SDK。
 
-开发者可通过 `-PlocalRimeSdkDir=/absolute/path/to/development-sdk` 验证本地 SDK。正式版使用 `-PreleaseEvoSdkDir`。本地 Release 验证前先运行 `python3 tools/resolve-evo-sources.py` 并按输出 SHA 更新 `native/evo-release.lock.json`。
+开发者可通过 `-PlocalRimeSdkDir=/absolute/path/to/development-sdk` 验证本地 SDK。正式版使用 `-PreleaseEvoSdkDir`。本地 Release 验证使用共享锁内的三个 EVO 提交生成 `native/evo-release.lock.json`，不自行追踪最新 main。
 
 目前 `rime-sdk.lock.json` 仅作为过渡期依赖种子：`prepareRimeSdk` 下载并校验归档。EVO 构建仅复用与其 gitlink 一致且通过 SHA-256 校验的 LevelDB、Marisa、yaml-cpp及对应许可证，不链接归档中的旧 librime、Lua 或 OpenCC 静态库。正式 APK 内置引擎必须是 EVO。后续可迁移到独立的万象 Android 依赖 SDK。
 

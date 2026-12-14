@@ -270,6 +270,31 @@ object UpdateRepository {
         return false
     }
 
+    /**
+     * A unified release may contain an unchanged Android package. The release
+     * body carries the same last_changed_version as release-manifest.json,
+     * avoiding a second network request. Missing/invalid metadata uses the
+     * legacy comparison rather than suppressing a potentially needed update.
+     */
+    fun isAndroidUpdateAvailable(
+        release: ReleaseInfo,
+        currentVersion: String,
+        buildTimeMs: Long? = null
+    ): Boolean {
+        val tag = release.tagName
+        val semver = Regex("""v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)""")
+        val marker = Regex("""(?m)^<!-- wanxiang-ime-android-last-changed: (v\d+\.\d+\.\d+) -->\r?$""")
+        val changed = marker.findAll(release.releaseBody).map { it.groupValues[1] }.toList().singleOrNull()
+        val effectiveTag = changed?.takeIf {
+            semver.matches(tag) && semver.matches(it) &&
+                it.drop(1).split('.').all { n -> n.toIntOrNull() != null } &&
+                tag.drop(1).split('.').all { n -> n.toIntOrNull() != null } &&
+                !isNewerVersion(it, tag)
+        } ?: tag
+        return isNewerVersion(effectiveTag, currentVersion, release.publishedAt, buildTimeMs,
+            release.assets.firstOrNull()?.name ?: release.releaseName)
+    }
+
     private fun extractVersionNumbers(value: String): List<Int> {
         // Only take the first numeric version segment (e.g. 0.1.2-349-gxxxx), ignore suffixes (e.g. arm64-v8a)
         val versionPart = Regex("""(\d+\.\d+\.\d+(?:-\d+)?(?:-g[0-9a-fA-F]+)?)""").find(value)?.value

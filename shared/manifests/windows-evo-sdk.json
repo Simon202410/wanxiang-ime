@@ -21,5 +21,9 @@
     "repository": "amzxyz/rime-wanxiang",
     "ref": "rime-wanxiang-for-librime-evo",
     "commit": "9c2de07243056a41c3afdf0b0f1ff65a3b08dfec"
-  }
+  },
+  "lua_repository": "amzxyz/librime-evo-lua",
+  "lua_commit": "a7d42f48b23ba86ae741e7bfec2bdbc834f95d48",
+  "octagram_repository": "amzxyz/librime-evo-octagram",
+  "octagram_commit": "35753590753a2ba686422ba7a3a37883f6a70bc2"
 }

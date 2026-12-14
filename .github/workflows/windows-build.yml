@@ -10,13 +10,18 @@ on:
       # These Android-hosted files are actual shared build inputs.
       - 'platforms/android/tools/bundle-wanxiang-scheme.py'
       - 'platforms/android/native/wanxiang-scheme.json'
-      - 'platforms/android/build-logic/convention/src/main/kotlin/Versions.kt'
+      - 'version.txt'
       - '.github/workflows/windows-build.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
-  group: wanxiang-windows-${{ github.ref }}
+  group: wanxiang-windows-${{ inputs.source_sha || github.ref }}
   cancel-in-progress: true
 jobs:
   compile:
@@ -34,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: 0
           submodules: false
           persist-credentials: false
@@ -45,15 +51,17 @@ jobs:
           python test/TestWanxiangIdentity.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./test/TestWanxiangLanguageProfile.ps1
-      - name: Resolve product version
+      - name: Resolve unified product version
         run: |
-          $versions = Get-Content ../android/build-logic/convention/src/main/kotlin/Versions.kt -Raw
-          if ($versions -notmatch 'baseVersionName\s*=\s*"([0-9]+)\.([0-9]+)\.([0-9]+)"') { throw 'Invalid product version' }
-          "VERSION_MAJOR=$($Matches[1])" >> $env:GITHUB_ENV
-          "VERSION_MINOR=$($Matches[2])" >> $env:GITHUB_ENV
-          "VERSION_PATCH=$($Matches[3])" >> $env:GITHUB_ENV
-          if ($versions -notmatch 'baseVersionCode\s*=\s*(\d+)') { throw 'Invalid product version code' }
-          "WEASEL_BUILD=$($Matches[1])" >> $env:GITHUB_ENV
+          $version = (Get-Content ../../version.txt -Raw).Trim()
+          if ($version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Invalid product version' }
+          $major = [int]$Matches[1]; $minor = [int]$Matches[2]; $patch = [int]$Matches[3]
+          if ($major -gt 209 -or $minor -gt 999 -or $patch -gt 999) { throw 'Version out of supported range' }
+          "VERSION_MAJOR=$major" >> $env:GITHUB_ENV
+          "VERSION_MINOR=$minor" >> $env:GITHUB_ENV
+          "VERSION_PATCH=$patch" >> $env:GITHUB_ENV
+          "WEASEL_VERSION=$version" >> $env:GITHUB_ENV
+          "WEASEL_BUILD=0" >> $env:GITHUB_ENV
       - name: Read locked scheme commit
         id: sources
         run: |
@@ -155,17 +163,18 @@ jobs:
           Copy-Item $installers[0].FullName ../../.ci/windows-smoke/
           (Get-FileHash $installers[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $installers[0].Name | Set-Content ../../.ci/windows-smoke/SHA256SUMS.txt
           Copy-Item .ci/evo-sdk/receipt.json ../../.ci/windows-smoke/evo-sdk-receipt.json
+          Copy-Item output/evo-version-info.txt ../../.ci/windows-smoke/evo-version-info.txt
           Copy-Item ../../.ci/windows-scheme-bundle/manifest.json ../../.ci/windows-smoke/wanxiang-scheme-manifest.json
           Get-ChildItem output -Recurse -File -Include *.exe,*.dll | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.FullName.Substring((Get-Location).Path.Length + 1)
           } | Set-Content ../../.ci/windows-smoke/binary-hashes.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wanxiang-ime-windows-installer
-          path: .ci/windows-smoke/
-          if-no-files-found: error
       - name: Test installation, upgrade, uninstall and coexistence
         timeout-minutes: 20
         run: |
           $installer = @(Get-ChildItem output/archives/wanxiang-ime-windows-*-installer.exe -File)[0].FullName
           ./test/TestWanxiangInstaller.ps1 -Installer $installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wanxiang-ime-windows-installer
+          path: .ci/windows-smoke/
+          if-no-files-found: error

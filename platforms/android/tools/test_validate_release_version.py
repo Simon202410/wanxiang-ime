@@ -28,3 +28,15 @@ class ReleaseVersionTest(unittest.TestCase):
             module.validate_release(("0.1.10", 11), "v0.1.10", previous)
         with self.assertRaisesRegex(ValueError, "baseVersionName"):
             module.validate_release(("0.1.8", 12), "v0.1.8", previous)
+
+    def test_rolling_versions_and_manual_milestones(self):
+        self.assertEqual(module.rolling_code("0.1.23"), 1023)
+        self.assertGreater(module.rolling_code("0.2.0"), module.rolling_code("0.1.999"))
+        self.assertGreater(module.rolling_code("1.0.0"), module.rolling_code("0.999.999"))
+        with self.assertRaises(ValueError):
+            module.rolling_code("0.1.1000")
+
+    def test_release_please_marker_and_derived_code(self):
+        source = 'const val baseVersionName = "0.1.23" // x-release-please-version\n'
+        source += "val baseVersionCode: Int = baseVersionName.split('.')"
+        self.assertEqual(module.read_version(source), ("0.1.23", 1023))

@@ -256,12 +256,8 @@ class UpdateCheckActivity : SettingsUiActivity() {
             try {
                 val release = UpdateRepository.fetchLatestRelease(this@UpdateCheckActivity)
                 val versionFallback = release.assets.firstOrNull()?.name ?: release.releaseName
-                val newBadge = if (UpdateRepository.isNewerVersion(
-                        release.tagName,
-                        Const.versionName,
-                        release.publishedAt,
-                        BuildConfig.BUILD_TIME,
-                        versionFallback
+                val newBadge = if (UpdateRepository.isAndroidUpdateAvailable(
+                        release, Const.versionName, BuildConfig.BUILD_TIME
                     )) {
                     getString(R.string.update_new_version_badge)
                 } else {
@@ -1036,7 +1032,7 @@ class UpdateCheckActivity : SettingsUiActivity() {
             .replace("\r\n", "\n")
             .lineSequence()
             .map { it.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("```") }
+            .filter { it.isNotBlank() && !it.startsWith("```") && !it.startsWith("<!-- wanxiang-ime-") }
             .map {
                 var line = it.replace(Regex("^#{1,6}\\s*"), "")
                 if (line.startsWith("- ") || line.startsWith("* ")) {

@@ -8,13 +8,13 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
 !ifndef WEASEL_VERSION
-!define WEASEL_VERSION "0.1.22"
+!error "Build through build.bat using the repository version.txt"
 !endif
 !ifndef WEASEL_BUILD
-!define WEASEL_BUILD "30"
+!define WEASEL_BUILD "0"
 !endif
 !ifndef PRODUCT_VERSION
-!define PRODUCT_VERSION "${WEASEL_VERSION}.${WEASEL_BUILD}"
+!define PRODUCT_VERSION "${WEASEL_VERSION}"
 !endif
 !define PRODUCT_KEY "Software\Wanxiang\IME"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WanxiangIME"

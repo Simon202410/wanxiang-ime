@@ -16,6 +16,14 @@
 
 内核 [librime-evo](https://github.com/amzxyz/librime-evo)、[Lua](https://github.com/amzxyz/librime-evo-lua)、[Octagram](https://github.com/amzxyz/librime-evo-octagram) 及 [万象方案](https://github.com/amzxyz/rime-wanxiang) 继续独立维护。
 
-正式分支为 `wanxiang`，开发分支为 `dev`。Windows 测试安装器仅由 Actions 提供；实际输入及统一发布流程通过验收后再作为正式版本分发。
+正式分支为 `wanxiang`，开发分支为 `dev`。开发分支按平台路径独立构建；正式分支通过 Release Please 的单个发布 PR 统一发行 Android 与 Windows。
+
+## 统一发行
+
+- `version.txt` 是发行版本来源，日常发布只递增 patch；大版本使用提交正文 `Release-As: 0.2.0` 显式指定。
+- 将通过测试的 dev 改动同步到 wanxiang，合并自动生成的 Release Please PR；不要手动推送发布标签。
+- 正式构建使用同一 Git 提交和共享内核/插件/方案锁，所有平台验收通过后才发布一个 Release；失败保留草稿，可用工作流 `retry_tag` 重试。
+- `release-manifest.json` 和发布说明记录各平台最近实际变更版本；安卓仅在本平台有待安装的更新时提醒。仅同步版本号不表示功能升级。
+- 更新共同依赖时维护 `shared/manifests/windows-evo-sdk.json`，使 Windows SDK 与 Android 源码、方案提交匹配。
 
 许可证：[各平台许可说明](LICENSE.md)。Windows 来源：[小狼毫](https://github.com/rime/weasel)。

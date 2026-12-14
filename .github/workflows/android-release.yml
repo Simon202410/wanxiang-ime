@@ -1,0 +1,331 @@
+name: Wanxiang Android Release Build
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      release_tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: platforms/android
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      # release_abis: '["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]'
+      release_abis: '["arm64-v8a", "x86_64"]'
+      version: ${{ steps.version.outputs.value }}
+      version_code: ${{ steps.version.outputs.code }}
+      scheme_commit: ${{ steps.scheme.outputs.commit }}
+      evo_commit: ${{ steps.evo.outputs.commit }}
+      lua_commit: ${{ steps.evo.outputs.lua_commit }}
+      octagram_commit: ${{ steps.evo.outputs.octagram_commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate release source and version
+        id: version
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$SOURCE_SHA"
+          python3 -m unittest discover -s tools -p test_validate_release_version.py
+          python3 -m unittest discover -s tools -p test_generate_release_notes.py
+          python3 -m unittest discover -s tools -p test_resolve_evo_sources.py
+          python3 tools/validate-release-version.py --tag "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - name: Read the unified locked scheme snapshot
+        id: scheme
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          from pathlib import Path
+          lock = json.loads(Path("../../shared/manifests/windows-evo-sdk.json").read_text())
+          s = lock["scheme"]
+          assert s["repository"] == "amzxyz/rime-wanxiang" and s["ref"] == "rime-wanxiang-for-librime-evo"
+          assert re.fullmatch(r"[0-9a-f]{40}", s["commit"])
+          print("commit=" + s["commit"])
+          PY
+      - name: Read the unified locked EVO sources
+        id: evo
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          from pathlib import Path
+          lock = json.loads(Path("../../shared/manifests/windows-evo-sdk.json").read_text())
+          for key, repo in (("", "amzxyz/librime-evo"), ("lua_", "amzxyz/librime-evo-lua"),
+                            ("octagram_", "amzxyz/librime-evo-octagram")):
+              assert lock[key + "repository"] == repo
+              sha = lock[key + "commit"]
+              assert re.fullmatch(r"[0-9a-f]{40}", sha)
+              print(key + "commit=" + sha)
+          PY
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: true
+      matrix:
+        abi: ${{ fromJSON(needs.prepare.outputs.release_abis) }}
+    env:
+      BUILD_ABI: ${{ matrix.abi }}
+      BUILD_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+      BASE_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools cmake;3.31.6 build-tools;36.1.0'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-disabled: true
+      - name: Install 32-bit host toolchain for LuaJIT
+        if: matrix.abi == 'armeabi-v7a' || matrix.abi == 'x86'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gcc-multilib
+      - run: python3 tools/prepare-ci-ndk.py
+      - run: ./prepare_personal_build.sh
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/librime-evo
+          ref: ${{ needs.prepare.outputs.evo_commit }}
+          path: platforms/android/.ci/evo
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/librime-evo-lua
+          ref: ${{ needs.prepare.outputs.lua_commit }}
+          path: platforms/android/.ci/evo/plugins/lua
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/librime-evo-octagram
+          ref: ${{ needs.prepare.outputs.octagram_commit }}
+          path: platforms/android/.ci/evo/plugins/octagram
+          submodules: false
+          persist-credentials: false
+      - name: Write resolved EVO source snapshot
+        env:
+          EVO_COMMIT: ${{ needs.prepare.outputs.evo_commit }}
+          LUA_COMMIT: ${{ needs.prepare.outputs.lua_commit }}
+          OCTAGRAM_COMMIT: ${{ needs.prepare.outputs.octagram_commit }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          lock = {
+              "repository": "amzxyz/librime-evo",
+              "commit": os.environ["EVO_COMMIT"],
+              "lua_repository": "amzxyz/librime-evo-lua",
+              "lua_commit": os.environ["LUA_COMMIT"],
+              "octagram_repository": "amzxyz/librime-evo-octagram",
+              "octagram_commit": os.environ["OCTAGRAM_COMMIT"],
+          }
+          with open("native/evo-release.lock.json", "w", encoding="utf-8") as stream:
+              json.dump(lock, stream, indent=2)
+              stream.write("\n")
+          PY
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/rime-wanxiang
+          ref: ${{ needs.prepare.outputs.scheme_commit }}
+          path: platforms/android/.ci/wanxiang-scheme
+          persist-credentials: false
+      - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+      - name: Build locked EVO Android SDK
+        run: python3 tools/build-evo-sdk.py --core .ci/evo --dependencies native/rime-sdk --output "$RUNNER_TEMP/evo-sdk" --abi "$BUILD_ABI"
+      - name: Build signed Release APK
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SIGN_KEY_PWD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          SIGN_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          REQUIRE_RELEASE_SIGNING: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${RELEASE_KEYSTORE_BASE64:?Missing RELEASE_KEYSTORE_BASE64}"
+          : "${SIGN_KEY_PWD:?Missing RELEASE_STORE_PASSWORD}"
+          : "${SIGN_KEY_ALIAS:?Missing RELEASE_KEY_ALIAS}"
+          : "${SIGN_KEY_PASSWORD:?Missing RELEASE_KEY_PASSWORD}"
+          umask 077
+          export SIGN_KEY_FILE="$(mktemp "$RUNNER_TEMP/wanxiang-signing-XXXXXX.jks")"
+          cleanup() {
+            ./gradlew --stop >/dev/null 2>&1 || true
+            rm -f "$SIGN_KEY_FILE"
+          }
+          trap cleanup EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$SIGN_KEY_FILE"
+          unset RELEASE_KEYSTORE_BASE64
+          test -s "$SIGN_KEY_FILE"
+          export RELEASE_EVO_SDK_DIR="$RUNNER_TEMP/evo-sdk"
+          bash tools/foxy-perf/build-release.sh "$RUNNER_TEMP/release-product"
+      - name: Verify package, signature and ZIP integrity
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/release-product/direct.apk"
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs "$apk"
+          python3 tools/bundle-wanxiang-scheme.py --verify-apk "$apk" --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id "$apk")" = wanxiang.pinyin.ime
+          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-name "$apk")" = "$BUILD_VERSION_NAME"
+          case "$BUILD_ABI" in
+            armeabi-v7a) abi_id=1 ;;
+            arm64-v8a) abi_id=2 ;;
+            x86) abi_id=3 ;;
+            x86_64) abi_id=4 ;;
+            *) exit 1 ;;
+          esac
+          test "$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest version-code "$apk")" = "$((BASE_VERSION_CODE * 10 + abi_id))"
+          python3 -c 'import json, sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); m=json.loads(z.read("assets/bundled/rime-sdk-manifest.json")); lock=json.load(open("native/evo-release.lock.json")); assert m["engine_family"] == "evo" and m["librime_commit"] == lock["commit"] and m["abis"] == [sys.argv[2]]' "$apk" "$BUILD_ABI"
+          python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); bad = z.testzip(); sys.exit(f"Corrupt APK member: {bad}" if bad else 0)' "$apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wanxiang-release-${{ matrix.abi }}
+          path: ${{ runner.temp }}/release-product/
+          if-no-files-found: error
+
+  unit_test:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      BUILD_ABI: arm64-v8a
+      BUILD_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools cmake;3.31.6'
+      - uses: gradle/actions/setup-gradle@v6
+      - run: python3 tools/prepare-ci-ndk.py
+      - run: ./prepare_personal_build.sh
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/librime-evo
+          ref: ${{ needs.prepare.outputs.evo_commit }}
+          path: platforms/android/.ci/evo
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/librime-evo-lua
+          ref: ${{ needs.prepare.outputs.lua_commit }}
+          path: platforms/android/.ci/evo/plugins/lua
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/librime-evo-octagram
+          ref: ${{ needs.prepare.outputs.octagram_commit }}
+          path: platforms/android/.ci/evo/plugins/octagram
+          submodules: false
+          persist-credentials: false
+      - name: Write resolved EVO source snapshot
+        env:
+          EVO_COMMIT: ${{ needs.prepare.outputs.evo_commit }}
+          LUA_COMMIT: ${{ needs.prepare.outputs.lua_commit }}
+          OCTAGRAM_COMMIT: ${{ needs.prepare.outputs.octagram_commit }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          lock = {
+              "repository": "amzxyz/librime-evo",
+              "commit": os.environ["EVO_COMMIT"],
+              "lua_repository": "amzxyz/librime-evo-lua",
+              "lua_commit": os.environ["LUA_COMMIT"],
+              "octagram_repository": "amzxyz/librime-evo-octagram",
+              "octagram_commit": os.environ["OCTAGRAM_COMMIT"],
+          }
+          with open("native/evo-release.lock.json", "w", encoding="utf-8") as stream:
+              json.dump(lock, stream, indent=2)
+              stream.write("\n")
+          PY
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/rime-wanxiang
+          ref: ${{ needs.prepare.outputs.scheme_commit }}
+          path: platforms/android/.ci/wanxiang-scheme
+          persist-credentials: false
+      - run: python3 tools/bundle-wanxiang-scheme.py --source .ci/wanxiang-scheme --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+      - name: Build locked EVO Android SDK
+        run: python3 tools/build-evo-sdk.py --core .ci/evo --dependencies native/rime-sdk --output "$RUNNER_TEMP/evo-sdk" --abi "$BUILD_ABI"
+      - run: ./gradlew :app:testDebugUnitTest -PreleaseEvoSdkDir="$RUNNER_TEMP/evo-sdk"
+      - run: python3 tools/check-junit-results.py
+
+  assemble:
+    needs: [prepare, build, unit_test]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: wanxiang-release-*
+          path: platforms/android/release-artifacts
+      - name: Verify and prepare complete Android assets
+        shell: bash
+        env:
+          EXPECTED_ABIS: ${{ join(fromJSON(needs.prepare.outputs.release_abis), ',') }}
+          BUILD_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 tools/foxy-perf/prepare-release-assets.py --artifacts release-artifacts --output final-release --expected-abis "$EXPECTED_ABIS" --expected-commit "$SOURCE_SHA"
+          test "$(cat final-release/version.txt)" = "$BUILD_VERSION_NAME"
+          python3 tools/bundle-wanxiang-scheme.py --verify-release final-release --expected-commit '${{ needs.prepare.outputs.scheme_commit }}'
+          cp "release-artifacts/wanxiang-release-${EXPECTED_ABIS%%,*}/evo-release.lock.json" final-release/
+          cd final-release
+          sha256sum wanxiang-*.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wanxiang-android-official
+          path: platforms/android/final-release/
+          if-no-files-found: error
