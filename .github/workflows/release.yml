@@ -18,6 +18,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  sync-dev:
+    name: 同步正式发行提交到 dev
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wanxiang'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ github.token }}
+          persist-credentials: true
+      - name: Test release synchronization
+        run: python3 -m unittest discover -s shared/tools -p test_sync_release_to_dev.py
+      - name: Synchronize merged release version
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: bash shared/tools/sync-release-to-dev.sh "$BEFORE_SHA" "$RELEASE_SHA"
+
   release-please:
     if: github.ref == 'refs/heads/wanxiang'
     runs-on: ubuntu-22.04
