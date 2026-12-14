@@ -10,10 +10,14 @@
 #include <rime_levers_api.h>
 #include <commctrl.h>
 #include <shobjidl.h>
+#include <winhttp.h>
 #include <algorithm>
 #include <array>
 #include <cwctype>
 #include <filesystem>
+#include <fstream>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
@@ -22,6 +26,7 @@
 #include <utility>
 #include <vector>
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "winhttp.lib")
 
 namespace {
 namespace fs = std::filesystem;
@@ -39,7 +44,7 @@ constexpr UINT kStartUpgrade = WM_APP + 53;
 constexpr wchar_t kWindowClass[] = L"WanxiangSettingsCenter";
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
-enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, Data, About };
+enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
 enum class ButtonKind { Normal, Primary, Navigation, ThemeCard, Preview };
 
 struct SchemaChoice {
@@ -197,6 +202,99 @@ bool IsReparse(const fs::path& path) {
   DWORD attributes = GetFileAttributesW(path.c_str());
   return attributes != INVALID_FILE_ATTRIBUTES &&
          (attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+// The same EVO model asset and header contract used by Android's WanxiangPackages
+// and WanxiangPayload.evoModel. Never accept the legacy .gram file.
+constexpr wchar_t kEvoModelName[] = L"wanxiang-lts-zh-hans.dlm";
+constexpr char kEvoModelMagic[] = "Rime::EvoGrammar/2";
+constexpr std::uint64_t kMaxModelBytes = 2ULL * 1024 * 1024 * 1024;
+
+struct HttpHandle {
+  HINTERNET handle = nullptr;
+  explicit HttpHandle(HINTERNET value) : handle(value) {}
+  ~HttpHandle() { if (handle) WinHttpCloseHandle(handle); }
+  HttpHandle(const HttpHandle&) = delete;
+  HttpHandle& operator=(const HttpHandle&) = delete;
+  explicit operator bool() const { return handle != nullptr; }
+};
+
+class ModelStage {
+ public:
+  explicit ModelStage(const fs::path& directory) {
+    wchar_t name[MAX_PATH] = {};
+    if (GetTempFileNameW(directory.c_str(), L"wxd", 0, name))
+      path = name;
+  }
+  ~ModelStage() {
+    if (!path.empty()) {
+      std::error_code ec;
+      fs::remove(path, ec);
+    }
+  }
+  ModelStage(const ModelStage&) = delete;
+  ModelStage& operator=(const ModelStage&) = delete;
+  fs::path path;
+};
+
+bool DownloadEvoModel(const fs::path& output) {
+  HttpHandle session(WinHttpOpen(L"WanxiangIME/Windows", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+  if (!session || !WinHttpSetTimeouts(session.handle, 15000, 15000, 30000, 60000))
+    return false;
+  HttpHandle connection(WinHttpConnect(session.handle, L"github.com",
+                                       INTERNET_DEFAULT_HTTPS_PORT, 0));
+  if (!connection) return false;
+  HttpHandle request(WinHttpOpenRequest(connection.handle, L"GET",
+      L"/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm",
+      nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+  if (!request) return false;
+  DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+  if (!WinHttpSetOption(request.handle, WINHTTP_OPTION_REDIRECT_POLICY,
+                        &redirect_policy, sizeof(redirect_policy)) ||
+      !WinHttpSendRequest(request.handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+      !WinHttpReceiveResponse(request.handle, nullptr))
+    return false;
+  DWORD status = 0, length = sizeof(status);
+  if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                           WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX) ||
+      status != 200)
+    return false;
+  DWORD expected = 0;
+  length = sizeof(expected);
+  // Release downloads must advertise a complete asset size. A truncated or
+  // over-limit response is never allowed to reach the input service.
+  if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                           WINHTTP_HEADER_NAME_BY_INDEX, &expected, &length, WINHTTP_NO_HEADER_INDEX) ||
+      expected < 88 || expected > kMaxModelBytes)
+    return false;
+  std::error_code ec;
+  const auto space = fs::space(output.parent_path(), ec);
+  if (ec || space.available < static_cast<std::uint64_t>(expected) + 32ULL * 1024 * 1024)
+    return false;
+  std::ofstream stream(output, std::ios::binary | std::ios::trunc);
+  if (!stream) return false;
+  std::array<char, 64 * 1024> buffer{};
+  std::uint64_t written = 0;
+  for (;;) {
+    DWORD received = 0;
+    if (!WinHttpReadData(request.handle, buffer.data(),
+                         static_cast<DWORD>(buffer.size()), &received))
+      return false;
+    if (!received) break;
+    written += received;
+    if (written > expected) return false;
+    stream.write(buffer.data(), received);
+    if (!stream) return false;
+  }
+  stream.close();
+  if (!stream || written != expected || fs::file_size(output, ec) != expected || ec)
+    return false;
+  std::ifstream file(output, std::ios::binary);
+  char magic[sizeof(kEvoModelMagic)] = {};
+  return static_cast<bool>(file.read(magic, sizeof(magic))) &&
+         std::memcmp(magic, kEvoModelMagic, sizeof(magic)) == 0;
 }
 
 bool IsWithin(const fs::path& parent, const fs::path& child) {
@@ -429,10 +527,10 @@ class SettingsCenter {
   int Px(int logical) const { return MulDiv(logical, dpi_, 96); }
   int Logical(int pixels) const { return MulDiv(pixels, 96, dpi_); }
   static constexpr int kNav = 166, kHeader = 58, kFooter = 66, kMargin = 24;
-  const std::array<Page, 5> nav_pages_ = {
-      Page::Theme, Page::Schemas, Page::Dictionaries, Page::Data, Page::About};
-  const std::array<const wchar_t*, 5> nav_titles_ = {
-      L"主题", L"输入方案", L"词库管理", L"数据管理", L"关于"};
+  const std::array<Page, 6> nav_pages_ = {
+      Page::Theme, Page::Schemas, Page::Dictionaries, Page::WanxiangUpdate, Page::Data, Page::About};
+  const std::array<const wchar_t*, 6> nav_titles_ = {
+      L"主题", L"输入方案", L"词库管理", L"万象更新", L"数据管理", L"关于"};
 
   void Fonts() {
     if (font_) DeleteObject(font_);
@@ -599,6 +697,7 @@ class SettingsCenter {
       case Page::Deploy: BuildDeploy(width, y); break;
       case Page::Theme: BuildThemes(width, y); break;
       case Page::Dictionaries: BuildDictionaries(width, y); break;
+      case Page::WanxiangUpdate: BuildWanxiangUpdate(width, y); break;
       case Page::Data: BuildData(width, y); break;
       case Page::About: BuildAbout(width, y); break;
     }
@@ -1351,6 +1450,66 @@ class SettingsCenter {
            });
   }
 
+  void BuildWanxiangUpdate(int width, int& y) {
+    Heading(L"万象更新", L"从万象官方 EVO 资源源更新语言模型。", width, y);
+    const auto model = WeaselUserDataPath() / kEvoModelName;
+    Label(L"语言模型（DLM）", kMargin, y, width, 28);
+    y += 34;
+    Label(model.wstring(), kMargin, y, width, 42, false, true);
+    y += 48;
+    std::error_code ec;
+    const auto size = fs::is_regular_file(model, ec) && !IsReparse(model)
+        ? fs::file_size(model, ec) : 0;
+    Label(!ec && size ? L"当前用户模型：" + std::to_wstring(size / (1024 * 1024)) + L" MiB"
+                       : L"尚未安装用户模型（可能使用内置模型）",
+          kMargin, y, width, 32, false, true);
+    y += 40;
+    PageButton(L"更新语言模型", kMargin, y, 144, 34, [this] { UpdateEvoModel(); },
+               ButtonKind::Primary);
+    PageButton(L"查看发布页", kMargin + 154, y, 118, 34, [] {
+      ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS",
+                    nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    y += 50;
+    Label(L"先完整下载并检查 EVO 文件头与长度，再暂停输入服务原子替换模型；不会修改用户词典或方案配置。",
+          kMargin, y, width, 64, false, true);
+    y += 72;
+  }
+
+  void UpdateEvoModel() {
+    if (busy_) return;
+    if (MessageBoxW(hwnd_, L"下载官方 DLM 模型并替换当前用户模型？下载期间可继续使用输入法。",
+                    L"万象更新", MB_YESNO | MB_ICONQUESTION) != IDYES)
+      return;
+    const auto user = WeaselUserDataPath();
+    RunJob(L"正在下载并校验 EVO 语言模型…", [this, user] {
+      std::error_code ec;
+      const auto root = fs::canonical(user, ec);
+      if (ec || !fs::is_directory(root, ec) || ec) return 1;
+      const auto target = root / kEvoModelName;
+      ModelStage stage(root);
+      if (stage.path.empty() || IsReparse(stage.path) || !DownloadEvoModel(stage.path))
+        return 1;
+      // The engine service owns the mapped model. Stop it only after the
+      // complete download has been validated; keep the replacement on the
+      // same volume and publish it with one atomic rename.
+      return configurator_.WithMaintenance([&] {
+        if (IsReparse(target) || IsReparse(stage.path)) return 1;
+        DWORD attributes = GetFileAttributesW(target.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_DIRECTORY)) return 1;
+        if (!MoveFileExW(stage.path.c_str(), target.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+          return 1;
+        stage.path.clear();
+        return 0;
+      });
+    }, [this](bool ok) {
+      status_ = ok ? L"DLM 模型文件已更新" : L"模型下载或安装失败，请检查网络、空间及用户目录";
+      BuildPage();
+    });
+  }
+
   void BuildData(int width, int& y) {
     Heading(L"数据管理", L"管理方案、语言模型与用户数据。", width, y);
     Label(L"用户数据目录", kMargin, y, width, 26);
@@ -1362,15 +1521,6 @@ class SettingsCenter {
     });
     PageButton(L"查看部署日志", kMargin + 128, y, 130, 34, [] {
       ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    });
-    y += 62;
-    Label(L"语言模型", kMargin, y, width, 26);
-    y += 32;
-    Label(L"下载对应 EVO 的 DLM 模型，放入用户目录后重新部署。", kMargin, y, width, 42, false, true);
-    y += 46;
-    PageButton(L"下载语言模型", kMargin, y, 138, 34, [] {
-      ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases",
-                    nullptr, nullptr, SW_SHOWNORMAL);
     });
     y += 62;
     Label(L"用户数据同步", kMargin, y, width, 26);
@@ -1678,7 +1828,7 @@ class SettingsCenter {
   std::wstring status_;
   HWND hwnd_ = nullptr, page_hwnd_ = nullptr, sync_ = nullptr, deploy_ = nullptr,
        primary_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
-  std::array<HWND, 5> nav_{};
+  std::array<HWND, 6> nav_{};
   HFONT font_ = nullptr, small_ = nullptr, title_ = nullptr;
   HBRUSH white_ = nullptr;
   std::vector<ChildLayout> children_;
