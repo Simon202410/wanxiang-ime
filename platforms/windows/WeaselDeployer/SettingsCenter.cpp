@@ -9,9 +9,13 @@
 #include <rime_api.h>
 #include <rime_levers_api.h>
 #include <commctrl.h>
+#include <dwmapi.h>
+#include <shellscalingapi.h>
+#include <uxtheme.h>
 #include <shobjidl.h>
 #include <winhttp.h>
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cwctype>
 #include <filesystem>
@@ -27,25 +31,80 @@
 #include <vector>
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 namespace {
 namespace fs = std::filesystem;
 
-constexpr COLORREF kGreen = RGB(73, 129, 77);
-constexpr COLORREF kMint = RGB(226, 236, 227);
-constexpr COLORREF kSidebar = RGB(246, 249, 246);
+// The chrome palette is independent of the candidate-window theme preview.
+struct SettingsPalette {
+  COLORREF accent = RGB(79, 117, 87);
+  COLORREF mint = RGB(222, 233, 224);
+  COLORREF sidebar = RGB(233, 240, 234);
+  COLORREF canvas = RGB(241, 245, 241);
+  COLORREF surface = RGB(250, 252, 249);
+  COLORREF ink = RGB(38, 47, 40);
+  COLORREF muted = RGB(104, 116, 107);
+  COLORREF border = RGB(203, 216, 206);
+  COLORREF field_border = RGB(132, 160, 138);
+  COLORREF hover = RGB(232, 241, 233);
+  COLORREF pressed = RGB(207, 225, 211);
+  COLORREF on_accent = RGB(255, 255, 255);
+  COLORREF selected_text = RGB(65, 106, 74);
+  COLORREF heading = RGB(65, 106, 74);
+  COLORREF accent_hover = RGB(91, 132, 98);
+  COLORREF accent_pressed = RGB(62, 96, 70);
+  COLORREF error = RGB(169, 78, 48);
+};
+
+SettingsPalette SystemPalette(bool dark, bool high_contrast) {
+  SettingsPalette p;
+  if (high_contrast) {
+    p.canvas = p.surface = p.sidebar = GetSysColor(COLOR_WINDOW);
+    p.ink = p.heading = p.error = GetSysColor(COLOR_WINDOWTEXT);
+    p.muted = GetSysColor(COLOR_GRAYTEXT);
+    p.border = p.field_border = GetSysColor(COLOR_WINDOWTEXT);
+    p.accent = p.mint = p.accent_hover = p.accent_pressed = GetSysColor(COLOR_HIGHLIGHT);
+    p.on_accent = p.selected_text = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    p.hover = p.pressed = GetSysColor(COLOR_BTNFACE);
+  } else if (dark) {
+    p.accent = RGB(148, 191, 157);
+    p.mint = RGB(48, 70, 54);
+    p.sidebar = RGB(29, 40, 33);
+    p.canvas = RGB(24, 33, 27);
+    p.surface = RGB(35, 46, 38);
+    p.ink = RGB(226, 236, 229);
+    p.muted = RGB(168, 184, 172);
+    p.border = RGB(65, 83, 70);
+    p.field_border = RGB(101, 132, 108);
+    p.hover = RGB(45, 61, 49);
+    p.pressed = RGB(57, 78, 63);
+    p.on_accent = RGB(20, 35, 24);
+    p.selected_text = p.heading = RGB(181, 215, 187);
+    p.accent_hover = RGB(170, 207, 177);
+    p.accent_pressed = RGB(125, 171, 136);
+    p.error = RGB(255, 167, 139);
+  }
+  return p;
+}
+
 constexpr COLORREF kWhite = RGB(255, 255, 255);
-constexpr COLORREF kInk = RGB(38, 47, 40);
-constexpr COLORREF kMuted = RGB(104, 116, 107);
-constexpr COLORREF kBorder = RGB(218, 226, 219);
+constexpr int kInitialWidth = 936, kInitialHeight = 680;
+constexpr int kMinWidth = 760, kMinHeight = 520;
+constexpr int kMaxWidth = 1000, kMaxHeight = 800;
 constexpr UINT kJobDone = WM_APP + 51;
 constexpr UINT kDeployStage = WM_APP + 52;
 constexpr UINT kStartUpgrade = WM_APP + 53;
-constexpr wchar_t kWindowClass[] = L"WanxiangSettingsCenter";
+constexpr UINT kModelProgress = WM_APP + 55;
+constexpr UINT kModelPhaseChanged = WM_APP + 56;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
 enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
-enum class ButtonKind { Normal, Primary, Navigation, ThemeCard, Preview };
+enum class ButtonKind { Normal, Primary, Navigation, ThemeCard, Preview, Disclosure };
+enum class StatusKind { Info, Busy, Success, Error };
+enum class ModelPhase { Idle, Downloading, Cancelling, Installing };
+enum class ModelResult { Success, Cancelled, Network, Http, Length, Space, File, Format, Install };
 
 struct SchemaChoice {
   std::string id;
@@ -237,64 +296,83 @@ class ModelStage {
   fs::path path;
 };
 
-bool DownloadEvoModel(const fs::path& output) {
+ModelResult DownloadEvoModel(const fs::path& output,
+                             const std::function<bool()>& cancelled,
+                             const std::function<void(DWORD, DWORD)>& progress) {
+  if (cancelled()) return ModelResult::Cancelled;
   HttpHandle session(WinHttpOpen(L"WanxiangIME/Windows", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-  if (!session || !WinHttpSetTimeouts(session.handle, 15000, 15000, 30000, 60000))
-    return false;
+  // Cooperative cancellation: never close a synchronous WinHTTP handle
+  // from another thread. Bound individual network waits instead.
+  if (!session || !WinHttpSetTimeouts(session.handle, 15000, 15000, 15000, 15000))
+    return ModelResult::Network;
   HttpHandle connection(WinHttpConnect(session.handle, L"github.com",
                                        INTERNET_DEFAULT_HTTPS_PORT, 0));
-  if (!connection) return false;
+  if (!connection) return ModelResult::Network;
+  if (cancelled()) return ModelResult::Cancelled;
   HttpHandle request(WinHttpOpenRequest(connection.handle, L"GET",
       L"/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm",
       nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-  if (!request) return false;
+  if (!request) return ModelResult::Network;
   DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
   if (!WinHttpSetOption(request.handle, WINHTTP_OPTION_REDIRECT_POLICY,
                         &redirect_policy, sizeof(redirect_policy)) ||
       !WinHttpSendRequest(request.handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
       !WinHttpReceiveResponse(request.handle, nullptr))
-    return false;
+    return cancelled() ? ModelResult::Cancelled : ModelResult::Network;
+  if (cancelled()) return ModelResult::Cancelled;
   DWORD status = 0, length = sizeof(status);
   if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                            WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX) ||
       status != 200)
-    return false;
+    return ModelResult::Http;
   DWORD expected = 0;
   length = sizeof(expected);
-  // Release downloads must advertise a complete asset size. A truncated or
-  // over-limit response is never allowed to reach the input service.
   if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
                            WINHTTP_HEADER_NAME_BY_INDEX, &expected, &length, WINHTTP_NO_HEADER_INDEX) ||
       expected < 88 || expected > kMaxModelBytes)
-    return false;
+    return ModelResult::Length;
+  progress(0, expected);
   std::error_code ec;
   const auto space = fs::space(output.parent_path(), ec);
   if (ec || space.available < static_cast<std::uint64_t>(expected) + 32ULL * 1024 * 1024)
-    return false;
+    return ModelResult::Space;
+  if (cancelled()) return ModelResult::Cancelled;
   std::ofstream stream(output, std::ios::binary | std::ios::trunc);
-  if (!stream) return false;
+  if (!stream) return ModelResult::File;
   std::array<char, 64 * 1024> buffer{};
   std::uint64_t written = 0;
+  ULONGLONG last_report = GetTickCount64();
   for (;;) {
+    if (cancelled()) return ModelResult::Cancelled;
     DWORD received = 0;
     if (!WinHttpReadData(request.handle, buffer.data(),
                          static_cast<DWORD>(buffer.size()), &received))
-      return false;
+      return cancelled() ? ModelResult::Cancelled : ModelResult::Network;
+    if (cancelled()) return ModelResult::Cancelled;
     if (!received) break;
     written += received;
-    if (written > expected) return false;
+    if (written > expected) return ModelResult::Length;
     stream.write(buffer.data(), received);
-    if (!stream) return false;
+    if (!stream) return ModelResult::File;
+    const auto now = GetTickCount64();
+    if (now - last_report >= 150 || written == expected) {
+      progress(static_cast<DWORD>(written), expected);
+      last_report = now;
+    }
   }
   stream.close();
-  if (!stream || written != expected || fs::file_size(output, ec) != expected || ec)
-    return false;
+  if (!stream) return ModelResult::File;
+  if (written != expected || fs::file_size(output, ec) != expected || ec)
+    return ModelResult::Length;
+  if (cancelled()) return ModelResult::Cancelled;
   std::ifstream file(output, std::ios::binary);
   char magic[sizeof(kEvoModelMagic)] = {};
-  return static_cast<bool>(file.read(magic, sizeof(magic))) &&
-         std::memcmp(magic, kEvoModelMagic, sizeof(magic)) == 0;
+  if (!file.read(magic, sizeof(magic)) ||
+      std::memcmp(magic, kEvoModelMagic, sizeof(magic)) != 0)
+    return ModelResult::Format;
+  return cancelled() ? ModelResult::Cancelled : ModelResult::Success;
 }
 
 bool IsWithin(const fs::path& parent, const fs::path& child) {
@@ -428,7 +506,9 @@ class SettingsCenter {
     if (font_) DeleteObject(font_);
     if (small_) DeleteObject(small_);
     if (title_) DeleteObject(title_);
-    if (white_) DeleteObject(white_);
+    if (section_) DeleteObject(section_);
+    if (canvas_brush_) DeleteObject(canvas_brush_);
+    if (surface_brush_) DeleteObject(surface_brush_);
   }
 
   int Run() {
@@ -445,8 +525,9 @@ class SettingsCenter {
     page_ = !ready_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
     if (page_ == Page::Dictionaries)
       LoadDictionaries();
-    status_ = ready_ ? L"部署完成" : L"请选择输入方案";
-    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES};
+    SetStatus(ready_ ? L"部署完成" : L"请选择输入方案",
+              ready_ ? StatusKind::Success : StatusKind::Info);
+    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
     InitCommonControlsEx(&controls);
 
     HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -455,28 +536,21 @@ class SettingsCenter {
     window.hInstance = instance;
     window.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     window.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(131));
-    window.lpszClassName = kWindowClass;
+    window.lpszClassName = kWanxiangSettingsWindowClass;
     RegisterClassW(&window);
     WNDCLASSW child = {};
     child.lpfnWndProc = PageProc;
     child.hInstance = instance;
     child.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    child.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    // The scrollable page erases with the same canvas colour as its controls.
     child.lpszClassName = kPageClass;
     RegisterClassW(&child);
 
-    HDC screen = GetDC(nullptr);
-    dpi_ = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
-    if (screen) ReleaseDC(nullptr, screen);
-    RECT work = {};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    const int width = (std::min)(Px(936), static_cast<int>(work.right - work.left));
-    const int height = (std::min)(Px(680), static_cast<int>(work.bottom - work.top));
-    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kWindowClass, L"万象拼音 · 设置",
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        work.left + (work.right - work.left - width) / 2,
-        work.top + (work.bottom - work.top - height) / 2,
-        width, height, nullptr, nullptr, instance, this);
+    const RECT bounds = InitialBounds();
+    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kWanxiangSettingsWindowClass, L"万象拼音 · 设置",
+        (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX) | WS_CLIPCHILDREN,
+        bounds.left, bounds.top, bounds.right - bounds.left,
+        bounds.bottom - bounds.top, nullptr, nullptr, instance, this);
     if (!hwnd_)
       return 1;
     ShowWindow(hwnd_, SW_SHOW);
@@ -485,10 +559,14 @@ class SettingsCenter {
       PostMessageW(hwnd_, kStartUpgrade, 0, 0);
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+      HWND previous_focus = GetFocus();
       if (!IsDialogMessageW(hwnd_, &message)) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
       }
+      HWND focus = GetFocus();
+      if (focus && focus != previous_focus && IsWindow(page_hwnd_))
+        EnsureFocusVisible(focus);
     }
     return result_;
   }
@@ -512,16 +590,102 @@ class SettingsCenter {
     }
     if (self) {
       switch (message) {
+        case WM_ERASEBKGND: return 1;
+        case WM_PAINT: {
+          PAINTSTRUCT paint{};
+          HDC dc = BeginPaint(hwnd, &paint);
+          self->PaintPage(dc);
+          EndPaint(hwnd, &paint);
+          return 0;
+        }
         case WM_COMMAND:
         case WM_DRAWITEM:
+        case WM_MEASUREITEM:
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
+        case WM_CTLCOLORLISTBOX:
         case WM_VSCROLL:
         case WM_MOUSEWHEEL:
           return SendMessageW(self->hwnd_, message, w, l);
       }
     }
     return DefWindowProcW(hwnd, message, w, l);
+  }
+
+  struct SavedPlacement {
+    DWORD version = 1;
+    LONG x = 0, y = 0;
+    LONG width = kInitialWidth, height = kInitialHeight;
+  };
+
+  static RECT FitToWorkArea(RECT rect, const RECT& work) {
+    const LONG width = (std::min)((std::max)(1L, rect.right - rect.left), work.right - work.left);
+    const LONG height = (std::min)((std::max)(1L, rect.bottom - rect.top), work.bottom - work.top);
+    rect.left = (std::clamp)(rect.left, work.left, work.right - width);
+    rect.top = (std::clamp)(rect.top, work.top, work.bottom - height);
+    rect.right = rect.left + width;
+    rect.bottom = rect.top + height;
+    return rect;
+  }
+
+  RECT InitialBounds() {
+    SavedPlacement saved{};
+    DWORD size = sizeof(saved);
+    const bool valid = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
+        L"SettingsWindowPlacement", RRF_RT_REG_BINARY, nullptr, &saved, &size) == ERROR_SUCCESS &&
+        size == sizeof(saved) && saved.version == 1 &&
+        saved.width >= kMinWidth && saved.width <= kMaxWidth &&
+        saved.height >= kMinHeight && saved.height <= kMaxHeight;
+    POINT point{};
+    GetCursorPos(&point);
+    HMONITOR monitor = valid ? MonitorFromPoint(POINT{saved.x, saved.y}, MONITOR_DEFAULTTONULL) : nullptr;
+    const bool restore_position = monitor != nullptr;
+    if (!monitor) monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{sizeof(info)};
+    RECT work{};
+    if (GetMonitorInfoW(monitor, &info)) work = info.rcWork;
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    UINT dx = 96, dy = 96;
+    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dx, &dy))) {
+      HDC dc = GetDC(nullptr);
+      if (dc) {
+        dx = GetDeviceCaps(dc, LOGPIXELSX);
+        ReleaseDC(nullptr, dc);
+      }
+    }
+    dpi_ = dx ? static_cast<int>(dx) : 96;
+    const LONG width = (std::min)(static_cast<LONG>(Px(valid ? saved.width : kInitialWidth)),
+                                  work.right - work.left);
+    const LONG height = (std::min)(static_cast<LONG>(Px(valid ? saved.height : kInitialHeight)),
+                                   work.bottom - work.top);
+    const LONG left = restore_position ? saved.x : work.left + (work.right - work.left - width) / 2;
+    const LONG top = restore_position ? saved.y : work.top + (work.bottom - work.top - height) / 2;
+    return FitToWorkArea({left, top, left + width, top + height}, work);
+  }
+
+  void RememberPlacement() {
+    if (!hwnd_ || IsIconic(hwnd_) || IsZoomed(hwnd_)) return;
+    RECT rect{};
+    if (!GetWindowRect(hwnd_, &rect)) return;
+    SavedPlacement saved{};
+    saved.x = rect.left;
+    saved.y = rect.top;
+    saved.width = (std::clamp)(Logical(rect.right - rect.left), kMinWidth, kMaxWidth);
+    saved.height = (std::clamp)(Logical(rect.bottom - rect.top), kMinHeight, kMaxHeight);
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME", L"SettingsWindowPlacement",
+                    REG_BINARY, &saved, sizeof(saved));
+  }
+
+  void KeepWindowVisible() {
+    if (IsIconic(hwnd_)) return;
+    RECT rect{};
+    if (!GetWindowRect(hwnd_, &rect)) return;
+    MONITORINFO info{sizeof(info)};
+    if (!GetMonitorInfoW(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST), &info)) return;
+    const RECT fitted = FitToWorkArea(rect, info.rcWork);
+    if (!EqualRect(&fitted, &rect))
+      SetWindowPos(hwnd_, nullptr, fitted.left, fitted.top, fitted.right - fitted.left,
+                   fitted.bottom - fitted.top, SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
   int Px(int logical) const { return MulDiv(logical, dpi_, 96); }
@@ -533,9 +697,7 @@ class SettingsCenter {
       L"主题", L"输入方案", L"词库管理", L"万象更新", L"数据管理", L"关于"};
 
   void Fonts() {
-    if (font_) DeleteObject(font_);
-    if (small_) DeleteObject(small_);
-    if (title_) DeleteObject(title_);
+    const HFONT old_font = font_, old_small = small_, old_title = title_, old_section = section_;
     auto create = [&](int size, int weight) {
       return CreateFontW(-Px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE,
           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -544,10 +706,26 @@ class SettingsCenter {
     font_ = create(15, FW_NORMAL);
     small_ = create(13, FW_NORMAL);
     title_ = create(23, FW_SEMIBOLD);
+    section_ = create(15, FW_SEMIBOLD);
+    // Existing page controls may survive a DPI change while an operation runs.
+    for (const auto& item : children_) {
+      auto previous = reinterpret_cast<HFONT>(SendMessageW(item.window, WM_GETFONT, 0, 0));
+      HFONT next = previous == old_small ? small_ : previous == old_title ? title_ :
+                   previous == old_section ? section_ : font_;
+      SendMessageW(item.window, WM_SETFONT, reinterpret_cast<WPARAM>(next), FALSE);
+      wchar_t cls[32]{};
+      GetClassNameW(item.window, cls, _countof(cls));
+      if (lstrcmpiW(cls, L"ComboBox") == 0) {
+        SendMessageW(item.window, CB_SETITEMHEIGHT, 0, Px(30));
+        SendMessageW(item.window, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), Px(28));
+      }
+    }
     for (HWND child : nav_)
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-    for (HWND child : {sync_, deploy_, primary_})
+    for (HWND child : {sync_, deploy_, primary_, back_, cancel_})
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    for (HFONT old : {old_font, old_small, old_title, old_section})
+      if (old) DeleteObject(old);
   }
 
   HWND Control(HWND parent, const wchar_t* cls, const std::wstring& text,
@@ -562,6 +740,8 @@ class SettingsCenter {
   HWND Button(HWND parent, const std::wstring& text, ButtonKind kind,
               std::function<void()> action, Page page = Page::Theme, size_t theme = 0) {
     HWND child = Control(parent, L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW);
+    if (!child) return nullptr;
+    SetWindowSubclass(child, ButtonVisualProc, 1, reinterpret_cast<DWORD_PTR>(this));
     buttons_[child] = {kind, page, theme};
     actions_[child] = [action = std::move(action)](WORD code, HWND) {
       if (code == BN_CLICKED) action();
@@ -573,23 +753,211 @@ class SettingsCenter {
                  SWP_NOZORDER | SWP_NOACTIVATE);
   }
   void Add(HWND child, int x, int y, int w, int h) {
-    if (child) children_.push_back({child, x, y, w, h});
+    if (!child) return;
+    children_.push_back({child, x, y, w, h});
+    if (in_card_) card_controls_.insert(child);
   }
+
+  void RemoveTip(HWND child) {
+    auto found = tips_.find(child);
+    if (found == tips_.end()) return;
+    if (tooltip_) {
+      TOOLINFOW tool{sizeof(tool)};
+      tool.hwnd = GetParent(child);
+      tool.uId = reinterpret_cast<UINT_PTR>(child);
+      tool.uFlags = TTF_IDISHWND;
+      SendMessageW(tooltip_, TTM_DELTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+    }
+    tips_.erase(found);
+  }
+
+  void SetTip(HWND child, const std::wstring& text) {
+    if (!tooltip_ || !child || text.empty()) return;
+    RemoveTip(child);
+    auto it = tips_.emplace(child, text).first;
+    TOOLINFOW tool{sizeof(tool)};
+    tool.hwnd = GetParent(child);
+    tool.uId = reinterpret_cast<UINT_PTR>(child);
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.lpszText = it->second.data();
+    if (!SendMessageW(tooltip_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool)))
+      tips_.erase(it);
+  }
+
+  bool TextClipped(const std::wstring& text, HFONT font, int width, int height, bool wrap) {
+    HDC dc = GetDC(hwnd_);
+    if (!dc) return false;
+    auto old = SelectObject(dc, font);
+    RECT measured{0, 0, Px((std::max)(1, width)), 0};
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &measured,
+              DT_CALCRECT | DT_NOPREFIX | (wrap ? DT_WORDBREAK : DT_SINGLELINE));
+    SelectObject(dc, old);
+    ReleaseDC(hwnd_, dc);
+    return measured.right > Px(width) || measured.bottom > Px(height);
+  }
+
   void Label(const std::wstring& text, int x, int y, int width, int height,
-             bool title = false, bool use_small_font = false) {
-    Add(Control(page_hwnd_, L"STATIC", text, SS_LEFT | SS_NOPREFIX,
-                0, title ? title_ : use_small_font ? small_ : font_), x, y, width, height);
+             bool title = false, bool use_small_font = false, bool section = false,
+             bool full_tip = false) {
+    const HFONT font = title ? title_ : use_small_font ? small_ : section ? section_ : font_;
+    const bool tip = full_tip || TextClipped(text, font, width, height, true);
+    HWND child = Control(page_hwnd_, L"STATIC", text,
+        SS_LEFT | SS_NOPREFIX | (tip ? SS_NOTIFY : 0), 0, font);
+    Add(child, x, y, width, height);
+    if (tip) SetTip(child, text);
+  }
+
+  void CopyText(const std::wstring& text) {
+    bool ok = false;
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
+    if (memory) {
+      void* data = GlobalLock(memory);
+      if (data) {
+        std::memcpy(data, text.c_str(), (text.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(memory);
+        if (OpenClipboard(hwnd_)) {
+          if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory)) {
+            memory = nullptr;  // Clipboard owns the allocation.
+            ok = true;
+          }
+          CloseClipboard();
+        }
+      }
+      if (memory) GlobalFree(memory);
+    }
+    SetStatus(ok ? L"路径已复制" : L"无法访问剪贴板，请重试",
+              ok ? StatusKind::Success : StatusKind::Error);
+    UpdateChrome();
+  }
+
+  void Rule(int x, int y, int width) {
+    rules_.push_back({x, y, x + width, y + 1});
+  }
+
+  void PaintPage(HDC dc) {
+    RECT rect{};
+    GetClientRect(page_hwnd_, &rect);
+    Fill(dc, rect, palette_.canvas);
+    auto pixels = [this](const RECT& r) {
+      return RECT{Px(r.left), Px(r.top - scroll_), Px(r.right), Px(r.bottom - scroll_)};
+    };
+    for (const auto& card : cards_) {
+      RECT r = pixels(card);
+      if (r.bottom > 0 && r.top < rect.bottom)
+        Rounded(dc, r, palette_.surface, palette_.border, Px(12));
+    }
+    for (const auto& rule : rules_) {
+      RECT r = pixels(rule);
+      r.bottom = (std::max)(r.bottom, r.top + 1);
+      if (r.bottom > 0 && r.top < rect.bottom) Fill(dc, r, palette_.border);
+    }
+  }
+
+  COLORREF ControlBackground(HWND hwnd) const {
+    return GetParent(hwnd) == page_hwnd_ && !card_controls_.count(hwnd) ? palette_.canvas : palette_.surface;
+  }
+
+  void HoverMessage(HWND hwnd, UINT message) {
+    if (message == WM_MOUSEMOVE && hot_ != hwnd) {
+      HWND previous = hot_;
+      hot_ = hwnd;
+      if (previous && IsWindow(previous)) InvalidateRect(previous, nullptr, FALSE);
+      TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+      TrackMouseEvent(&track);
+      InvalidateRect(hwnd, nullptr, FALSE);
+    } else if ((message == WM_MOUSELEAVE || message == WM_NCDESTROY) && hot_ == hwnd) {
+      hot_ = nullptr;
+      if (message != WM_NCDESTROY) InvalidateRect(hwnd, nullptr, FALSE);
+    }
+  }
+
+  static LRESULT CALLBACK ButtonVisualProc(HWND hwnd, UINT message, WPARAM w,
+                                           LPARAM l, UINT_PTR id, DWORD_PTR data) {
+    auto* self = reinterpret_cast<SettingsCenter*>(data);
+    self->HoverMessage(hwnd, message);
+    const bool check = (GetWindowLongPtrW(hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX;
+    // Keep native checkbox state, tab stops, keyboard handling and accessibility.
+    if (check && message == WM_PAINT) {
+      PAINTSTRUCT paint{};
+      HDC dc = BeginPaint(hwnd, &paint);
+      self->DrawCheckbox(hwnd, dc);
+      EndPaint(hwnd, &paint);
+      return 0;
+    }
+    if (check && message == WM_PRINTCLIENT) {
+      self->DrawCheckbox(hwnd, reinterpret_cast<HDC>(w));
+      return 0;
+    }
+    if (check && message == WM_ERASEBKGND) return 1;
+    if (message == WM_NCDESTROY) {
+      RemoveWindowSubclass(hwnd, ButtonVisualProc, id);
+      return DefSubclassProc(hwnd, message, w, l);
+    }
+    const LRESULT result = DefSubclassProc(hwnd, message, w, l);
+    switch (message) {
+      case BM_SETCHECK: case BM_SETSTATE:
+      case WM_SETFOCUS: case WM_KILLFOCUS: case WM_ENABLE:
+      case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+      case WM_KEYDOWN: case WM_KEYUP: case WM_CAPTURECHANGED:
+      case WM_UPDATEUISTATE: case WM_THEMECHANGED:
+        if (IsWindow(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+        break;
+    }
+    return result;
+  }
+
+  void DrawCheckbox(HWND hwnd, HDC dc) {
+    RECT rect{};
+    GetClientRect(hwnd, &rect);
+    const bool enabled = IsWindowEnabled(hwnd) != FALSE;
+    const bool checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    const bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
+    const bool hot = enabled && hot_ == hwnd;
+    const int size = Px(17);
+    const int cy = (rect.top + rect.bottom) / 2;
+    RECT box{Px(2), cy - size / 2, Px(2) + size, cy - size / 2 + size};
+    const auto background = ControlBackground(hwnd);
+    Fill(dc, rect, background);
+    Rounded(dc, box, checked ? (enabled ? palette_.accent : palette_.field_border) :
+            hot ? (pressed ? palette_.pressed : palette_.hover) : palette_.surface,
+            enabled ? (checked || hot ? palette_.accent : palette_.field_border) : palette_.border, Px(4));
+    if (checked) {
+      HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(2)), palette_.on_accent);
+      auto old = SelectObject(dc, pen);
+      MoveToEx(dc, box.left + Px(4), cy, nullptr);
+      LineTo(dc, box.left + Px(7), cy + Px(3));
+      LineTo(dc, box.left + Px(13), cy - Px(4));
+      SelectObject(dc, old);
+      DeleteObject(pen);
+    }
+    RECT label = rect;
+    label.left = box.right + Px(9);
+    label.right -= Px(2);
+    const int length = GetWindowTextLengthW(hwnd);
+    std::wstring value(static_cast<size_t>(length) + 1, L'\0');
+    GetWindowTextW(hwnd, value.data(), length + 1);
+    value.resize(length);
+    Text(dc, label, value, font_, enabled ? palette_.ink : palette_.muted);
+    if (enabled && GetFocus() == hwnd &&
+        !(SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+      InflateRect(&label, 0, -Px(4));
+      DrawFocusRect(dc, &label);
+    }
   }
   HWND PageButton(const std::wstring& text, int x, int y, int w, int h,
                   std::function<void()> action, ButtonKind kind = ButtonKind::Normal) {
     HWND child = Button(page_hwnd_, text, kind, std::move(action));
     Add(child, x, y, w, h);
+    if (kind == ButtonKind::Disclosure || TextClipped(text, font_, w - 12, h, false))
+      SetTip(child, text);
     return child;
   }
-  void Checkbox(const std::wstring& title, int x, int y, int w, bool selected,
+  HWND Checkbox(const std::wstring& title, int x, int y, int w, bool selected,
                 bool enabled, std::function<void(bool)> change) {
     HWND child = Control(page_hwnd_, L"BUTTON", title,
-                         WS_TABSTOP | BS_AUTOCHECKBOX);
+                         WS_TABSTOP | BS_AUTOCHECKBOX | BS_NOTIFY);
+    if (!child) return nullptr;
+    SetWindowSubclass(child, ButtonVisualProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SendMessageW(child, BM_SETCHECK, selected ? BST_CHECKED : BST_UNCHECKED, 0);
     EnableWindow(child, enabled);
     actions_[child] = [change = std::move(change)](WORD code, HWND ctl) {
@@ -597,25 +965,162 @@ class SettingsCenter {
         change(SendMessageW(ctl, BM_GETCHECK, 0, 0) == BST_CHECKED);
     };
     Add(child, x, y, w, 30);
+    if (!enabled || TextClipped(title, font_, w - 30, 30, false))
+      SetTip(child, enabled ? title : title + L"（当前不可修改）");
+    return child;
   }
-  void Combo(const std::vector<std::wstring>& options, int selected,
+  static std::wstring ComboText(HWND combo, LRESULT index) {
+    if (index == CB_ERR) return {};
+    const LRESULT length = SendMessageW(combo, CB_GETLBTEXTLEN, index, 0);
+    if (length == CB_ERR) return {};
+    std::wstring value(static_cast<size_t>(length) + 1, L'\0');
+    const LRESULT copied = SendMessageW(combo, CB_GETLBTEXT, index,
+                                      reinterpret_cast<LPARAM>(value.data()));
+    if (copied == CB_ERR) return {};
+    value.resize(static_cast<size_t>(copied));
+    return value;
+  }
+
+  void DrawCombo(HWND combo, HDC dc) {
+    RECT rect;
+    GetClientRect(combo, &rect);
+    const bool disabled = !IsWindowEnabled(combo);
+    const bool dropped = SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) != FALSE;
+    const bool focused = GetFocus() == combo || dropped;
+    const bool hot = !disabled && hot_ == combo;
+    const COLORREF border = disabled ? palette_.border : focused || hot ? palette_.accent : palette_.field_border;
+    Fill(dc, rect, ControlBackground(combo));
+    Rounded(dc, rect, disabled ? palette_.canvas : dropped ? palette_.pressed : hot ? palette_.hover : palette_.surface,
+            border, Px(8));
+
+    RECT label = rect;
+    label.left += Px(11);
+    label.right -= Px(30);
+    Text(dc, label, ComboText(combo, SendMessageW(combo, CB_GETCURSEL, 0, 0)),
+         font_, disabled ? palette_.muted : palette_.ink);
+
+    const int cx = rect.right - Px(16);
+    const int cy = (rect.top + rect.bottom) / 2;
+    const int d = dropped ? -1 : 1;
+    HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(1)), disabled ? palette_.muted : palette_.accent);
+    auto old = SelectObject(dc, pen);
+    MoveToEx(dc, cx - Px(4), cy - d * Px(2), nullptr);
+    LineTo(dc, cx, cy + d * Px(2));
+    LineTo(dc, cx + Px(4), cy - d * Px(2));
+    SelectObject(dc, old);
+    DeleteObject(pen);
+
+    if (!disabled && GetFocus() == combo && !dropped &&
+        !(SendMessageW(combo, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+      InflateRect(&label, -Px(2), -Px(5));
+      DrawFocusRect(dc, &label);
+    }
+  }
+
+  static LRESULT CALLBACK ComboProc(HWND hwnd, UINT message, WPARAM w,
+                                    LPARAM l, UINT_PTR id, DWORD_PTR data) {
+    auto* self = reinterpret_cast<SettingsCenter*>(data);
+    self->HoverMessage(hwnd, message);
+    // Scrolling the page over a closed selector must not change its value.
+    if (message == WM_MOUSEWHEEL && !SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0))
+      return SendMessageW(self->hwnd_, message, w, l);
+    // Retain the native combo's popup, keyboard navigation, notifications
+    // and accessibility; only replace the collapsed field's presentation.
+    if (message == WM_PAINT) {
+      PAINTSTRUCT paint;
+      HDC dc = BeginPaint(hwnd, &paint);
+      self->DrawCombo(hwnd, dc);
+      EndPaint(hwnd, &paint);
+      return 0;
+    }
+    if (message == WM_PRINTCLIENT) {
+      self->DrawCombo(hwnd, reinterpret_cast<HDC>(w));
+      return 0;
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_NCDESTROY) {
+      RemoveWindowSubclass(hwnd, ComboProc, id);
+      return DefSubclassProc(hwnd, message, w, l);
+    }
+    const LRESULT result = DefSubclassProc(hwnd, message, w, l);
+    switch (message) {
+      case WM_SETFOCUS:
+      case WM_KILLFOCUS:
+      case WM_ENABLE:
+      case WM_LBUTTONDOWN:
+      case WM_LBUTTONUP:
+      case WM_KEYDOWN:
+      case WM_CHAR:
+      case WM_SYSKEYDOWN:
+      case WM_MOUSEWHEEL:
+      case WM_THEMECHANGED:
+      case WM_UPDATEUISTATE:
+      case CB_SETCURSEL:
+      case CB_SHOWDROPDOWN:
+        // A selection notification may synchronously rebuild the page.
+        if (IsWindow(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+        break;
+    }
+    return result;
+  }
+
+  HWND Combo(const std::vector<std::wstring>& options, int selected,
              int x, int y, int w, bool enabled, std::function<void(int)> change) {
     HWND child = Control(page_hwnd_, L"COMBOBOX", L"",
-        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS);
+        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS |
+        CBS_OWNERDRAWFIXED);
+    if (!child) return nullptr;
+    SendMessageW(child, CB_SETITEMHEIGHT, 0, Px(30));
+    SendMessageW(child, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), Px(28));
+    SetWindowSubclass(child, ComboProc, 1, reinterpret_cast<DWORD_PTR>(this));
     for (const auto& option : options)
       SendMessageW(child, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(option.c_str()));
     SendMessageW(child, CB_SETCURSEL, selected, 0);
     EnableWindow(child, enabled);
     actions_[child] = [change = std::move(change)](WORD code, HWND ctl) {
+      InvalidateRect(ctl, nullptr, FALSE);
       if (code == CBN_SELCHANGE)
         change(static_cast<int>(SendMessageW(ctl, CB_GETCURSEL, 0, 0)));
     };
     Add(child, x, y, w, 240);  // Native combo height includes the popup.
+    return child;
+  }
+
+  void ApplyAppearance() {
+    HIGHCONTRASTW contrast{sizeof(contrast)};
+    high_contrast_ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+                     (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const bool dark = !high_contrast_ && IsUserDarkMode() != FALSE;
+    palette_ = SystemPalette(dark, high_contrast_);
+    HBRUSH canvas = CreateSolidBrush(palette_.canvas);
+    HBRUSH surface = CreateSolidBrush(palette_.surface);
+    if (canvas) {
+      if (canvas_brush_) DeleteObject(canvas_brush_);
+      canvas_brush_ = canvas;
+    }
+    if (surface) {
+      if (surface_brush_) DeleteObject(surface_brush_);
+      surface_brush_ = surface;
+    }
+    BOOL value = dark;
+    // 20 is DWMWA_USE_IMMERSIVE_DARK_MODE on current Windows versions.
+    if (FAILED(DwmSetWindowAttribute(hwnd_, 20, &value, sizeof(value))))
+      DwmSetWindowAttribute(hwnd_, 19, &value, sizeof(value));
+    if (model_progress_) {
+      SendMessageW(model_progress_, PBM_SETBARCOLOR, 0, palette_.accent);
+      SendMessageW(model_progress_, PBM_SETBKCOLOR, 0, palette_.border);
+    }
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
   }
 
   void CreateControls() {
-    white_ = CreateSolidBrush(kWhite);
+    ApplyAppearance();
     Fonts();
+    tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
+        CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (tooltip_)
+      SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, Px(520));
     page_hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kPageClass, L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
         0, 0, 1, 1, hwnd_, nullptr, GetModuleHandleW(nullptr), this);
@@ -632,6 +1137,12 @@ class SettingsCenter {
         StartDeploy(page_, false);
     });
     primary_ = Button(hwnd_, L"应用", ButtonKind::Primary, [this] { Primary(); });
+    cancel_ = Button(hwnd_, L"取消下载", ButtonKind::Normal, [this] { RequestModelCancel(); });
+    back_ = Button(hwnd_, L"上一步", ButtonKind::Normal, [this] {
+      if (!wizard_ || busy_ || !DiscardChanges()) return;
+      if (page_ == Page::Schemas) ChangePage(Page::Theme);
+      else if (page_ == Page::Theme) ChangePage(Page::Prepare);
+    });
     Layout();
   }
 
@@ -640,31 +1151,80 @@ class SettingsCenter {
     RECT area;
     GetClientRect(hwnd_, &area);
     const int w = Logical(area.right), h = Logical(area.bottom);
+    const int nav_step = (std::clamp)((h - kHeader - kFooter - 18) / static_cast<int>(nav_.size()), 28, 48);
     for (size_t i = 0; i < nav_.size(); ++i)
-      Place(nav_[i], 12, kHeader + 18 + static_cast<int>(i) * 48, kNav - 24, 40);
+      Place(nav_[i], 12, kHeader + 9 + static_cast<int>(i) * nav_step, kNav - 24, nav_step - 4);
     Place(page_hwnd_, kNav, kHeader, w - kNav, (std::max)(1, h - kHeader - kFooter));
     Place(primary_, w - 126, h - 49, 108, 34);
     Place(deploy_, w - 216, h - 49, 82, 34);
     Place(sync_, w - 306, h - 49, 82, 34);
-    // Never re-enter core reads on the UI thread during an asynchronous write.
-    if (busy_ && page_ != Page::Deploy) {
+    Place(back_, w - 224, h - 49, 90, 34);
+    Place(cancel_, w - 126, h - 49, 108, 34);
+    // Height changes only require scrolling; defer rebuilding during a resize
+    // gesture or a core operation, then restore the focused control.
+    if (busy_ || sizing_ || PageWidth() == built_width_) {
       ScrollTo(scroll_);
       UpdateChrome();
     } else {
-      BuildPage();
+      RebuildLayout();
     }
     InvalidateRect(hwnd_, nullptr, TRUE);
   }
 
+  int PageWidth() const {
+    RECT rect{};
+    GetClientRect(page_hwnd_, &rect);
+    return (std::max)(300, Logical(rect.right) - 2 * kMargin - 8);
+  }
+
+  void EnsureFocusVisible(HWND focus) {
+    for (const auto& child : children_) {
+      if (focus != child.window && !IsChild(child.window, focus)) continue;
+      RECT rect{};
+      GetClientRect(page_hwnd_, &rect);
+      RECT control{};
+      GetClientRect(child.window, &control);
+      const int bottom = child.y + Logical(control.bottom);
+      const int view = Logical(rect.bottom);
+      if (child.y < scroll_)
+        ScrollTo(child.y);
+      else if (bottom > scroll_ + view)
+        ScrollTo((std::min)(child.y, bottom - view));
+      break;
+    }
+  }
+
+  void RebuildLayout() {
+    HWND focus = GetFocus();
+    size_t index = children_.size();
+    for (size_t i = 0; i < children_.size(); ++i)
+      if (children_[i].window == focus) { index = i; break; }
+    const bool restore = index < children_.size();
+    BuildPage();
+    if (restore && index < children_.size() && IsWindowEnabled(children_[index].window)) {
+      SetFocus(children_[index].window);
+      EnsureFocusVisible(children_[index].window);
+    }
+  }
+
   void ClearPage() {
     for (const auto& child : children_) {
+      RemoveTip(child.window);
       actions_.erase(child.window);
       buttons_.erase(child.window);
+      runtime_controls_.erase(child.window);
       DestroyWindow(child.window);
     }
     children_.clear();
+    card_controls_.clear();
+    cards_.clear();
+    rules_.clear();
+    in_card_ = false;
+    hot_ = nullptr;
     progress_ = nullptr;
     stage_label_ = nullptr;
+    model_progress_ = nullptr;
+    model_label_ = nullptr;
   }
 
   void ScrollTo(int position) {
@@ -672,24 +1232,32 @@ class SettingsCenter {
     GetClientRect(page_hwnd_, &r);
     int view = Logical(r.bottom);
     scroll_ = (std::max)(0, (std::min)(position, (std::max)(0, content_height_ - view)));
-    SCROLLINFO si = {sizeof(si), SIF_RANGE | SIF_PAGE | SIF_POS};
+    SCROLLINFO si = {sizeof(si), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL};
     si.nMin = 0;
     si.nMax = (std::max)(0, content_height_ - 1);
     si.nPage = static_cast<UINT>((std::max)(1, view));
     si.nPos = scroll_;
     SetScrollInfo(page_hwnd_, SB_VERT, &si, TRUE);
-    for (const auto& child : children_)
-      Place(child.window, child.x, child.y - scroll_, child.w, child.h);
-    InvalidateRect(page_hwnd_, nullptr, TRUE);
+    HDWP batch = children_.empty() ? nullptr : BeginDeferWindowPos(static_cast<int>(children_.size()));
+    for (const auto& child : children_) {
+      if (!batch) break;
+      batch = DeferWindowPos(batch, child.window, nullptr, Px(child.x), Px(child.y - scroll_),
+                            Px((std::max)(1, child.w)), Px(child.h),
+                            SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (!batch || !EndDeferWindowPos(batch))
+      for (const auto& child : children_)
+        Place(child.window, child.x, child.y - scroll_, child.w, child.h);
+    InvalidateRect(page_hwnd_, nullptr, FALSE);
   }
 
   void BuildPage() {
     if (!page_hwnd_) return;
     const int old_scroll = scroll_;
+    SendMessageW(page_hwnd_, WM_SETREDRAW, FALSE, 0);
     ClearPage();
-    RECT rect;
-    GetClientRect(page_hwnd_, &rect);
-    int width = (std::max)(300, Logical(rect.right) - 2 * kMargin - 8);
+    int width = PageWidth();
+    built_width_ = width;
     int y = 24;
     switch (page_) {
       case Page::Prepare:
@@ -703,7 +1271,9 @@ class SettingsCenter {
     }
     content_height_ = y + 24;
     ScrollTo(old_scroll);
-    EnableWindow(page_hwnd_, !busy_ || page_ == Page::Deploy);
+    EnableWindow(page_hwnd_, !busy_ || page_ == Page::Deploy || runtime_saving_);
+    SendMessageW(page_hwnd_, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(page_hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     UpdateChrome();
   }
 
@@ -734,13 +1304,16 @@ class SettingsCenter {
     const bool normal = ready_ && !wizard_ && page_ != Page::Deploy;
     ShowWindow(sync_, normal ? SW_SHOW : SW_HIDE);
     ShowWindow(deploy_, normal ? SW_SHOW : SW_HIDE);
+    const bool show_back = wizard_ && (page_ == Page::Theme || page_ == Page::Schemas);
+    ShowWindow(back_, show_back ? SW_SHOW : SW_HIDE);
+    EnableWindow(back_, show_back && !busy_);
     EnableWindow(sync_, normal && !busy_);
     EnableWindow(deploy_, normal && !busy_ &&
                              (page_ != Page::Schemas || !selected_.empty()));
     std::wstring primary = L"应用";
     bool enabled = !busy_;
     if (page_ == Page::Prepare) {
-      primary = L"开始部署";
+      primary = ready_ && !SchemaDirty() ? L"下一步" : L"开始部署";
       enabled = enabled && !selected_.empty();
     } else if (page_ == Page::Deploy) {
       primary = busy_ ? L"部署中…" : L"重试部署";
@@ -753,16 +1326,20 @@ class SettingsCenter {
     }
     SetWindowTextW(primary_, primary.c_str());
     const bool show_primary = wizard_ || page_ == Page::Prepare ||
-                              page_ == Page::Deploy || CurrentDirty();
+                              page_ == Page::Deploy ||
+                              (normal && (page_ == Page::Theme || page_ == Page::Schemas));
     ShowWindow(primary_, show_primary ? SW_SHOW : SW_HIDE);
     EnableWindow(primary_, enabled);
+    const auto phase = model_phase_.load();
+    shown_model_phase_ = phase;
+    const bool show_cancel = page_ == Page::WanxiangUpdate &&
+        (phase == ModelPhase::Downloading || phase == ModelPhase::Cancelling);
+    ShowWindow(cancel_, show_cancel ? SW_SHOW : SW_HIDE);
+    EnableWindow(cancel_, show_cancel && phase == ModelPhase::Downloading);
+    SetWindowTextW(cancel_, phase == ModelPhase::Cancelling ? L"正在取消…" : L"取消下载");
     if (normal) {
-      RECT area;
-      GetClientRect(hwnd_, &area);
-      int w = Logical(area.right), h = Logical(area.bottom);
-      Place(deploy_, w - (show_primary ? 216 : 100), h - 49, 82, 34);
-      Place(sync_, w - (show_primary ? 306 : 190), h - 49, 82, 34);
-      buttons_[deploy_].kind = show_primary ? ButtonKind::Normal : ButtonKind::Primary;
+      // Reserve the same three footer slots on every page.
+      buttons_[deploy_].kind = CurrentDirty() ? ButtonKind::Normal : ButtonKind::Primary;
       InvalidateRect(deploy_, nullptr, TRUE);
     }
     InvalidateRect(primary_, nullptr, TRUE);
@@ -770,8 +1347,9 @@ class SettingsCenter {
   }
 
   void ChangePage(Page page) {
+    if (page_ != Page::Deploy) scroll_positions_[page_] = scroll_;
     page_ = page;
-    scroll_ = 0;
+    scroll_ = page == Page::Deploy ? 0 : scroll_positions_[page];
     if (page == Page::Dictionaries)
       LoadDictionaries();
     BuildPage();
@@ -782,6 +1360,11 @@ class SettingsCenter {
       return;
     if (DiscardChanges())
       ChangePage(page);
+  }
+
+  void SetStatus(std::wstring message, StatusKind kind) {
+    status_ = std::move(message);
+    status_kind_ = kind;
   }
 
   bool ThemeDirty() const { return themes_selected_ != themes_original_; }
@@ -875,7 +1458,9 @@ class SettingsCenter {
     });
     EnableWindow(default_button, builtin);
     PageButton(L"导入方案文件夹", x + 152, y, 148, 34, [this] { Import(); });
-    PageButton(L"刷新列表", x + 310, y, 94, 34, [this] {
+    const bool compact = width < 404;
+    if (compact) y += 44;
+    PageButton(L"刷新列表", compact ? x : x + 310, y, 94, 34, [this] {
       auto previous = selected_;
       LoadSchemas();
       selected_.clear();
@@ -899,41 +1484,56 @@ class SettingsCenter {
       return ai < bi;
     });
     for (const auto& schema : ordered) {
+      const int top = y;
+      in_card_ = true;
+      y += 12;
       const bool checked = Contains(selected_, schema.id);
-      Checkbox(schema.name, x, y, width - 112, checked, true,
-          [this, id = schema.id](bool value) {
-            auto found = std::find(selected_.begin(), selected_.end(), id);
-            if (value && found == selected_.end()) selected_.push_back(id);
-            else if (!value && found != selected_.end()) selected_.erase(found);
-            BuildPage();
-          });
+      const bool deployed = std::any_of(compiled_.begin(), compiled_.end(),
+          [&](const auto& item) { return item.id == schema.id; });
+      const bool expandable = page_ == Page::Schemas && checked && deployed;
+      const bool expanded = expandable && expanded_schemas_.count(schema.id) != 0;
+      const int right = x + width - 12;
+      const int status_right = expandable ? right - 44 : right;
+      Checkbox(schema.name, x + 12, y, (std::max)(80, status_right - x - 116),
+               checked, true, [this, id = schema.id](bool value) {
+        auto found = std::find(selected_.begin(), selected_.end(), id);
+        if (value && found == selected_.end()) selected_.push_back(id);
+        else if (!value && found != selected_.end()) selected_.erase(found);
+        BuildPage();
+      });
       if (checked && !selected_.empty() && selected_.front() == schema.id) {
-        Label(L"首选方案", x + width - 100, y + 7, 96, 24, false, true);
+        Label(L"首选方案", status_right - 84, y + 6, 84, 24, false, true, true);
       } else if (checked) {
-        PageButton(L"设为首选", x + width - 102, y, 98, 28, [this, id = schema.id] {
+        PageButton(L"设为首选", status_right - 90, y, 90, 30, [this, id = schema.id] {
           selected_.erase(std::remove(selected_.begin(), selected_.end(), id), selected_.end());
           selected_.insert(selected_.begin(), id);
           BuildPage();
         });
       }
-      const bool deployed = std::any_of(compiled_.begin(), compiled_.end(),
-          [&](const auto& item) { return item.id == schema.id; });
-      Label(u8tow(schema.id), x + 24, y + 30, width - 32, 22, false, true);
-      y += 58;
-      if (page_ != Page::Schemas || !checked) continue;
-      if (!deployed) {
-        Label(L"部署后可设置此方案的运行时选项。", x + 24, y, width - 24, 28, false, true);
-        y += 36;
-        continue;
+      if (expandable) {
+        PageButton(expanded ? L"收起方案设置" : L"展开方案设置", right - 36, y, 36, 30,
+            [this, id = schema.id] {
+              if (!expanded_schemas_.erase(id)) expanded_schemas_.insert(id);
+              BuildPage();
+            }, ButtonKind::Disclosure);
       }
-      const bool expanded = expanded_schemas_.count(schema.id) != 0;
-      PageButton(expanded ? L"收起方案设置" : L"展开方案设置", x + 24, y, 142, 30,
-          [this, id = schema.id] {
-            if (!expanded_schemas_.erase(id)) expanded_schemas_.insert(id);
-            BuildPage();
-          });
-      y += 40;
-      if (expanded) BuildRuntime(schema.id, x + 24, width - 24, y);
+      Label(u8tow(schema.id), x + 40, y + 30, width - 64, 22, false, true);
+      y += 54;
+      if (page_ == Page::Schemas && checked && !deployed) {
+        Label(L"部署后可设置此方案的运行时选项。", x + 40, y, width - 64, 28, false, true);
+        y += 32;
+      }
+      if (expanded) {
+        Rule(x + 14, y, width - 28);
+        y += 14;
+        BuildRuntime(schema.id, x + 20, width - 40, y);
+        Label(L"运行时设置即时生效，无需重新部署", x + 20, y, width - 40, 24, false, true);
+        y += 28;
+      }
+      in_card_ = false;
+      y += 10;
+      cards_.push_back({x, top, x + width, y});
+      y += 12;
     }
   }
 
@@ -961,8 +1561,9 @@ class SettingsCenter {
               [&](const auto& s) { return s.id == id; }))
             selected_.push_back(id);
       }
-      status_ = ok ? L"导入完成；同名资源未覆盖，请勾选所需方案"
-                   : L"导入未完成，请核对源文件夹与用户目录";
+      SetStatus(ok ? L"导入完成；同名资源未覆盖，请勾选所需方案"
+                   : L"导入未完成，请核对源文件夹与用户目录",
+                ok ? StatusKind::Success : StatusKind::Error);
       BuildPage();
     });
   }
@@ -1025,6 +1626,7 @@ class SettingsCenter {
     const auto selection = selected_;
     const HWND hwnd = hwnd_;
     stage_ = DeploymentStage::Preparing;
+    if (page_ != Page::Deploy) scroll_positions_[page_] = scroll_;
     page_ = Page::Deploy;
     scroll_ = 0;
     RunJob(L"正在部署…", [this, hwnd, selection, save_selection] {
@@ -1038,7 +1640,7 @@ class SettingsCenter {
       ready_ = ok && WorkspaceReady();
       if (!ready_) {
         wizard_ = true;
-        status_ = L"部署失败，请修正后重试";
+        SetStatus(L"部署失败，请修正后重试", StatusKind::Error);
         BuildPage();
         return;
       }
@@ -1046,7 +1648,7 @@ class SettingsCenter {
       LoadSchemas();
       RefreshRuntime();
       LoadThemes();
-      status_ = L"部署完成";
+      SetStatus(L"部署完成", StatusKind::Success);
       upgrade_ = false;
       ChangePage(target);
     });
@@ -1092,6 +1694,7 @@ class SettingsCenter {
         kMargin + 126, y, 116, 34, [this] { dark_theme_ = true; BuildPage(); },
         dark_theme_ ? ButtonKind::Primary : ButtonKind::Normal);
     (void)light; (void)dark;
+    if (width < 372) y += 44;
     PageButton(L"编辑主题…", kMargin + width - 118, y, 118, 34,
                [this] { SaveThemes([this] { OpenThemeEditor(); }); });
     y += 48;
@@ -1149,11 +1752,11 @@ class SettingsCenter {
     }, [this, then = std::move(then)](bool ok) {
       if (ok) {
         LoadThemes();
-        status_ = L"主题已应用";
+        SetStatus(L"主题已应用", StatusKind::Success);
         BuildPage();
         then();
       } else {
-        status_ = L"主题应用失败，请查看日志后重试";
+        SetStatus(L"主题应用失败，请查看日志后重试", StatusKind::Error);
         BuildPage();
       }
     });
@@ -1164,7 +1767,7 @@ class SettingsCenter {
     if (!api) return;
     auto settings = std::make_shared<UIStyleSettings>();
     if (!api->load_settings(settings->settings())) {
-      status_ = L"读取主题配置失败";
+      SetStatus(L"读取主题配置失败", StatusKind::Error);
       UpdateChrome();
       return;
     }
@@ -1180,7 +1783,7 @@ class SettingsCenter {
       });
     }, [this](bool ok) {
       if (ok) LoadThemes();
-      status_ = ok ? L"主题已更新" : L"主题保存失败";
+      SetStatus(ok ? L"主题已更新" : L"主题保存失败", ok ? StatusKind::Success : StatusKind::Error);
       BuildPage();
     });
   }
@@ -1278,32 +1881,59 @@ class SettingsCenter {
     }
     for (size_t i = 0; i < data.groups.size(); ++i) {
       auto& group = data.groups[i];
+      const bool single = group.mode != kRimeSettingMultiple && group.mode != kRimeSettingBoolean;
+      const bool inline_field = single && width >= 450;
+      const int field_x = inline_field ? x + 180 : x;
+      const int field_width = (std::min)(width - (field_x - x), 360);
+      if (i != 0) {
+        Rule(x, y, width);
+        y += 12;
+      }
       Label(group.label + (group.fixed ? L"（方案固定）" : L""),
-            x, y, width, 26);
-      y += 30;
+            x, y + (inline_field ? 6 : 0), inline_field ? 172 : width, 26, false, false, true);
+      if (!inline_field) y += 30;
       if (group.mode == kRimeSettingMultiple) {
-        const int cols = width >= 480 ? 2 : 1;
-        const int cell_width = width / cols;
+        // Do not distribute short fuzzy-syllable labels across the entire window.
+        // Keep a compact left-aligned grid; long labels can fall back to one column.
+        const int grid_width = (std::min)(width, 440);
+        int longest = 0;
+        HDC dc = GetDC(page_hwnd_);
+        if (dc) {
+          auto old_font = SelectObject(dc, font_);
+          for (const auto& value : group.values) {
+            SIZE extent{};
+            if (GetTextExtentPoint32W(dc, value.label.c_str(),
+                                      static_cast<int>(value.label.size()), &extent))
+              longest = (std::max)(longest, Logical(extent.cx));
+          }
+          SelectObject(dc, old_font);
+          ReleaseDC(page_hwnd_, dc);
+        }
+        const int cols = grid_width >= 400 && longest + 36 <= grid_width / 2 ? 2 : 1;
+        const int cell_width = cols == 2 ? (std::min)(grid_width / 2, (std::max)(124, longest + 42))
+                                        : (std::min)(width, (std::max)(grid_width, longest + 36));
         for (size_t j = 0; j < group.values.size(); ++j) {
-          Checkbox(group.values[j].label, x + static_cast<int>(j % cols) * cell_width,
+          HWND control = Checkbox(group.values[j].label, x + static_cast<int>(j % cols) * cell_width,
               y + static_cast<int>(j / cols) * 30, cell_width - 6,
               group.values[j].selected, !group.fixed,
               [this, schema, i, j](bool checked) {
                 runtime_.at(schema).groups[i].values[j].selected = checked;
                 SaveRuntime([] {});
               });
+          if (control && !group.fixed) runtime_controls_.insert(control);
         }
         y += static_cast<int>((group.values.size() + cols - 1) / cols) * 30 + 12;
       } else if (group.mode == kRimeSettingBoolean) {
         auto on = std::find_if(group.values.begin(), group.values.end(),
                                [](const auto& v) { return v.value == "true"; });
         if (on != group.values.end()) {
-          Checkbox(on->label, x, y, width, on->selected, !group.fixed,
+          HWND control = Checkbox(on->label, x, y, width, on->selected, !group.fixed,
               [this, schema, i](bool checked) {
                 for (auto& v : runtime_.at(schema).groups[i].values)
                   v.selected = v.value == (checked ? "true" : "false");
                 SaveRuntime([] {});
               });
+          if (control && !group.fixed) runtime_controls_.insert(control);
           y += 42;
         }
       } else {
@@ -1313,7 +1943,7 @@ class SettingsCenter {
           labels.push_back(group.values[j].label);
           if (group.values[j].selected) index = static_cast<int>(j);
         }
-        Combo(labels, index, x, y, (std::min)(width, 390), !group.fixed,
+        HWND control = Combo(labels, index, field_x, y, field_width, !group.fixed,
               [this, schema, i](int selected) {
                 if (selected < 0) return;
                 auto& values = runtime_.at(schema).groups[i].values;
@@ -1321,12 +1951,16 @@ class SettingsCenter {
                   values[j].selected = j == static_cast<size_t>(selected);
                 SaveRuntime([] {});
               });
+        if (control && !group.fixed) runtime_controls_.insert(control);
         y += 42;
       }
     }
   }
 
   void SaveRuntime(std::function<void()> then) {
+    // New edits remain in the UI model while the immutable batch is in flight.
+    // The completion handler will send the newest outstanding state next.
+    if (busy_) return;
     if (!RuntimeDirty()) {
       then();
       return;
@@ -1367,19 +2001,53 @@ class SettingsCenter {
         }
         return 0;
       });
-    }, [this, then = std::move(then)](bool ok) {
-      // Read back the effective values, including partial success on failure.
+    }, [this, changes, then = std::move(then)](bool ok) {
       if (ok) {
-        for (auto& schema : runtime_)
-          for (auto& group : schema.second.groups)
-            for (auto& value : group.values) value.original = value.selected;
+        // Acknowledge only the submitted snapshot, never newer UI edits.
+        for (const auto& change : changes) {
+          auto& groups = runtime_.at(change.schema).groups;
+          for (auto& group : groups) {
+            if (group.id != change.group) continue;
+            for (auto& value : group.values)
+              value.original = std::find(change.values.begin(), change.values.end(),
+                                         value.value) != change.values.end();
+          }
+        }
+        if (RuntimeDirty()) {
+          SaveRuntime(std::move(then));
+          return;
+        }
+        SetStatus(L"输入设置已应用 · 即时生效", StatusKind::Success);
+        if (PageWidth() != built_width_) RebuildLayout();
+        else UpdateChrome();
+        then();
       } else {
+        // Re-read the real state after a possibly partially applied batch.
+        // Retain the user's desired values as a retryable draft.
+        std::map<std::pair<std::string, std::string>, std::vector<std::string>> desired;
+        for (const auto& schema : runtime_)
+          for (const auto& group : schema.second.groups)
+            if (!group.fixed && (group.Dirty() ||
+                std::any_of(changes.begin(), changes.end(), [&](const auto& sent) {
+                  return sent.schema == schema.first && sent.group == group.id;
+                }))) {
+              auto& values = desired[{schema.first, group.id}];
+              for (const auto& value : group.values)
+                if (value.selected) values.push_back(value.value);
+            }
         RefreshRuntime();
+        for (auto& schema : runtime_)
+          for (auto& group : schema.second.groups) {
+            const auto it = desired.find({schema.first, group.id});
+            if (!group.fixed && it != desired.end())
+              for (auto& value : group.values)
+                value.selected = std::find(it->second.begin(), it->second.end(),
+                                           value.value) != it->second.end();
+          }
+        SetStatus(L"部分输入设置未能保存，可点击应用重试", StatusKind::Error);
+        RebuildLayout();
       }
-      status_ = ok ? L"输入设置已应用" : L"部分输入设置未能保存，请核对后重试";
-      BuildPage();
-      if (ok) then();
-    });
+    }, true);
   }
 
   void LoadDictionaries() {
@@ -1415,6 +2083,7 @@ class SettingsCenter {
     int x = kMargin;
     for (const auto& entry : std::array<std::pair<const wchar_t*, const wchar_t*>, 4>{{
          {L"备份", L"backup"}, {L"恢复", L"restore"}, {L"导出", L"export"}, {L"导入", L"import"}}}) {
+      if (x + 88 > kMargin + width) { x = kMargin; y += 44; }
       auto button = PageButton(entry.first, x, y, 88, 34,
                                [this, op = std::wstring(entry.second)] { DictOperation(op); });
       EnableWindow(button, !dictionary_.empty() || std::wstring(entry.second) == L"restore");
@@ -1445,35 +2114,142 @@ class SettingsCenter {
     RunJob(L"正在处理用户词典…", [this, args] { return configurator_.DictManagement(args); },
            [this](bool ok) {
              LoadDictionaries();
-             status_ = ok ? L"词典操作完成" : L"词典操作失败，请查看日志";
+             SetStatus(ok ? L"词典操作完成" : L"词典操作失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
              BuildPage();
            });
   }
 
+  static std::wstring ModelFeedback(ModelResult result) {
+    switch (result) {
+      case ModelResult::Success: return L"DLM 模型文件已更新。";
+      case ModelResult::Cancelled: return L"下载已取消，原模型未被替换。";
+      case ModelResult::Network: return L"网络连接或读取超时，请检查网络后重试。";
+      case ModelResult::Http: return L"发布服务器未返回可下载的模型，请检查发布页。";
+      case ModelResult::Length: return L"下载文件长度不完整或不符合要求，请重试。";
+      case ModelResult::Space: return L"磁盘可用空间不足或无法读取。";
+      case ModelResult::File: return L"无法创建或写入临时文件，请检查用户目录权限。";
+      case ModelResult::Format: return L"下载文件不是受支持的 EVO 模型，原模型未被替换。";
+      case ModelResult::Install: return L"无法安全替换模型，请检查输入服务和文件权限。";
+    }
+    return L"模型更新失败。";
+  }
+
   void BuildWanxiangUpdate(int width, int& y) {
-    Heading(L"万象更新", L"从万象官方 EVO 资源源更新语言模型。", width, y);
+    Heading(L"万象更新", L"从万象官方 EVO 资源更新语言模型。", width, y);
     const auto model = WeaselUserDataPath() / kEvoModelName;
-    Label(L"语言模型（DLM）", kMargin, y, width, 28);
+    const int top = y;
+    const int x = kMargin + 16, inner_width = width - 32;
+    in_card_ = true;
+    y += 16;
+    Label(L"语言模型（DLM）", x, y, inner_width, 28, false, false, true);
     y += 34;
-    Label(model.wstring(), kMargin, y, width, 42, false, true);
+    Label(model.wstring(), x, y, inner_width, 42, false, true, false, true);
     y += 48;
     std::error_code ec;
     const auto size = fs::is_regular_file(model, ec) && !IsReparse(model)
         ? fs::file_size(model, ec) : 0;
     Label(!ec && size ? L"当前用户模型：" + std::to_wstring(size / (1024 * 1024)) + L" MiB"
                        : L"尚未安装用户模型（可能使用内置模型）",
-          kMargin, y, width, 32, false, true);
+          x, y, (std::max)(100, inner_width - 104), 32, false, true);
+    PageButton(L"复制路径", x + inner_width - 94, y, 94, 30,
+               [this, model] { CopyText(model.wstring()); });
     y += 40;
-    PageButton(L"更新语言模型", kMargin, y, 144, 34, [this] { UpdateEvoModel(); },
-               ButtonKind::Primary);
-    PageButton(L"查看发布页", kMargin + 154, y, 118, 34, [] {
-      ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS",
-                    nullptr, nullptr, SW_SHOWNORMAL);
-    });
-    y += 50;
-    Label(L"先完整下载并检查 EVO 文件头与长度，再暂停输入服务原子替换模型；不会修改用户词典或方案配置。",
-          kMargin, y, width, 64, false, true);
-    y += 72;
+    const auto phase = model_phase_.load();
+    if (phase != ModelPhase::Idle) {
+      model_label_ = Control(page_hwnd_, L"STATIC", L"正在连接发布服务器…",
+                             SS_LEFT | SS_NOPREFIX, 0, small_);
+      Add(model_label_, x, y, inner_width, 28);
+      y += 32;
+      model_progress_ = Control(page_hwnd_, PROGRESS_CLASSW, L"", PBS_SMOOTH);
+      Add(model_progress_, x, y, inner_width, 12);
+      SendMessageW(model_progress_, PBM_SETRANGE32, 0, 1000);
+      SetWindowTheme(model_progress_, L"", L"");
+      SendMessageW(model_progress_, PBM_SETBARCOLOR, 0, palette_.accent);
+      SendMessageW(model_progress_, PBM_SETBKCOLOR, 0, palette_.border);
+      y += 28;
+      Label(L"下载期间可以继续输入，安装阶段才短暂暂停输入服务。",
+            x, y, inner_width, 40, false, true);
+      y += 46;
+    } else {
+      const bool retry = model_has_result_ && model_result_ != ModelResult::Success &&
+                         model_result_ != ModelResult::Cancelled;
+      PageButton(retry ? L"重试更新" : L"更新语言模型", x, y, 144, 34,
+                 [this] { UpdateEvoModel(); }, ButtonKind::Primary);
+      PageButton(L"查看发布页", x + 154, y, 118, 34, [] {
+        ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS",
+                      nullptr, nullptr, SW_SHOWNORMAL);
+      });
+      y += 50;
+      if (model_has_result_) {
+        Rule(x, y, inner_width);
+        y += 12;
+        Label(model_result_ == ModelResult::Success ? L"更新成功" :
+              model_result_ == ModelResult::Cancelled ? L"已取消" : L"更新未完成",
+              x, y, inner_width, 26, false, false, true);
+        y += 30;
+        Label(ModelFeedback(model_result_), x, y, inner_width, 48, false, true);
+        y += 54;
+      }
+    }
+    Rule(x, y, inner_width);
+    y += 12;
+    Label(L"完整下载并检查 EVO 文件头与长度后，原子替换模型；不会修改用户词典或方案配置。",
+          x, y, inner_width, 48, false, true);
+    y += 56;
+    in_card_ = false;
+    cards_.push_back({kMargin, top, kMargin + width, y});
+    y += 12;
+  }
+
+  void UpdateDownloadUi() {
+    const auto phase = model_phase_.load();
+    if (phase == ModelPhase::Idle) return;
+    std::wstring text;
+    if (phase == ModelPhase::Cancelling) {
+      text = L"正在取消，等待当前网络请求结束…";
+    } else if (phase == ModelPhase::Installing) {
+      text = L"下载及格式检查完成，正在安全替换模型…";
+    } else if (!model_total_) {
+      text = L"正在连接发布服务器…";
+    } else {
+      const double mib = 1024.0 * 1024.0;
+      const double seconds = (std::max)(0.001, (GetTickCount64() - model_started_) / 1000.0);
+      wchar_t detail[160]{};
+      swprintf_s(detail, _countof(detail), L"%.1f / %.1f MiB   ·   %u%%   ·   %.1f MiB/s",
+                 model_written_ / mib, model_total_ / mib,
+                 static_cast<unsigned>(static_cast<std::uint64_t>(model_written_) * 100 / model_total_),
+                 model_written_ / mib / seconds);
+      text = detail;
+    }
+    if (model_label_) SetWindowTextW(model_label_, text.c_str());
+    if (model_progress_) {
+      const auto position = model_total_ ?
+          static_cast<int>(static_cast<std::uint64_t>(model_written_) * 1000 / model_total_) : 0;
+      SendMessageW(model_progress_, PBM_SETPOS, position, 0);
+    }
+    if (phase == ModelPhase::Cancelling)
+      SetStatus(L"正在取消模型下载…", StatusKind::Busy);
+    else if (phase == ModelPhase::Installing)
+      SetStatus(L"正在安装模型…", StatusKind::Busy);
+    else if (model_total_)
+      SetStatus(L"正在下载模型 · " +
+                std::to_wstring(static_cast<std::uint64_t>(model_written_) * 100 / model_total_) + L"%",
+                StatusKind::Busy);
+    if (phase != shown_model_phase_) UpdateChrome();
+    else {
+      RECT footer{};
+      GetClientRect(hwnd_, &footer);
+      footer.top = footer.bottom - Px(kFooter);
+      InvalidateRect(hwnd_, &footer, FALSE);
+    }
+  }
+
+  bool RequestModelCancel() {
+    ModelPhase expected = ModelPhase::Downloading;
+    if (!model_phase_.compare_exchange_strong(expected, ModelPhase::Cancelling))
+      return expected == ModelPhase::Cancelling;
+    UpdateDownloadUi();
+    return true;
   }
 
   void UpdateEvoModel() {
@@ -1482,18 +2258,38 @@ class SettingsCenter {
                     L"万象更新", MB_YESNO | MB_ICONQUESTION) != IDYES)
       return;
     const auto user = WeaselUserDataPath();
-    RunJob(L"正在下载并校验 EVO 语言模型…", [this, user] {
+    const HWND window = hwnd_;
+    model_has_result_ = false;
+    model_result_ = ModelResult::File;
+    model_written_ = model_total_ = 0;
+    model_started_ = GetTickCount64();
+    close_after_download_ = false;
+    model_phase_.store(ModelPhase::Downloading);
+    BuildPage();
+    RunJob(L"正在连接模型发布服务器…", [this, user, window] {
       std::error_code ec;
       const auto root = fs::canonical(user, ec);
       if (ec || !fs::is_directory(root, ec) || ec) return 1;
       const auto target = root / kEvoModelName;
       ModelStage stage(root);
-      if (stage.path.empty() || IsReparse(stage.path) || !DownloadEvoModel(stage.path))
+      if (stage.path.empty() || IsReparse(stage.path)) return 1;
+      model_result_ = DownloadEvoModel(stage.path,
+          [this] { return model_phase_.load() == ModelPhase::Cancelling; },
+          [window](DWORD written, DWORD total) {
+            PostMessageW(window, kModelProgress, static_cast<WPARAM>(written),
+                         static_cast<LPARAM>(total));
+          });
+      if (model_result_ != ModelResult::Success) return 1;
+      // Cancellation and publication share one atomic transition.
+      // Never replace the original model if cancellation wins.
+      ModelPhase expected = ModelPhase::Downloading;
+      if (!model_phase_.compare_exchange_strong(expected, ModelPhase::Installing)) {
+        model_result_ = ModelResult::Cancelled;
         return 1;
-      // The engine service owns the mapped model. Stop it only after the
-      // complete download has been validated; keep the replacement on the
-      // same volume and publish it with one atomic rename.
-      return configurator_.WithMaintenance([&] {
+      }
+      PostMessageW(window, kModelPhaseChanged, 0, 0);
+      model_result_ = ModelResult::Install;
+      const int result = configurator_.WithMaintenance([&] {
         if (IsReparse(target) || IsReparse(stage.path)) return 1;
         DWORD attributes = GetFileAttributesW(target.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES &&
@@ -1503,10 +2299,25 @@ class SettingsCenter {
           return 1;
         stage.path.clear();
         return 0;
-      });
+      }, false);
+      if (result == 0) model_result_ = ModelResult::Success;
+      return result;
     }, [this](bool ok) {
-      status_ = ok ? L"DLM 模型文件已更新" : L"模型下载或安装失败，请检查网络、空间及用户目录";
+      // FinishJob has joined the worker before reading the result.
+      if (model_phase_.load() == ModelPhase::Cancelling)
+        model_result_ = ModelResult::Cancelled;
+      else if (!ok && model_result_ == ModelResult::Success)
+        model_result_ = ModelResult::Install;
+      model_phase_.store(ModelPhase::Idle);
+      model_has_result_ = true;
+      SetStatus(ModelFeedback(model_result_),
+                model_result_ == ModelResult::Success ? StatusKind::Success :
+                model_result_ == ModelResult::Cancelled ? StatusKind::Info : StatusKind::Error);
       BuildPage();
+      if (close_after_download_ && model_result_ == ModelResult::Cancelled) {
+        close_after_download_ = false;
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+      }
     });
   }
 
@@ -1514,14 +2325,23 @@ class SettingsCenter {
     Heading(L"数据管理", L"管理方案、语言模型与用户数据。", width, y);
     Label(L"用户数据目录", kMargin, y, width, 26);
     y += 32;
-    Label(WeaselUserDataPath().wstring(), kMargin, y, width, 44, false, true);
+    Label(WeaselUserDataPath().wstring(), kMargin, y, width, 44, false, true, false, true);
     y += 48;
     PageButton(L"打开文件夹", kMargin, y, 118, 34, [] {
       ShellExecuteW(nullptr, L"open", WeaselUserDataPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    PageButton(L"查看部署日志", kMargin + 128, y, 130, 34, [] {
-      ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    });
+    PageButton(L"复制路径", kMargin + 128, y, 100, 34,
+               [this] { CopyText(WeaselUserDataPath().wstring()); });
+    if (width < 368) {
+      y += 44;
+      PageButton(L"查看部署日志", kMargin, y, 130, 34, [] {
+        ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      });
+    } else {
+      PageButton(L"查看部署日志", kMargin + 238, y, 130, 34, [] {
+        ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+      });
+    }
     y += 62;
     Label(L"用户数据同步", kMargin, y, width, 26);
     y += 32;
@@ -1547,19 +2367,28 @@ class SettingsCenter {
   }
 
   void Sync() {
-    if (busy_ || !DiscardChanges()) return;
+    if (busy_) return;
     RunJob(L"正在同步用户数据…", [this] { return configurator_.SyncUserData(); },
            [this](bool ok) {
-             status_ = ok ? L"同步完成" : L"同步失败，请查看日志";
-             if (page_ == Page::Dictionaries) LoadDictionaries();
-             BuildPage();
+             SetStatus(ok ? L"同步完成" : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
+             if (page_ == Page::Dictionaries) {
+               LoadDictionaries();
+               BuildPage();
+             } else if (PageWidth() != built_width_) {
+               RebuildLayout();
+             } else {
+               UpdateChrome();
+             }
            });
   }
 
   void Primary() {
     if (busy_) return;
     switch (page_) {
-      case Page::Prepare: StartDeploy(Page::Theme, true); break;
+      case Page::Prepare:
+        if (ready_ && !SchemaDirty()) ChangePage(Page::Theme);
+        else StartDeploy(Page::Theme, true);
+        break;
       case Page::Deploy: StartDeploy(deploy_target_, deploy_save_selection_); break;
       case Page::Theme:
         SaveThemes([this] { if (wizard_) ChangePage(Page::Schemas); }); break;
@@ -1571,7 +2400,7 @@ class SettingsCenter {
           }
           if (wizard_) {
             wizard_ = false;
-            status_ = L"首次设置完成";
+            SetStatus(L"首次设置完成", StatusKind::Success);
             // An installer waiting for this result must be allowed to finish.
             // A normal first launch stays in the same settings center.
             if (installing_) {
@@ -1588,12 +2417,23 @@ class SettingsCenter {
   }
 
   void RunJob(const std::wstring& status, std::function<int()> work,
-              std::function<void(bool)> completion) {
+              std::function<void(bool)> completion, bool runtime_job = false) {
     if (busy_) return;
     busy_ = true;
-    status_ = status;
+    runtime_saving_ = runtime_job;
+    SetStatus(status, StatusKind::Busy);
     completion_ = std::move(completion);
-    EnableWindow(page_hwnd_, FALSE);
+    if (runtime_job) {
+      for (const auto& child : children_) {
+        if (actions_.count(child.window) && !runtime_controls_.count(child.window) &&
+            IsWindowEnabled(child.window)) {
+          suspended_controls_.push_back(child.window);
+          EnableWindow(child.window, FALSE);
+        }
+      }
+    } else {
+      EnableWindow(page_hwnd_, FALSE);
+    }
     UpdateChrome();
     HWND hwnd = hwnd_;
     try {
@@ -1607,10 +2447,20 @@ class SettingsCenter {
         PostMessageW(hwnd, kJobDone, result, 0);
       });
     } catch (...) {
-      busy_ = false;
-      auto callback = std::move(completion_);
-      callback(false);
+      FinishJob(false);
     }
+  }
+
+  void FinishJob(bool ok) {
+    if (worker_.joinable()) worker_.join();
+    busy_ = false;
+    runtime_saving_ = false;
+    for (HWND child : suspended_controls_)
+      if (IsWindow(child)) EnableWindow(child, TRUE);
+    suspended_controls_.clear();
+    EnableWindow(page_hwnd_, TRUE);
+    auto callback = std::move(completion_);
+    if (callback) callback(ok);
   }
 
   void DrawTheme(HDC dc, RECT rect, size_t index, bool preview, bool focus) {
@@ -1622,8 +2472,8 @@ class SettingsCenter {
     const COLORREF text = Blend(style.candidate_text_color, bg);
     const COLORREF hi = Blend(style.hilited_candidate_back_color, bg);
     const COLORREF hi_text = Blend(style.hilited_candidate_text_color, hi);
-    Fill(dc, rect, kWhite);
-    Rounded(dc, rect, kWhite, selected || focus ? kGreen : kBorder, Px(12));
+    Fill(dc, rect, palette_.canvas);
+    Rounded(dc, rect, palette_.surface, selected || focus ? palette_.accent : palette_.border, Px(12));
     RECT sample = rect;
     InflateRect(&sample, -Px(8), -Px(8));
     if (!preview) sample.bottom -= Px(25);
@@ -1648,7 +2498,7 @@ class SettingsCenter {
       caption.left += Px(10); caption.right -= Px(10);
       caption.top = rect.bottom - Px(30); caption.bottom -= Px(3);
       Text(dc, caption, (selected ? L"✓ " : L"") + u8tow(theme.info.name),
-           small_, selected ? kGreen : kInk);
+           small_, selected ? palette_.heading : palette_.ink);
     }
     if (focus) {
       RECT focus_rect = rect;
@@ -1657,7 +2507,60 @@ class SettingsCenter {
     }
   }
 
+  void DrawNavIcon(HDC dc, Page page, int x, int y, COLORREF color) {
+    HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(1)), color);
+    auto old_pen = SelectObject(dc, pen);
+    auto old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    auto line = [&](int a, int b, int c, int d) {
+      MoveToEx(dc, x + Px(a), y + Px(b), nullptr);
+      LineTo(dc, x + Px(c), y + Px(d));
+    };
+    auto box = [&](int a, int b, int c, int d, int radius = 3) {
+      RoundRect(dc, x + Px(a), y + Px(b), x + Px(c), y + Px(d), Px(radius), Px(radius));
+    };
+    auto circle = [&](int a, int b, int c, int d) {
+      Ellipse(dc, x + Px(a), y + Px(b), x + Px(c), y + Px(d));
+    };
+    switch (page) {
+      case Page::Theme:
+        circle(2, 2, 16, 16); line(9, 2, 9, 16); line(9, 6, 14, 6); line(9, 11, 14, 11); break;
+      case Page::Prepare:
+      case Page::Schemas:
+        box(1, 4, 17, 15);
+        for (int i = 4; i <= 14; i += 4) { line(i, 7, i + 1, 7); line(i, 10, i + 1, 10); }
+        line(5, 13, 13, 13); break;
+      case Page::Dictionaries:
+        box(3, 1, 15, 17); line(6, 2, 6, 16); line(8, 5, 12, 5); line(8, 8, 12, 8); break;
+      case Page::Deploy:
+      case Page::WanxiangUpdate:
+        line(9, 1, 9, 11); line(5, 7, 9, 11); line(9, 11, 13, 7);
+        line(2, 12, 2, 16); line(2, 16, 16, 16); line(16, 16, 16, 12); break;
+      case Page::Data:
+        box(2, 4, 16, 16); line(2, 7, 16, 7); line(5, 2, 10, 2); line(10, 2, 12, 4); break;
+      case Page::About:
+        circle(1, 1, 17, 17); line(9, 8, 9, 13); circle(8, 4, 10, 6); break;
+    }
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(pen);
+  }
+
   LRESULT DrawItem(const DRAWITEMSTRUCT& item) {
+    if (item.CtlType == ODT_COMBOBOX) {
+      const bool edit = (item.itemState & ODS_COMBOBOXEDIT) != 0;
+      const bool selected = !edit && (item.itemState & ODS_SELECTED);
+      const bool disabled = (item.itemState & ODS_DISABLED) != 0;
+      Fill(item.hDC, item.rcItem, selected ? palette_.mint : palette_.surface);
+      RECT label = item.rcItem;
+      label.left += Px(9);
+      label.right -= Px(5);
+      if (item.itemID != static_cast<UINT>(-1))
+        Text(item.hDC, label, ComboText(item.hwndItem, item.itemID), font_,
+             disabled ? palette_.muted : selected ? palette_.selected_text : palette_.ink);
+      if (selected && (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT))
+        DrawFocusRect(item.hDC, &item.rcItem);
+      return TRUE;
+    }
     auto found = buttons_.find(item.hwndItem);
     if (found == buttons_.end()) return FALSE;
     const auto& info = found->second;
@@ -1670,23 +2573,47 @@ class SettingsCenter {
     bool disabled = (item.itemState & ODS_DISABLED) != 0;
     bool selected = info.kind == ButtonKind::Navigation && info.page == page_;
     bool primary = info.kind == ButtonKind::Primary;
-    COLORREF surrounding = info.kind == ButtonKind::Navigation ? kSidebar : kWhite;
-    COLORREF background = selected ? kMint : primary ? kGreen : surrounding;
-    if (disabled && primary) background = kBorder;
+    COLORREF surrounding = info.kind == ButtonKind::Navigation ? palette_.sidebar :
+        ControlBackground(item.hwndItem);
+    COLORREF background = selected ? palette_.mint : primary ? palette_.accent :
+        info.kind == ButtonKind::Navigation ? surrounding : palette_.surface;
+    if (disabled && primary) background = palette_.border;
+    if (!disabled && hot_ == item.hwndItem && !selected)
+      background = primary ? palette_.accent_hover : palette_.hover;
     if (!disabled && (item.itemState & ODS_SELECTED))
-      background = primary ? RGB(55, 103, 59) : kMint;
+      background = primary ? palette_.accent_pressed : palette_.pressed;
     Fill(dc, rect, surrounding);
     Rounded(dc, rect, background,
-            selected || primary || info.kind == ButtonKind::Navigation ? background : kBorder, Px(9));
+            selected || primary || info.kind == ButtonKind::Navigation ? background : palette_.border, Px(9));
     wchar_t buffer[256] = {};
     GetWindowTextW(item.hwndItem, buffer, _countof(buffer));
-    COLORREF color = disabled ? kMuted : primary ? kWhite : selected ? kGreen : kInk;
+    COLORREF color = disabled ? palette_.muted : primary ? palette_.on_accent : selected ? palette_.selected_text : palette_.ink;
     UINT align = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     if (info.kind == ButtonKind::Navigation) {
-      rect.left += Px(18);
+      const int cy = (rect.top + rect.bottom) / 2;
+      if (selected) {
+        RECT indicator{rect.left + Px(2), cy - Px(11), rect.left + Px(5), cy + Px(11)};
+        Rounded(dc, indicator, palette_.accent, palette_.accent, Px(3));
+        color = palette_.selected_text;
+      }
+      DrawNavIcon(dc, info.page, rect.left + Px(15), cy - Px(9), color);
+      rect.left += Px(42);
       align = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     }
-    Text(dc, rect, buffer, font_, color, align);
+    if (info.kind == ButtonKind::Disclosure) {
+      const int cx = (rect.left + rect.right) / 2;
+      const int cy = (rect.top + rect.bottom) / 2;
+      const int direction = buffer[0] == L'收' ? -1 : 1;
+      HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(2)), disabled ? palette_.muted : palette_.accent);
+      auto old = SelectObject(dc, pen);
+      MoveToEx(dc, cx - Px(5), cy - direction * Px(3), nullptr);
+      LineTo(dc, cx, cy + direction * Px(3));
+      LineTo(dc, cx + Px(5), cy - direction * Px(3));
+      SelectObject(dc, old);
+      DeleteObject(pen);
+    } else {
+      Text(dc, rect, buffer, selected ? section_ : font_, color, align);
+    }
     if ((item.itemState & ODS_FOCUS) && !disabled) {
       RECT focus = item.rcItem;
       InflateRect(&focus, -3, -3);
@@ -1698,28 +2625,80 @@ class SettingsCenter {
   LRESULT Handle(UINT message, WPARAM w, LPARAM l) {
     switch (message) {
       case WM_CREATE: CreateControls(); return 0;
+      case WM_SETTINGCHANGE:
+      case WM_SYSCOLORCHANGE:
+      case WM_THEMECHANGED:
+        ApplyAppearance();
+        return 0;
       case WM_SIZE:
         if (w != SIZE_MINIMIZED) Layout();
         return 0;
+      case WM_ENTERSIZEMOVE:
+        sizing_ = true;
+        return 0;
+      case WM_EXITSIZEMOVE:
+        sizing_ = false;
+        KeepWindowVisible();
+        Layout();
+        RememberPlacement();
+        return 0;
+      case WM_DISPLAYCHANGE:
+        KeepWindowVisible();
+        return 0;
+      case kActivateWanxiangSettings: {
+        if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+        HWND top = GetLastActivePopup(hwnd_);
+        if (!IsWindowVisible(top)) top = hwnd_;
+        if (!SetForegroundWindow(top)) {
+          FLASHWINFO flash{sizeof(flash), hwnd_, FLASHW_TRAY, 2, 0};
+          FlashWindowEx(&flash);
+        }
+        if (!busy_ && ready_ && !wizard_ && top == hwnd_) {
+          if (w == 1) Navigate(Page::Dictionaries);
+          else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
+        }
+        return 0;
+      }
+      case WM_SYSCOMMAND:
+        if ((w & 0xfff0) == SC_MAXIMIZE) return 0;
+        break;
       case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(l);
         MONITORINFO monitor = {sizeof(monitor)};
         const bool has_monitor = GetMonitorInfoW(
             MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE;
-        info->ptMinTrackSize.x = has_monitor
-            ? (std::min)(static_cast<LONG>(Px(760)), monitor.rcWork.right - monitor.rcWork.left)
-            : Px(760);
-        info->ptMinTrackSize.y = has_monitor
-            ? (std::min)(static_cast<LONG>(Px(520)), monitor.rcWork.bottom - monitor.rcWork.top)
-            : Px(520);
+        const LONG max_width = has_monitor
+            ? (std::min)(static_cast<LONG>(Px(kMaxWidth)), monitor.rcWork.right - monitor.rcWork.left)
+            : Px(kMaxWidth);
+        const LONG max_height = has_monitor
+            ? (std::min)(static_cast<LONG>(Px(kMaxHeight)), monitor.rcWork.bottom - monitor.rcWork.top)
+            : Px(kMaxHeight);
+        info->ptMinTrackSize.x = (std::min)(static_cast<LONG>(Px(kMinWidth)), max_width);
+        info->ptMinTrackSize.y = (std::min)(static_cast<LONG>(Px(kMinHeight)), max_height);
+        info->ptMaxTrackSize.x = max_width;
+        info->ptMaxTrackSize.y = max_height;
+        info->ptMaxSize = info->ptMaxTrackSize;
         return 0;
       }
       case WM_DPICHANGED: {
         dpi_ = HIWORD(w);
         Fonts();
+        built_width_ = -1;
         const auto& r = *reinterpret_cast<RECT*>(l);
-        SetWindowPos(hwnd_, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+        MONITORINFO monitor = {sizeof(monitor)};
+        const bool has_monitor = GetMonitorInfoW(
+            MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE;
+        LONG width = (std::min)(r.right - r.left, static_cast<LONG>(Px(kMaxWidth)));
+        LONG height = (std::min)(r.bottom - r.top, static_cast<LONG>(Px(kMaxHeight)));
+        if (has_monitor) {
+          width = (std::min)(width, monitor.rcWork.right - monitor.rcWork.left);
+          height = (std::min)(height, monitor.rcWork.bottom - monitor.rcWork.top);
+        }
+        RECT target{r.left, r.top, r.left + width, r.top + height};
+        if (has_monitor) target = FitToWorkArea(target, monitor.rcWork);
+        SetWindowPos(hwnd_, nullptr, target.left, target.top, target.right - target.left,
+                     target.bottom - target.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (tooltip_) SendMessageW(tooltip_, TTM_SETMAXTIPWIDTH, 0, Px(520));
         Layout();
         return 0;
       }
@@ -1728,52 +2707,83 @@ class SettingsCenter {
         HDC dc = BeginPaint(hwnd_, &paint);
         RECT client;
         GetClientRect(hwnd_, &client);
-        Fill(dc, client, kWhite);
+        Fill(dc, client, palette_.surface);
         RECT header{0, 0, client.right, Px(kHeader)};
         RECT sidebar{0, Px(kHeader), Px(kNav), client.bottom - Px(kFooter)};
-        Fill(dc, header, kMint);
-        Fill(dc, sidebar, kSidebar);
-        RECT logo{Px(18), Px(12), Px(50), Px(44)};
-        Rounded(dc, logo, kMint, kGreen, Px(8));
-        Text(dc, logo, L"中", title_, kGreen, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        Fill(dc, header, palette_.mint);
+        Fill(dc, sidebar, palette_.sidebar);
+        if (auto icon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd_, GCLP_HICON)))
+          DrawIconEx(dc, Px(18), Px(12), icon, Px(32), Px(32), 0, nullptr, DI_NORMAL);
         RECT brand{Px(62), 0, client.right - Px(150), Px(kHeader)};
-        Text(dc, brand, L"万象拼音 · 设置", title_, kGreen);
+        Text(dc, brand, L"万象拼音 · 设置", title_, high_contrast_ ? palette_.on_accent : palette_.heading);
         RECT right{client.right - Px(145), 0, client.right - Px(18), Px(kHeader)};
-        Text(dc, right, wizard_ ? L"首次配置" : L"设置中心", small_, kGreen,
+        Text(dc, right, wizard_ ? L"首次配置" : L"设置中心", small_, high_contrast_ ? palette_.on_accent : palette_.heading,
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         RECT footer_line{0, client.bottom - Px(kFooter), client.right,
                          client.bottom - Px(kFooter) + 1};
-        Fill(dc, footer_line, kBorder);
+        Fill(dc, footer_line, palette_.border);
         RECT status{Px(20), client.bottom - Px(kFooter) + 1,
                     client.right - Px(320), client.bottom};
-        const bool error = status_.find(L"失败") != std::wstring::npos ||
-                           status_.find(L"未完成") != std::wstring::npos;
-        Text(dc, status, status_, small_,
-             error ? RGB(169, 78, 48) : busy_ ? kMuted : kGreen);
+        const COLORREF status_color = status_kind_ == StatusKind::Error ? palette_.error :
+            status_kind_ == StatusKind::Success ? palette_.heading : palette_.muted;
+        const wchar_t* mark = status_kind_ == StatusKind::Success ? L"✓" :
+            status_kind_ == StatusKind::Error ? L"!" :
+            status_kind_ == StatusKind::Busy ? L"…" : L"·";
+        RECT symbol{status.left, status.top, status.left + Px(20), status.bottom};
+        Text(dc, symbol, mark, section_, status_color, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        status.left += Px(24);
+        Text(dc, status, status_, small_, status_color);
         EndPaint(hwnd_, &paint);
         return 0;
       }
       case WM_ERASEBKGND: return 1;
       case WM_CTLCOLORSTATIC:
       case WM_CTLCOLORBTN:
-        SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
-        SetTextColor(reinterpret_cast<HDC>(w), kInk);
-        return reinterpret_cast<LRESULT>(white_);
+      case WM_CTLCOLORLISTBOX: {
+        HDC dc = reinterpret_cast<HDC>(w);
+        HWND control = reinterpret_cast<HWND>(l);
+        const bool canvas = message != WM_CTLCOLORLISTBOX &&
+                            GetParent(control) == page_hwnd_ && !card_controls_.count(control);
+        SetBkColor(dc, canvas ? palette_.canvas : palette_.surface);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, IsWindowEnabled(control) ? palette_.ink : palette_.muted);
+        return reinterpret_cast<LRESULT>(canvas ? canvas_brush_ : surface_brush_);
+      }
+      case WM_MEASUREITEM: {
+        auto* item = reinterpret_cast<MEASUREITEMSTRUCT*>(l);
+        if (item && item->CtlType == ODT_COMBOBOX) {
+          item->itemHeight = Px(30);
+          return TRUE;
+        }
+        return FALSE;
+      }
       case WM_DRAWITEM:
         if (l) return DrawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return FALSE;
       case WM_COMMAND: {
-        if (busy_) return 0;
-        auto found = actions_.find(reinterpret_cast<HWND>(l));
+        HWND control = reinterpret_cast<HWND>(l);
+        if (busy_ && control != cancel_ &&
+            !(runtime_saving_ && runtime_controls_.count(control))) return 0;
+        auto found = actions_.find(control);
         if (found != actions_.end()) {
           auto action = found->second;  // The callback may rebuild its controls.
           action(HIWORD(w), reinterpret_cast<HWND>(l));
         }
         return 0;
       }
-      case WM_MOUSEWHEEL:
-        ScrollTo(scroll_ - GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA * 68);
+      case WM_MOUSEWHEEL: {
+        wheel_remainder_ += GET_WHEEL_DELTA_WPARAM(w);
+        const int steps = wheel_remainder_ / WHEEL_DELTA;
+        wheel_remainder_ %= WHEEL_DELTA;
+        UINT lines = 3;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        RECT view{};
+        GetClientRect(page_hwnd_, &view);
+        const int distance = lines == WHEEL_PAGESCROLL ? Logical(view.bottom) :
+                             static_cast<int>((std::min)(lines, 100u)) * 24;
+        if (steps && distance) ScrollTo(scroll_ - steps * distance);
         return 0;
+      }
       case WM_VSCROLL: {
         SCROLLINFO info = {sizeof(info), SIF_ALL};
         GetScrollInfo(page_hwnd_, SB_VERT, &info);
@@ -1797,21 +2807,42 @@ class SettingsCenter {
       case kStartUpgrade:
         if (!busy_ && ready_) StartDeploy(Page::Theme, false);
         return 0;
-      case kJobDone: {
-        if (worker_.joinable()) worker_.join();
-        busy_ = false;
-        EnableWindow(page_hwnd_, TRUE);
-        auto callback = std::move(completion_);
-        if (callback) callback(w == 0);
+      case kModelProgress:
+        if (model_phase_.load() != ModelPhase::Idle) {
+          if (!model_total_) model_started_ = GetTickCount64();
+          model_written_ = static_cast<DWORD>(w);
+          model_total_ = static_cast<DWORD>(l);
+          UpdateDownloadUi();
+        }
         return 0;
-      }
+      case kModelPhaseChanged:
+        UpdateDownloadUi();
+        return 0;
+      case kJobDone:
+        FinishJob(w == 0);
+        return 0;
       case WM_CLOSE:
-        if (busy_) return 0;
+        if (busy_) {
+          const auto phase = model_phase_.load();
+          if (phase == ModelPhase::Downloading) {
+            if (MessageBoxW(hwnd_, L"取消当前模型下载并关闭设置？原模型不会被替换。",
+                            L"万象更新", MB_YESNO | MB_ICONQUESTION) == IDYES &&
+                RequestModelCancel())
+              close_after_download_ = true;
+          } else if (phase == ModelPhase::Cancelling) {
+            close_after_download_ = true;
+          }
+          return 0;
+        }
         if (!DiscardChanges()) return 0;
         result_ = ready_ ? 0 : 1;
+        RememberPlacement();
         DestroyWindow(hwnd_);
         return 0;
       case WM_DESTROY:
+        if (tooltip_) DestroyWindow(tooltip_);
+        tooltip_ = nullptr;
+        tips_.clear();
         PostQuitMessage(0);
         return 0;
     }
@@ -1822,16 +2853,38 @@ class SettingsCenter {
   bool installing_, dictionary_page_, dark_theme_, deploy_now_;
   bool ready_ = false, wizard_ = false, upgrade_ = false, busy_ = false;
   bool deploy_save_selection_ = false;
+  bool sizing_ = false, runtime_saving_ = false;
+  bool high_contrast_ = false;
+  SettingsPalette palette_;
+  HWND tooltip_ = nullptr;
+  std::map<HWND, std::wstring> tips_;
+  int wheel_remainder_ = 0;
+  ModelPhase shown_model_phase_ = ModelPhase::Idle;
   int result_ = 1, dpi_ = 96, next_id_ = 3000, scroll_ = 0, content_height_ = 0;
+  int built_width_ = -1;
+  std::map<Page, int> scroll_positions_;
   Page page_ = Page::Prepare, deploy_target_ = Page::Theme;
   DeploymentStage stage_ = DeploymentStage::Preparing;
   std::wstring status_;
+  StatusKind status_kind_ = StatusKind::Info;
+  std::atomic<ModelPhase> model_phase_{ModelPhase::Idle};
+  ModelResult model_result_ = ModelResult::File;  // UI reads only after joining.
+  bool model_has_result_ = false, close_after_download_ = false;
+  DWORD model_written_ = 0, model_total_ = 0;
+  ULONGLONG model_started_ = 0;
+  HWND model_label_ = nullptr, model_progress_ = nullptr, cancel_ = nullptr;
   HWND hwnd_ = nullptr, page_hwnd_ = nullptr, sync_ = nullptr, deploy_ = nullptr,
-       primary_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
+       primary_ = nullptr, back_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
   std::array<HWND, 6> nav_{};
-  HFONT font_ = nullptr, small_ = nullptr, title_ = nullptr;
-  HBRUSH white_ = nullptr;
+  HFONT font_ = nullptr, small_ = nullptr, title_ = nullptr, section_ = nullptr;
+  HWND hot_ = nullptr;
+  bool in_card_ = false;
+  std::vector<RECT> cards_, rules_;
+  std::set<HWND> card_controls_;
+  HBRUSH canvas_brush_ = nullptr, surface_brush_ = nullptr;
   std::vector<ChildLayout> children_;
+  std::set<HWND> runtime_controls_;
+  std::vector<HWND> suspended_controls_;
   std::map<HWND, ButtonInfo> buttons_;
   std::map<HWND, std::function<void(WORD, HWND)>> actions_;
   std::vector<SchemaChoice> schemas_, compiled_;

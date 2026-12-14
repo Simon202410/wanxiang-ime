@@ -6,6 +6,7 @@
 #include <vector>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
+#include "SettingsCenter.h"
 #include <ShellScalingApi.h>
 
 CAppModule _Module;
@@ -51,6 +52,33 @@ static bool IsDictionaryCli(int argc, wchar_t* argv[]) {
   return argc > 2 && IsOption(argv[1], L"/dict");
 }
 
+// A second interactive invocation must focus the existing settings center.
+// CLI operations still report contention rather than pretending to succeed.
+static bool ActivateExistingSettings(int argc, wchar_t* argv[]) {
+  WPARAM action = 0;
+  if (argc == 2 && IsOption(argv[1], L"/dict"))
+    action = 1;
+  else if (argc == 2 && IsOption(argv[1], L"/deploy-ui"))
+    action = 2;
+  else if (argc != 1 && !(argc == 2 && IsOption(argv[1], L"/install")))
+    return false;
+
+  HWND window = nullptr;
+  for (int attempt = 0; attempt < 20 && !window; ++attempt) {
+    window = FindWindowW(kWanxiangSettingsWindowClass, nullptr);
+    if (!window) Sleep(50);
+  }
+  if (!window) {
+    MessageBoxW(nullptr, L"万象拼音正在执行其他维护操作，请完成后重试。",
+                L"万象拼音", MB_OK | MB_ICONINFORMATION);
+    return false;
+  }
+  DWORD process = 0;
+  GetWindowThreadProcessId(window, &process);
+  if (process) AllowSetForegroundWindow(process);
+  return PostMessageW(window, kActivateWanxiangSettings, action, 0) != FALSE;
+}
+
 static void DetachGuiConsole() {
   HWND console = GetConsoleWindow();
   if (console) {
@@ -72,7 +100,12 @@ int wmain(int argc, wchar_t* argv[]) {
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
   LoadWeaselLogLevelFromRegistry();
-  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+  // Use per-monitor v2 on Windows 10+, with the existing 8.1 fallback.
+  using SetDpiContext = BOOL (WINAPI*)(HANDLE);
+  const auto set_dpi_context = reinterpret_cast<SetDpiContext>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+  if (!set_dpi_context || !set_dpi_context(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4))))
+    SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
   LANGID langId = get_language_id();
   SetThreadUILanguage(langId);
   SetThreadLocale(langId);
@@ -101,7 +134,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    ret = 1;
+    ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
   } else {
     ret = Run(argc, argv);
   }
