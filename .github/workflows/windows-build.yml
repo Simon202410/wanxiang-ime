@@ -100,12 +100,13 @@ jobs:
           $ps32 = Join-Path $env:WINDIR 'SysWOW64/WindowsPowerShell/v1.0/powershell.exe'
           & $ps32 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Resolve-Path ./test/TestEvoModules.ps1).Path -Dll (Resolve-Path output/Win32/rime.dll).Path -ExpectedBits 32
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Configure MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          sdk: ${{ env.SDKVER }}
-      - name: Configure upstream build environment
+      - name: Configure MSVC with native Visual Studio tools
+        run: ./tools/prepare-msvc.ps1 -SdkVersion $env:SDKVER
+      - name: Verify exported build environment
         run: |
+          if (-not $env:WindowsSDKVersion -or $env:WindowsSDKVersion.TrimEnd('\') -ne $env:SDKVER) { throw 'Windows SDK environment was not exported' }
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'MSVC architecture was not exported' }
+          Get-Command cl.exe, msbuild.exe, dumpbin.exe -CommandType Application -ErrorAction Stop | Out-Null
           Copy-Item env.vs2022.bat env.bat -Force
       - uses: actions/cache@v6
         id: boost
