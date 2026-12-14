@@ -109,9 +109,6 @@ class WeaselPanel {
   HICON m_iconAlpha;
   HICON m_iconUpper;
   HICON m_iconEnabled;
-  HICON m_iconAlphaDark;
-  HICON m_iconUpperDark;
-  HICON m_iconEnabledDark;
   HICON m_customChinese = nullptr;
   HICON m_customAscii = nullptr;
   HICON m_iconFull;

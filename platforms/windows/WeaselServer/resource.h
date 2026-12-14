@@ -10,6 +10,9 @@
 #define IDI_ZH_DARK                     110
 #define IDI_EN_DARK                     111
 #define IDI_EN_UPPER_DARK               112
+#define IDI_ZH_STATUS                   113
+#define IDI_EN_STATUS                   114
+#define IDI_EN_UPPER_STATUS             115
 #define IDR_MENU_POPUP                  105
 #define IDI_FULL_SHAPE                  106
 #define IDI_HALF_SHAPE                  107
@@ -36,7 +39,7 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        113
+#define _APS_NEXT_RESOURCE_VALUE        116
 #define _APS_NEXT_COMMAND_VALUE         40003
 #define _APS_NEXT_CONTROL_VALUE         1001
 #define _APS_NEXT_SYMED_VALUE           101

@@ -114,22 +114,16 @@ WeaselPanel::WeaselPanel(UI& ui)
                          reinterpret_cast<LPCWSTR>(&LoadModeOverride),
                          &hInstance))
     hInstance = GetModuleHandle(nullptr);
-  m_iconAlpha = (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN), IMAGE_ICON,
-                                 STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
+  // Floating status tips can overlap any desktop content. Use a self-contained
+  // light-green backing with dark glyphs; leave tray/language-bar icons hollow.
+  m_iconAlpha =
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_STATUS), IMAGE_ICON,
+                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
   m_iconUpper =
-      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_UPPER), IMAGE_ICON,
-                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_UPPER_STATUS),
+                       IMAGE_ICON, STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
   m_iconEnabled =
-      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_ZH), IMAGE_ICON,
-                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
-  m_iconAlphaDark =
-      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_DARK), IMAGE_ICON,
-                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
-  m_iconUpperDark =
-      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_UPPER_DARK), IMAGE_ICON,
-                       STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
-  m_iconEnabledDark =
-      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_ZH_DARK), IMAGE_ICON,
+      (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_ZH_STATUS), IMAGE_ICON,
                        STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);
   m_iconFull =
       (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_FULL_SHAPE), IMAGE_ICON,
@@ -544,16 +538,12 @@ void WeaselPanel::DoPaint() {
       LOADICON(current_half_icon, m_iconHalf, IDI_HALF_SHAPE);
 #undef LOADICON
 
-      const bool dark = IsUserDarkMode() != FALSE;
-      const HICON ascii = m_customAscii ? m_customAscii
-          : dark ? m_iconAlphaDark : m_iconAlpha;
-      const HICON chinese = m_customChinese ? m_customChinese
-          : dark ? m_iconEnabledDark : m_iconEnabled;
-      const HICON upper = dark ? m_iconUpperDark : m_iconUpper;
+      const HICON ascii = m_customAscii ? m_customAscii : m_iconAlpha;
+      const HICON chinese = m_customChinese ? m_customChinese : m_iconEnabled;
       HICON ico =
           m_status.disabled ? m_iconDisabled
           : m_status.ascii_mode
-              ? (m_status.caps_lock ? upper : ascii)
+              ? (m_status.caps_lock ? m_iconUpper : ascii)
               : (m_status.type == SCHEMA
                      ? chinese
                      : (m_status.full_shape ? m_iconFull : m_iconHalf));

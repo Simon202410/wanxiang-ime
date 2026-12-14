@@ -120,6 +120,12 @@ IDI_EN_DARK             ICON                    "..\\resource\\en_dark.ico"
 
 IDI_EN_UPPER_DARK       ICON                    "..\\resource\\en_upper_dark.ico"
 
+IDI_ZH_STATUS           ICON                    "..\\resource\\zh_status.ico"
+
+IDI_EN_STATUS           ICON                    "..\\resource\\en_status.ico"
+
+IDI_EN_UPPER_STATUS     ICON                    "..\\resource\\en_upper_status.ico"
+
 IDI_RELOAD              ICON                    "..\\resource\\reload.ico"
 
 IDI_FULL_SHAPE          ICON                    "..\\resource\\full.ico"
