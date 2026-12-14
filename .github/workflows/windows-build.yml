@@ -1,5 +1,7 @@
 name: "开发测试｜Windows 安装包（兼供正式发行）"
 on:
+  # Release Please version metadata alone must not trigger developer builds.
+  # Actual platform/shared source changes and manual builds still read version.txt.
   push:
     branches: [dev]
     paths:
@@ -10,7 +12,6 @@ on:
       - 'shared/tools/bundle-wanxiang-scheme.py'
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'shared/manifests/wanxiang-scheme.json'
-      - 'version.txt'
       - '.github/workflows/windows-build.yml'
   workflow_dispatch:
   workflow_call:

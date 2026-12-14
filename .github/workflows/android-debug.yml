@@ -1,5 +1,7 @@
 name: "开发测试｜安卓测试包（dev / PR）"
 on:
+  # Release Please version metadata alone must not trigger developer builds.
+  # Actual platform/shared source changes and manual builds still read version.txt.
   push:
     branches: [dev]
     paths:
@@ -11,7 +13,6 @@ on:
       - 'shared/manifests/wanxiang-scheme.json'
       - 'shared/tools/bundle-wanxiang-scheme.py'
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
-      - 'version.txt'
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
       - '.github/workflows/android-debug.yml'
@@ -26,7 +27,6 @@ on:
       - 'shared/manifests/wanxiang-scheme.json'
       - 'shared/tools/bundle-wanxiang-scheme.py'
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
-      - 'version.txt'
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
       - '.github/workflows/android-debug.yml'

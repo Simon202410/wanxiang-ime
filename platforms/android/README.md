@@ -32,7 +32,7 @@
 
 ## 开发与发版
 
-- dev：Android Debug CI 按本平台及共享依赖路径触发，构建时解析 EVO 内核和方案源码快照。
+- dev：Android Debug CI 按本平台及共享依赖路径触发，构建时解析 EVO 内核和方案源码快照。纯版本与发布记录变更不触发 Debug CI；正常代码 PR 和手动构建仍可测试。
 - wanxiang：由根目录 Release Please 维护唯一发布 PR，合并后 Android 与 Windows 一同发行。Android 与 Windows 均直接读取根目录 `version.txt`；Release Please 仅更新统一版本文件与发行记录，Android 版本码自动计算并校验历史升级顺序。
 - 正式版使用共享来源锁 `shared/manifests/windows-evo-sdk.json`，不在发布途中追踪 main。各 ABI 从锁定源码构建，校验签名、版本、内核及方案资源。
 - 正式发行包含 arm64-v8a 和 x86_64 APK；两个平台全部通过后才发布。失败保留草稿。发布说明和 `release-manifest.json` 分别记录各平台实际变更，避免无功能变更时提醒升级。
