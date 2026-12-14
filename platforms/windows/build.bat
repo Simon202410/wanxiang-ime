@@ -126,11 +126,40 @@ if %build_rime% == 0 (
   set build_weasel=1
 )))))
 
-rem quit WeaselServer.exe before building
-cd /d %WEASEL_ROOT%
-if exist output\weaselserver.exe (
-  output\weaselserver.exe /q
+rem Only a verified EVO SDK is supported by the initial Windows port.
+rem Keep upstream's historical source-build code below unreachable.
+if %build_rime%==1 (
+  echo ERROR: Use tools\prepare-evo-sdk.ps1 instead of the legacy librime build.
+  exit /b 1
 )
+if %build_data%==1 (
+  echo ERROR: Stage the Wanxiang EVO scheme before building.
+  exit /b 1
+)
+if %build_opencc%==1 (
+  echo ERROR: The EVO build does not use the legacy OpenCC data pipeline.
+  exit /b 1
+)
+if %build_installer%==1 (
+  echo ERROR: Installer is disabled until Wanxiang's Windows identity is isolated.
+  exit /b 1
+)
+if %build_weasel%==1 (
+  if not "%WANXIANG_EVO_SDK%"=="1" (
+    echo ERROR: Prepare the verified EVO SDK first.
+    exit /b 1
+  )
+  if not exist include\rime_api.h exit /b 1
+  if not exist include\rime_levers_api.h exit /b 1
+  if not exist lib64\rime.lib exit /b 1
+  if not exist lib\rime.lib exit /b 1
+  if not exist output\rime.dll exit /b 1
+  if not exist output\Win32\rime.dll exit /b 1
+  if not exist output\data\wanxiang.schema.yaml exit /b 1
+)
+
+rem Do not stop a running upstream Weasel instance during migration.
+cd /d "%WEASEL_ROOT%"
 
 rem build booost
 if %build_boost% == 1 (
@@ -169,16 +198,7 @@ if %build_rime% == 1 (
 )
 
 rem -------------------------------------------------------------------------
-if %build_weasel% == 1 (
-  if not exist output\data\essay.txt (
-    set build_data=1
-  )
-  if not exist output\data\opencc\TSCharacters.ocd* (
-    set build_opencc=1
-  )
-)
-if %build_data% == 1 call :build_data
-if %build_opencc% == 1 call :build_opencc_data
+rem The EVO scheme and SDK have already been staged; never download old data.
 
 if %build_weasel% == 0 goto end
 

@@ -1,0 +1,62 @@
+# Stage only the hash-locked MSVC EVO SDK. No fallback to rime/librime.
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path "$PSScriptRoot/..").Path
+$manifestPath = Join-Path $root '../../shared/manifests/windows-evo-sdk.json'
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+if ($manifest.repository -ne 'amzxyz/librime-evo' -or $manifest.commit -notmatch '^[a-f0-9]{40}$') {
+    throw 'Unexpected EVO SDK source'
+}
+if (@($manifest.assets).Count -ne 2 -or (@($manifest.assets.arch | Sort-Object) -join ',') -ne 'x64,x86') {
+    throw 'Expected exactly one x64 and one x86 MSVC SDK'
+}
+$cache = Join-Path $root '.ci/evo-sdk'
+New-Item -ItemType Directory -Force -Path $cache | Out-Null
+$receipt = [ordered]@{ engine_commit = $manifest.commit; repository = $manifest.repository; archives = @{}; dlls = @{} }
+$headers = @{}
+foreach ($asset in $manifest.assets) {
+    $arch = [string]$asset.arch
+    $expectedName = "rime-$($manifest.commit.Substring(0,7))-Windows-msvc-$arch.7z"
+    if ($asset.name -ne $expectedName -or $asset.sha256 -notmatch '^[a-f0-9]{64}$') {
+        throw "Invalid SDK asset for $arch"
+    }
+    $archive = Join-Path $cache $expectedName
+    if (-not (Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.sha256) {
+        $url = "https://github.com/$($manifest.repository)/releases/download/$($manifest.tag)/$expectedName"
+        Invoke-WebRequest -Uri $url -OutFile "$archive.pending"
+        if ((Get-FileHash -LiteralPath "$archive.pending" -Algorithm SHA256).Hash -ne $asset.sha256) {
+            Remove-Item -LiteralPath "$archive.pending" -Force
+            throw "SDK checksum mismatch: $arch"
+        }
+        Move-Item -LiteralPath "$archive.pending" -Destination $archive -Force
+    }
+    $extract = Join-Path $cache $arch
+    if (Test-Path -LiteralPath $extract) { Remove-Item -LiteralPath $extract -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $extract | Out-Null
+    & 7z x $archive "-o$extract" -y
+    if ($LASTEXITCODE -ne 0) { throw "Cannot extract SDK: $arch" }
+    $dist = Join-Path $extract 'dist'
+    foreach ($required in @('include/rime_api.h','include/rime_levers_api.h','lib/rime.dll','lib/rime.lib')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $dist $required) -PathType Leaf)) {
+            throw "SDK $arch is missing $required"
+        }
+    }
+    $sdkHeaders = @(Get-ChildItem -Path (Join-Path $dist 'include/rime*.h') -File)
+    foreach ($header in $sdkHeaders) {
+        $digest = (Get-FileHash -LiteralPath $header.FullName -Algorithm SHA256).Hash
+        if ($headers.ContainsKey($header.Name) -and $headers[$header.Name] -ne $digest) {
+            throw "Header mismatch between architectures: $($header.Name)"
+        }
+        $headers[$header.Name] = $digest
+        Copy-Item -LiteralPath $header.FullName -Destination (Join-Path $root 'include') -Force
+    }
+    $libDir = if ($arch -eq 'x64') { 'lib64' } else { 'lib' }
+    $outputDir = if ($arch -eq 'x64') { 'output' } else { 'output/Win32' }
+    Copy-Item -LiteralPath (Join-Path $dist 'lib/rime.lib') -Destination (Join-Path $root $libDir) -Force
+    Copy-Item -LiteralPath (Join-Path $dist 'lib/rime.dll') -Destination (Join-Path $root $outputDir) -Force
+    $receipt.archives[$arch] = $asset.sha256
+    $receipt.dlls[$arch] = (Get-FileHash -LiteralPath (Join-Path $root "$outputDir/rime.dll") -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $cache 'receipt.json') -Encoding utf8
+Write-Host "Prepared locked EVO SDK $($manifest.commit)"

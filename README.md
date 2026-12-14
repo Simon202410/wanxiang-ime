@@ -5,12 +5,12 @@
 | 平台 | 工程 | 状态 |
 | --- | --- | --- |
 | Android | [platforms/android](platforms/android/README.md) | 已有前端；迁移分支验证中 |
-| Windows | [platforms/windows](platforms/windows/) | 小狼毫 Nightly 源码导入及 EVO 接入阶段 |
+| Windows | [platforms/windows](platforms/windows/) | 已导入 Nightly；EVO x86/x64 编译验证阶段 |
 
 ## 开发
 
 - Android：从 `platforms/android/` 运行 Gradle Wrapper，保留原有构建、签名、SDK 和诊断流程。
-- Windows：在 `platforms/windows/` 使用 Visual Studio/MSBuild；初始移植保持上游工程结构。
+- Windows：在 `platforms/windows/` 使用 Visual Studio/MSBuild；初始移植保持上游工程结构，见 [EVO 接入说明](docs/windows/migration.md)。
 - `shared/` 用于跨平台版本、来源锁定与资源准备；不复制引擎和词库仓库。
 - `.github/workflows/` 是唯一自动执行的 CI 入口。
 

@@ -1,0 +1,110 @@
+name: Wanxiang Windows EVO smoke
+on:
+  push:
+    branches: [migration/windows, dev]
+    paths:
+      - 'platforms/windows/**'
+      - 'shared/**'
+      - 'platforms/android/tools/bundle-wanxiang-scheme.py'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wanxiang-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: platforms/windows
+    env:
+      boost_version: '1.84.0'
+      BOOST_ROOT: ${{ github.workspace }}\platforms\windows\deps\boost_1_84_0
+      SDKVER: 10.0.19041.0
+      RELEASE_BUILD: '1'
+      WEASEL_BUILD: '101'
+      WANXIANG_EVO_SDK: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: false
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Read locked scheme commit
+        id: sources
+        run: |
+          $m = Get-Content ../../shared/manifests/windows-evo-sdk.json -Raw | ConvertFrom-Json
+          if ($m.scheme.repository -ne 'amzxyz/rime-wanxiang' -or $m.scheme.commit -notmatch '^[a-f0-9]{40}$') { throw 'Invalid scheme source' }
+          "scheme_commit=$($m.scheme.commit)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v7
+        with:
+          repository: amzxyz/rime-wanxiang
+          ref: ${{ steps.sources.outputs.scheme_commit }}
+          path: .ci/windows-scheme-source
+          persist-credentials: false
+      - name: Build the same validated scheme bundle as Android
+        working-directory: platforms/android
+        run: |
+          python tools/bundle-wanxiang-scheme.py --source ../../.ci/windows-scheme-source --output ../../.ci/windows-scheme-bundle --expected-commit '${{ steps.sources.outputs.scheme_commit }}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage EVO SDK and scheme resources
+        run: |
+          ./tools/prepare-evo-sdk.ps1
+          Expand-Archive -LiteralPath ../../.ci/windows-scheme-bundle/wanxiang.zip -DestinationPath output/data -Force
+          if (-not (Test-Path output/data/wanxiang.schema.yaml) -or -not (Test-Path output/data/dicts/jichu.dict.yaml)) { throw 'Missing Wanxiang scheme files' }
+          python -c "import hashlib,json,pathlib; m=json.load(open('../../.ci/windows-scheme-bundle/manifest.json',encoding='utf-8')); p=pathlib.Path('output/data'); assert all(hashlib.sha256((p/n).read_bytes()).hexdigest()==v['sha256'] for n,v in m['file_hashes'].items()), 'Scheme file checksum mismatch'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          sdk: ${{ env.SDKVER }}
+      - name: Configure upstream build environment
+        run: |
+          Copy-Item env.vs2022.bat env.bat -Force
+      - uses: actions/cache@v6
+        id: boost
+        with:
+          path: ${{ env.BOOST_ROOT }}
+          key: windows-weasel-boost-1.84.0-msvc143-x86-x64-v1
+      - name: Build Boost for x86 and x64
+        if: steps.boost.outputs.cache-hit != 'true'
+        run: |
+          ./install_boost.bat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows frontend against EVO
+        run: |
+          ./build.bat weasel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify frontend and engine binaries
+        run: |
+          $receipt = Get-Content .ci/evo-sdk/receipt.json -Raw | ConvertFrom-Json
+          foreach ($entry in @(@{arch='x64';dir='output';machine='8664'}, @{arch='x86';dir='output/Win32';machine='14C'})) {
+            foreach ($name in @('WeaselServer.exe','WeaselDeployer.exe','rime.dll')) {
+              $p = Join-Path $entry.dir $name
+              if (-not (Test-Path $p -PathType Leaf)) { throw "Missing binary $p" }
+              $headers = & dumpbin /nologo /headers $p
+              if ($LASTEXITCODE -ne 0 -or ($headers -join "`n") -notmatch "(?im)^\s*$($entry.machine)\s+machine") { throw "Wrong PE architecture: $p" }
+            }
+            $dll = Join-Path $entry.dir 'rime.dll'
+            if ((Get-FileHash $dll -Algorithm SHA256).Hash -ne $receipt.dlls.($entry.arch)) { throw "Engine replaced: $dll" }
+            $exports = & dumpbin /nologo /exports $dll
+            if ($LASTEXITCODE -ne 0 -or ($exports -join "`n") -notmatch '\brime_get_api\b') { throw "Missing Rime API: $dll" }
+          }
+          New-Item -ItemType Directory -Force -Path ../../.ci/windows-smoke | Out-Null
+          Copy-Item .ci/evo-sdk/receipt.json ../../.ci/windows-smoke/evo-sdk-receipt.json
+          Copy-Item ../../.ci/windows-scheme-bundle/manifest.json ../../.ci/windows-smoke/wanxiang-scheme-manifest.json
+          Get-ChildItem output -Recurse -File -Include *.exe,*.dll | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.FullName.Substring((Get-Location).Path.Length + 1)
+          } | Set-Content ../../.ci/windows-smoke/binary-hashes.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-evo-compile-report
+          path: .ci/windows-smoke/
+          if-no-files-found: error
