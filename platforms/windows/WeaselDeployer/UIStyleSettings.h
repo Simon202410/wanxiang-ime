@@ -45,7 +45,7 @@ class UIStyleSettings {
   std::string GetDarkColorScheme();
   bool ApplyColorPatches(
       const std::map<std::string, std::vector<ColorSettingInfo>>& originals,
-      const std::string& original_color_scheme);
+      const std::string& original_color_scheme, bool dark = false);
   bool ApplyStylePatches();
 
   RimeCustomSettings* settings() { return settings_; }

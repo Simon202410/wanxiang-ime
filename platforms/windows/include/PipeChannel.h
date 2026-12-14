@@ -16,6 +16,7 @@ class PipeChannelBase {
     std::unique_ptr<char[]> buffer;
     std::unique_ptr<Stream> write_stream;
     bool has_body;
+    size_t received_body_bytes = 0;
 
     ChannelContext(size_t bs)
         : buffer(std::make_unique<char[]>(bs)), has_body(false) {}
@@ -135,6 +136,11 @@ class PipeChannel : public PipeChannelBase {
   char* SendBuffer() const { return _GetContext()->buffer.get() + _MsgSize; }
 
   char* ReceiveBuffer() const { return _GetContext()->buffer.get() + _ResSize; }
+
+  // The received trailing body starts at buffer[0]. Keep its real length so
+  // new requests can validate their payload, even when a previous request had a body.
+  const char* ReceivedBody() const { return _GetContext()->buffer.get(); }
+  size_t ReceivedBodyBytes() const { return _GetContext()->received_body_bytes; }
 
   template <typename _TyHandler>
   bool HandleResponseData(_TyHandler const& handler) {

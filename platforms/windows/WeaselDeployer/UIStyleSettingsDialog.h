@@ -11,7 +11,7 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
  public:
   enum { IDD = IDD_STYLE_SETTING };
 
-  UIStyleSettingsDialog(UIStyleSettings* settings);
+  UIStyleSettingsDialog(UIStyleSettings* settings, bool dark = false);
   ~UIStyleSettingsDialog();
 
  protected:
@@ -58,6 +58,7 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   const weasel::StyleKeyInfo* SelectedStyleKey() const;
 
   UIStyleSettings* settings_;
+  bool dark_;
   bool loaded_;
   std::vector<ColorSchemeInfo> preset_;
   std::vector<ColorSettingInfo> color_settings_;

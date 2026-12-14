@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "WeaselServerImpl.h"
+#include <RuntimeSettingsWire.h>
 #include <mutex>
 #include <Windows.h>
 #include <resource.h>
@@ -316,9 +317,10 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
 DWORD ServerImpl::OnStartMaintenance(WEASEL_IPC_COMMAND uMsg,
                                      DWORD wParam,
                                      DWORD lParam) {
-  if (m_pRequestHandler)
-    m_pRequestHandler->StartMaintenance();
-  return 0;
+  if (!m_pRequestHandler)
+    return 0;
+  m_pRequestHandler->StartMaintenance();
+  return 1;
 }
 
 DWORD ServerImpl::OnEndMaintenance(WEASEL_IPC_COMMAND uMsg,
@@ -379,6 +381,23 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
   return 0;
 }
 
+DWORD ServerImpl::OnSelectRuntimeSetting(WEASEL_IPC_COMMAND,
+                                         DWORD characters,
+                                         DWORD count) {
+  if (!m_pRequestHandler || characters > kMaxSettingsWireChars ||
+      channel->ReceivedBodyBytes() != static_cast<size_t>(characters) * sizeof(wchar_t))
+    return 0;
+  RuntimeSettingsRequest request;
+  if (!DecodeRuntimeSettings(reinterpret_cast<const wchar_t*>(channel->ReceivedBody()),
+                             characters, count, &request))
+    return 0;
+  std::vector<std::string> values;
+  for (const auto& value : request.values)
+    values.push_back(wtou8(value));
+  return m_pRequestHandler->SelectRuntimeSetting(wtou8(request.schema),
+                                                wtou8(request.group), values) ? 1 : 0;
+}
+
 #define MAP_PIPE_MSG_HANDLE(__msg, __wParam, __lParam) \
   {                                                    \
     auto lParam = __lParam;                            \
@@ -417,6 +436,7 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
                   OnHighlightCandidateOnCurrentPage);
   PIPE_MSG_HANDLE(WEASEL_IPC_CHANGE_PAGE, OnChangePage);
+  PIPE_MSG_HANDLE(WEASEL_IPC_SELECT_RUNTIME_SETTING, OnSelectRuntimeSetting);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   END_MAP_PIPE_MSG_HANDLE(result);
 

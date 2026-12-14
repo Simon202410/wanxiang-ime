@@ -186,8 +186,8 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
   return TRUE;
 }
 
-UIStyleSettingsDialog::UIStyleSettingsDialog(UIStyleSettings* settings)
-    : settings_(settings), loaded_(false) {}
+UIStyleSettingsDialog::UIStyleSettingsDialog(UIStyleSettings* settings, bool dark)
+    : settings_(settings), dark_(dark), loaded_(false) {}
 
 UIStyleSettingsDialog::~UIStyleSettingsDialog() {
   if (preview_ui_)
@@ -197,8 +197,12 @@ UIStyleSettingsDialog::~UIStyleSettingsDialog() {
 void UIStyleSettingsDialog::Populate() {
   if (!settings_)
     return;
-  std::string active(settings_->GetActiveColorScheme());
+  std::string active = dark_ ? settings_->GetDarkColorScheme()
+                            : settings_->GetActiveColorScheme();
+  if (active.empty())
+    active = settings_->GetActiveColorScheme();
   original_color_scheme_ = active;
+  settings_->SelectColorScheme(active);
   int active_index = -1;
   color_schemes_.ResetContent();
   settings_->GetPresetColorSchemes(&preset_);
@@ -229,9 +233,9 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
   style_value_combo_.Attach(GetDlgItem(IDC_STYLE_VALUE_COMBO));
   style_value_edit_.Attach(GetDlgItem(IDC_STYLE_VALUE_EDIT));
   set_style_.Attach(GetDlgItem(IDC_SET_STYLE));
-  preview_context_.preedit = weasel::Text(L"小狼毫pei se\u2038");
-  weasel::TextAttribute preedit_attribute(3, 9, weasel::HIGHLIGHTED);
-  preedit_attribute.range.cursor = 9;
+  preview_context_.preedit = weasel::Text(L"wan xiang pin yin\u2038");
+  weasel::TextAttribute preedit_attribute(0, 18, weasel::HIGHLIGHTED);
+  preedit_attribute.range.cursor = 18;
   preview_context_.preedit.attributes.push_back(preedit_attribute);
   preview_context_.cinfo.currentPage = 0;
   preview_context_.cinfo.totalPages = 2;
@@ -240,15 +244,15 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
   preview_context_.cinfo.labels = {weasel::Text(L"1"), weasel::Text(L"2"),
                                    weasel::Text(L"3"), weasel::Text(L"4"),
                                    weasel::Text(L"5")};
-  preview_context_.cinfo.candies = {weasel::Text(L"配色"), weasel::Text(L"陪"),
-                                    weasel::Text(L"配"), weasel::Text(L"賠"),
-                                    weasel::Text(L"培")};
+  preview_context_.cinfo.candies = {weasel::Text(L"万象拼音"), weasel::Text(L"万象"),
+                                    weasel::Text(L"拼音"), weasel::Text(L"万向"),
+                                    weasel::Text(L"玩笑")};
   preview_context_.cinfo.comments = {
-      weasel::Text(L"pei se"), weasel::Text(L"pei"), weasel::Text(L"pei"),
-      weasel::Text(L"pei"), weasel::Text(L"pei")};
+      weasel::Text(L"wan xiang pin yin"), weasel::Text(L"wan xiang"),
+      weasel::Text(L"pin yin"), weasel::Text(L"wan xiang"), weasel::Text(L"wan xiao")};
   preview_status_.composing = true;
-  preview_status_.schema_name = L"朙月拼音";
-  preview_status_.schema_id = L"luna_pinyin";
+  preview_status_.schema_name = L"万象拼音";
+  preview_status_.schema_id = L"wanxiang";
   preview_ui_ = std::make_unique<weasel::UI>();
   weasel::UIStyle initial_style;
   if (settings_->LoadPreviewStyle(&initial_style)) {
@@ -285,7 +289,8 @@ LRESULT UIStyleSettingsDialog::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
 LRESULT UIStyleSettingsDialog::OnOK(WORD, WORD code, HWND, BOOL&) {
   if (settings_ && (!settings_->ApplyStylePatches() ||
                     !settings_->ApplyColorPatches(original_colors_,
-                                                  original_color_scheme_))) {
+                                                  original_color_scheme_,
+                                                  dark_))) {
     MessageBox(L"保存样式设置失败。", L"样式设置", MB_ICONWARNING | MB_OK);
     return 0;
   }

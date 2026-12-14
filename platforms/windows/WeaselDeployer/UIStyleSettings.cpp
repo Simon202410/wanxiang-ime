@@ -70,7 +70,8 @@ bool UIStyleSettings::GetPresetColorSchemes(
     return false;
   result->clear();
   RimeConfig config = {0};
-  api_->settings_get_config(settings_, &config);
+  if (!api_->settings_get_config(settings_, &config))
+    return false;
   RimeApi* rime = rime_get_api();
   RimeConfigIterator preset = {0};
   if (!rime->config_begin_map(&preset, &config, "preset_color_schemes"))
@@ -91,6 +92,7 @@ bool UIStyleSettings::GetPresetColorSchemes(
       info.author = author;
     result->push_back(info);
   }
+  rime->config_end(&preset);
   return true;
 }
 
@@ -154,10 +156,11 @@ bool UIStyleSettings::SetColorSetting(const std::string& color_scheme_id,
 
 bool UIStyleSettings::ApplyColorPatches(
     const std::map<std::string, std::vector<ColorSettingInfo>>& originals,
-    const std::string& original_color_scheme) {
+    const std::string& original_color_scheme, bool dark) {
   if (!preview_color_scheme_.empty() &&
       preview_color_scheme_ != original_color_scheme &&
-      !api_->customize_string(settings_, "style/color_scheme",
+      !api_->customize_string(settings_,
+                              dark ? "style/color_scheme_dark" : "style/color_scheme",
                               preview_color_scheme_.c_str()))
     return false;
   for (const auto& scheme : preview_color_overrides_) {

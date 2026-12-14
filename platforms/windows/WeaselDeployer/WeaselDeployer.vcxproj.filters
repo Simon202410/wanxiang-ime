@@ -30,16 +30,13 @@
     <ClInclude Include="Configurator.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="SwitcherSettingsDialog.h">
+    <ClInclude Include="SettingsCenter.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="UIStyleSettingsDialog.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="UIStyleSettings.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="DictManagementDialog.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="FontSettingDialog.h">
@@ -56,16 +53,13 @@
     <ClCompile Include="Configurator.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="SwitcherSettingsDialog.cpp">
+    <ClCompile Include="SettingsCenter.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="UIStyleSettingsDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="UIStyleSettings.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="DictManagementDialog.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\RimeWithWeasel\WeaselUtility.cpp">

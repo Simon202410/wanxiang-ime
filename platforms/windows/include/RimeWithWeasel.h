@@ -68,6 +68,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void SetOption(WeaselSessionId ipc_id,
                          const std::string& opt,
                          bool val);
+  bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
+                            const std::vector<std::string>& values) override;
   virtual void UpdateColorTheme(BOOL darkMode);
 
   void OnUpdateUI(std::function<void()> const& cb);

@@ -1,10 +1,7 @@
 ﻿#include "stdafx.h"
 #include "WeaselDeployer.h"
 #include "Configurator.h"
-#include "SwitcherSettingsDialog.h"
-#include "UIStyleSettings.h"
-#include "UIStyleSettingsDialog.h"
-#include "DictManagementDialog.h"
+#include "SettingsCenter.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
@@ -13,6 +10,8 @@
 #include <rime_api.h>
 #include <rime_levers_api.h>
 #pragma warning(default : 4005)
+#include <atomic>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -86,148 +85,134 @@ void Configurator::Initialize() {
   rime_api->deployer_initialize(NULL);
 }
 
-static bool configure_switcher(RimeLeversApi* api,
-                               RimeSwitcherSettings* switchcer_settings,
-                               bool* reconfigured) {
-  RimeCustomSettings* settings = (RimeCustomSettings*)switchcer_settings;
-  if (!api->load_settings(settings))
-    return false;
-  SwitcherSettingsDialog dialog(switchcer_settings);
-  if (dialog.DoModal() == IDOK) {
-    if (api->save_settings(settings))
-      *reconfigured = true;
-    return true;
-  }
-  return false;
-}
-
-static bool configure_ui(RimeLeversApi* api,
-                         UIStyleSettings* ui_style_settings,
-                         bool* reconfigured) {
-  RimeCustomSettings* settings = ui_style_settings->settings();
-  if (!api->load_settings(settings))
-    return false;
-  UIStyleSettingsDialog dialog(ui_style_settings);
-  if (dialog.DoModal() == IDOK) {
-    if (api->save_settings(settings))
-      *reconfigured = true;
-    return true;
-  }
-  return false;
-}
-
 int Configurator::Run(bool installing) {
-  RimeModule* levers = rime_get_api()->find_module("levers");
-  if (!levers)
-    return 1;
-  RimeLeversApi* api = (RimeLeversApi*)levers->get_api();
-  if (!api)
-    return 1;
-
-  bool reconfigured = false;
-
-  RimeSwitcherSettings* switcher_settings = api->switcher_settings_init();
-  UIStyleSettings ui_style_settings;
-
-  bool skip_switcher_settings =
-      installing && !api->is_first_run((RimeCustomSettings*)switcher_settings);
-  bool skip_ui_style_settings =
-      installing && !api->is_first_run(ui_style_settings.settings());
-
-  (skip_switcher_settings ||
-   configure_switcher(api, switcher_settings, &reconfigured)) &&
-      (skip_ui_style_settings ||
-       configure_ui(api, &ui_style_settings, &reconfigured));
-
-  api->custom_settings_destroy((RimeCustomSettings*)switcher_settings);
-
-  if (installing || reconfigured) {
-    return UpdateWorkspace(reconfigured);
-  }
-  return 0;
+  return RunSettingsCenter(*this, installing);
 }
 
-int Configurator::UpdateWorkspace(bool report_errors) {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerMutex");
-  if (!hMutex) {
-    LOG(ERROR) << "Error creating WanxiangDeployerMutex.";
+int Configurator::RunDeploymentPanel() {
+  return RunSettingsCenter(*this, false, false, true);
+}
+
+int Configurator::WithMaintenance(const std::function<int()>& work,
+                                  bool report_errors) {
+  HANDLE mutex = CreateMutexW(nullptr, TRUE, L"WanxiangDeployerMutex");
+  if (!mutex)
     return 1;
-  }
   if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
+    CloseHandle(mutex);
     if (report_errors) {
-      // MessageBox(NULL,
-      // L"正在執行另一項部署任務，方纔所做的修改將在輸入法再次啓動後生效。",
-      // L"【万象拼音】", MB_OK | MB_ICONINFORMATION);
-      MSG_BY_IDS(IDS_STR_DEPLOYING_RESTARTREQ, IDS_STR_WEASEL,
+      MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
                  MB_OK | MB_ICONINFORMATION);
     }
     return 1;
   }
-
   weasel::Client client;
-  if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
+  const bool connected = client.Connect();
+  if ((connected && !client.StartMaintenance()) ||
+      (!connected && FindWindowW(WEASEL_IPC_WINDOW, nullptr))) {
+    // A reachable server must acknowledge that its user data is closed.
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    if (connected)
+      client.EndMaintenance();
+    return 1;
   }
-
-  bool deployed = false;
-  {
-    RimeApi* rime = rime_get_api();
-    // initialize default config, preset schemas
-    // Both the scheme and frontend configuration must deploy successfully.
-    deployed = rime->deploy() &&
-               rime->deploy_config_file("weasel.yaml", "config_version");
+  int result = 1;
+  try {
+    result = work();
+  } catch (const std::exception& e) {
+    LOG(ERROR) << "Settings operation failed: " << e.what();
+  } catch (...) {
+    LOG(ERROR) << "Settings operation failed.";
   }
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
+  ReleaseMutex(mutex);
+  CloseHandle(mutex);
+  // Always release the deployment guard before allowing service initialization.
+  if (connected || client.Connect())
     client.EndMaintenance();
+  return result;
+}
+
+namespace {
+struct MaintenanceNotifications {
+  const DeploymentProgress* progress = nullptr;
+  std::atomic<int> result{0};
+
+  static void Notify(void* object, RimeSessionId, const char* type,
+                     const char* value) {
+    auto& state = *static_cast<MaintenanceNotifications*>(object);
+    if (!type || !value || std::strcmp(type, "deploy"))
+      return;
+    if (!std::strcmp(value, "start")) {
+      state.result = 0;
+      if (state.progress && *state.progress)
+        (*state.progress)(DeploymentStage::Compiling);
+    } else if (!std::strcmp(value, "success")) {
+      state.result = 1;
+    } else if (!std::strcmp(value, "failure")) {
+      state.result = -1;
+    }
   }
-  return deployed ? 0 : 1;
+};
+
+class ScopedNotifications {
+ public:
+  ScopedNotifications(RimeApi* api, MaintenanceNotifications* state)
+      : api_(api) {
+    api_->set_notification_handler(&MaintenanceNotifications::Notify, state);
+  }
+  ~ScopedNotifications() { api_->set_notification_handler(nullptr, nullptr); }
+ private:
+  RimeApi* api_;
+};
+}  // namespace
+
+int Configurator::UpdateWorkspace(bool report_errors,
+                                  const DeploymentProgress& progress,
+                                  const std::function<bool()>& prepare) {
+  return WithMaintenance([&] {
+    if (progress)
+      progress(DeploymentStage::Preparing);
+    if (prepare && !prepare())
+      return 1;
+    RimeApi* rime = rime_get_api();
+    bool deployed = false;
+    if (RIME_API_AVAILABLE(rime, get_deployment_result) &&
+        RIME_API_AVAILABLE(rime, free_deployment_result)) {
+      MaintenanceNotifications state;
+      state.progress = &progress;
+      {
+        ScopedNotifications notifications(rime, &state);
+        const bool started = rime->start_maintenance(True);
+        if (started)
+          rime->join_maintenance_thread();
+        RimeDeploymentResult result = {};
+        if (started && rime->get_deployment_result(&result)) {
+          deployed = result.success && state.result == 1;
+          rime->free_deployment_result(&result);
+        }
+        if (RIME_API_AVAILABLE(rime, deployment_has_other_failure) &&
+            rime->deployment_has_other_failure())
+          deployed = false;
+      }
+    } else {
+      if (progress)
+        progress(DeploymentStage::Compiling);
+      deployed = rime->deploy();
+    }
+    if (deployed) {
+      if (progress)
+        progress(DeploymentStage::Frontend);
+      deployed = rime->deploy_config_file("weasel.yaml", "config_version");
+    }
+    if (progress)
+      progress(DeploymentStage::Resuming);
+    return deployed ? 0 : 1;
+  }, report_errors);
 }
 
 int Configurator::DictManagement() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerMutex");
-  if (!hMutex) {
-    LOG(ERROR) << "Error creating WanxiangDeployerMutex.";
-    return 1;
-  }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
-    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【万象拼音】",
-    // MB_OK | MB_ICONINFORMATION);
-    MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
-               MB_OK | MB_ICONINFORMATION);
-    return 1;
-  }
-
-  weasel::Client client;
-  if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
-  }
-
-  {
-    RimeApi* rime = rime_get_api();
-    if (RIME_API_AVAILABLE(rime, run_task)) {
-      rime->run_task("installation_update");  // setup user data sync dir
-    }
-    DictManagementDialog dlg;
-    dlg.DoModal();
-  }
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
-  }
-  return 0;
+  return RunSettingsCenter(*this, false, true);
 }
 
 int Configurator::DictManagement(const std::vector<std::wstring>& args) {
@@ -254,131 +239,81 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
     return kDictCliUsageError;
   }
 
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerMutex");
-  if (!hMutex) {
-    LOG(ERROR) << "Error creating WanxiangDeployerMutex.";
-    return 1;
-  }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
-    return 1;
-  }
+  return WithMaintenance([&] {
+    RimeApi* rime = rime_get_api();
+    RimeLeversApi* api = GetLeversApi();
+    int result = 0;
 
-  weasel::Client client;
-  if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
-  }
-
-  RimeApi* rime = rime_get_api();
-  RimeLeversApi* api = GetLeversApi();
-  int result = 0;
-
-  if (!api) {
-    LOG(ERROR) << "Rime levers module is unavailable.";
-    result = 1;
-  } else if (RIME_API_AVAILABLE(rime, run_task)) {
-    rime->run_task("installation_update");
-  }
-
-  if (!result && list) {
-    RimeUserDictIterator iter = {0};
-    if (!api->user_dict_iterator_init(&iter)) {
-      LOG(ERROR) << "Failed to enumerate user dictionaries.";
+    if (!api) {
+      LOG(ERROR) << "Rime levers module is unavailable.";
       result = 1;
-    } else {
-      while (const char* dict = api->next_user_dict(&iter)) {
-        std::wcout << u8tow(dict) << std::endl;
+    } else if (RIME_API_AVAILABLE(rime, run_task)) {
+      rime->run_task("installation_update");
+    }
+
+    if (!result && list) {
+      RimeUserDictIterator iter = {0};
+      if (!api->user_dict_iterator_init(&iter)) {
+        LOG(ERROR) << "Failed to enumerate user dictionaries.";
+        result = 1;
+      } else {
+        while (const char* dict = api->next_user_dict(&iter)) {
+          std::wcout << u8tow(dict) << std::endl;
+        }
+        api->user_dict_iterator_destroy(&iter);
       }
-      api->user_dict_iterator_destroy(&iter);
+    } else if (!result && backup) {
+      const std::string dict_name = wtou8(args[1]);
+      if (!api->backup_user_dict(dict_name.c_str())) {
+        LOG(ERROR) << "Failed to backup user dictionary: " << dict_name;
+        result = 1;
+      } else {
+        const std::filesystem::path snapshot =
+            UserDataSyncDir(rime) / (args[1] + L".userdb.txt");
+        std::wcout << snapshot.wstring() << std::endl;
+      }
+    } else if (!result && restore) {
+      const std::string snapshot = wtou8(args[1]);
+      if (!api->restore_user_dict(snapshot.c_str())) {
+        LOG(ERROR) << "Failed to restore user dictionary: " << snapshot;
+        result = 1;
+      }
+    } else if (!result && export_dict) {
+      const std::string dict_name = wtou8(args[1]);
+      const std::string text_file = wtou8(args[2]);
+      const int count =
+          api->export_user_dict(dict_name.c_str(), text_file.c_str());
+      if (count < 0) {
+        LOG(ERROR) << "Failed to export user dictionary: " << dict_name;
+        result = 1;
+      } else {
+        std::wcout << count << std::endl;
+      }
+    } else if (!result && import_dict) {
+      const std::string dict_name = wtou8(args[1]);
+      const std::string text_file = wtou8(args[2]);
+      const int count =
+          api->import_user_dict(dict_name.c_str(), text_file.c_str());
+      if (count < 0) {
+        LOG(ERROR) << "Failed to import user dictionary: " << dict_name;
+        result = 1;
+      } else {
+        std::wcout << count << std::endl;
+      }
     }
-  } else if (!result && backup) {
-    const std::string dict_name = wtou8(args[1]);
-    if (!api->backup_user_dict(dict_name.c_str())) {
-      LOG(ERROR) << "Failed to backup user dictionary: " << dict_name;
-      result = 1;
-    } else {
-      const std::filesystem::path snapshot =
-          UserDataSyncDir(rime) / (args[1] + L".userdb.txt");
-      std::wcout << snapshot.wstring() << std::endl;
-    }
-  } else if (!result && restore) {
-    const std::string snapshot = wtou8(args[1]);
-    if (!api->restore_user_dict(snapshot.c_str())) {
-      LOG(ERROR) << "Failed to restore user dictionary: " << snapshot;
-      result = 1;
-    }
-  } else if (!result && export_dict) {
-    const std::string dict_name = wtou8(args[1]);
-    const std::string text_file = wtou8(args[2]);
-    const int count =
-        api->export_user_dict(dict_name.c_str(), text_file.c_str());
-    if (count < 0) {
-      LOG(ERROR) << "Failed to export user dictionary: " << dict_name;
-      result = 1;
-    } else {
-      std::wcout << count << std::endl;
-    }
-  } else if (!result && import_dict) {
-    const std::string dict_name = wtou8(args[1]);
-    const std::string text_file = wtou8(args[2]);
-    const int count =
-        api->import_user_dict(dict_name.c_str(), text_file.c_str());
-    if (count < 0) {
-      LOG(ERROR) << "Failed to import user dictionary: " << dict_name;
-      result = 1;
-    } else {
-      std::wcout << count << std::endl;
-    }
-  }
 
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
-  }
-  return result;
+    return result;
+  });
 }
 
 int Configurator::SyncUserData() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerMutex");
-  if (!hMutex) {
-    LOG(ERROR) << "Error creating WanxiangDeployerMutex.";
-    return 1;
-  }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
-    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【万象拼音】",
-    // MB_OK | MB_ICONINFORMATION);
-    MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
-               MB_OK | MB_ICONINFORMATION);
-    return 1;
-  }
-
-  weasel::Client client;
-  if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
-  }
-
-  {
+  return WithMaintenance([] {
     RimeApi* rime = rime_get_api();
-    if (!rime->sync_user_data()) {
-      LOG(ERROR) << "Error synching user data.";
-      CloseHandle(hMutex);
+    MaintenanceNotifications state;
+    ScopedNotifications notifications(rime, &state);
+    if (!rime->sync_user_data())
       return 1;
-    }
     rime->join_maintenance_thread();
-  }
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
-  }
-  return 0;
+    return state.result == 1 ? 0 : 1;
+  });
 }

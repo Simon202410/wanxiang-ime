@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "WeaselClientImpl.h"
+#include <RuntimeSettingsWire.h>
 #include <StringAlgorithm.hpp>
 
 using namespace weasel;
@@ -166,14 +167,32 @@ void ClientImpl::EndSession() {
   session_id = 0;
 }
 
-void ClientImpl::StartMaintenance() {
-  _SendMessage(WEASEL_IPC_START_MAINTENANCE, 0, 0);
+bool ClientImpl::StartMaintenance() {
+  const bool acknowledged = _SendMessage(WEASEL_IPC_START_MAINTENANCE, 0, 0) != 0;
   session_id = 0;
+  return acknowledged;
 }
 
 void ClientImpl::EndMaintenance() {
   _SendMessage(WEASEL_IPC_END_MAINTENANCE, 0, 0);
   session_id = 0;
+}
+
+bool ClientImpl::SelectRuntimeSetting(const std::string& schema,
+                                       const std::string& group,
+                                       const std::vector<std::string>& values) {
+  if (!_Connected())
+    return false;
+  RuntimeSettingsRequest request{u8tow(schema), u8tow(group), {}};
+  for (const auto& value : values)
+    request.values.push_back(u8tow(value));
+  std::wstring payload;
+  if (!EncodeRuntimeSettings(request, &payload))
+    return false;
+  channel << payload;
+  return _SendMessage(WEASEL_IPC_SELECT_RUNTIME_SETTING,
+                      static_cast<DWORD>(payload.size()),
+                      static_cast<DWORD>(values.size())) != 0;
 }
 
 bool ClientImpl::Echo() {
@@ -276,12 +295,18 @@ void Client::EndSession() {
   m_pImpl->EndSession();
 }
 
-void Client::StartMaintenance() {
-  m_pImpl->StartMaintenance();
+bool Client::StartMaintenance() {
+  return m_pImpl->StartMaintenance();
 }
 
 void Client::EndMaintenance() {
   m_pImpl->EndMaintenance();
+}
+
+bool Client::SelectRuntimeSetting(const std::string& schema,
+                                  const std::string& group,
+                                  const std::vector<std::string>& values) {
+  return m_pImpl->SelectRuntimeSetting(schema, group, values);
 }
 
 void Client::TrayCommand(UINT menuId) {

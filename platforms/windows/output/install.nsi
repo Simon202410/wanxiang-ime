@@ -193,7 +193,14 @@ data_ready:
   ExecWait '"$INSTDIR\WanxiangSetup.exe" $2' $0
   IfErrors install_failed
   StrCmp $0 "0" 0 install_failed
+  ; Silent installs must remain non-interactive. Interactive first installs
+  ; use the same settings center as subsequent configuration.
+  IfSilent deploy_silent
+  ExecWait '"$INSTDIR\WanxiangDeployer.exe" /install' $0
+  Goto deploy_checked
+deploy_silent:
   ExecWait '"$INSTDIR\WanxiangDeployer.exe" /deploy' $0
+deploy_checked:
   IfErrors install_failed
   StrCmp $0 "0" 0 install_failed
 
@@ -207,7 +214,7 @@ data_ready:
   CreateDirectory "$SMPROGRAMS\${START_MENU}"
   CreateShortCut "$SMPROGRAMS\${START_MENU}\万象拼音.lnk" "$INSTDIR\WanxiangServer.exe"
   CreateShortCut "$SMPROGRAMS\${START_MENU}\输入法设置.lnk" "$INSTDIR\WanxiangDeployer.exe"
-  CreateShortCut "$SMPROGRAMS\${START_MENU}\重新部署.lnk" "$INSTDIR\WanxiangDeployer.exe" "/deploy"
+  CreateShortCut "$SMPROGRAMS\${START_MENU}\重新部署.lnk" "$INSTDIR\WanxiangDeployer.exe" "/deploy-ui"
   CreateShortCut "$SMPROGRAMS\${START_MENU}\用户词典管理.lnk" "$INSTDIR\WanxiangDeployer.exe" "/dict"
   CreateShortCut "$SMPROGRAMS\${START_MENU}\同步用户数据.lnk" "$INSTDIR\WanxiangDeployer.exe" "/sync"
   CreateShortCut "$SMPROGRAMS\${START_MENU}\用户文件夹.lnk" "$INSTDIR\WanxiangServer.exe" "/userdir"

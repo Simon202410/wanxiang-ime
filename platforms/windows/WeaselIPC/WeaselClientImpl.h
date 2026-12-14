@@ -14,8 +14,10 @@ class ClientImpl {
   void ShutdownServer();
   void StartSession();
   void EndSession();
-  void StartMaintenance();
+  bool StartMaintenance();
   void EndMaintenance();
+  bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
+                            const std::vector<std::string>& values);
   bool Echo();
   bool ProcessKeyEvent(KeyEvent const& keyEvent);
   bool CommitComposition();

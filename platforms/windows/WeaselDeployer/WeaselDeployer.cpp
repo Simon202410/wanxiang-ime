@@ -133,6 +133,9 @@ static int Run(int argc, wchar_t* argv[]) {
     return configurator.Run(false);
   }
 
+  if (IsOption(args.front(), L"/deploy-ui") && args.size() == 1) {
+    return configurator.RunDeploymentPanel();
+  }
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
   }

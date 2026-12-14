@@ -1,9 +1,11 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
-class UIStyleSettings;
+enum class DeploymentStage { Preparing, Compiling, Frontend, Resuming };
+using DeploymentProgress = std::function<void(DeploymentStage)>;
 
 class Configurator {
  public:
@@ -11,7 +13,13 @@ class Configurator {
 
   void Initialize();
   int Run(bool installing);
-  int UpdateWorkspace(bool report_errors = false);
+  int RunDeploymentPanel();
+  int UpdateWorkspace(bool report_errors = false,
+                      const DeploymentProgress& progress = {},
+                      const std::function<bool()>& prepare = {});
+  // Share the existing server-maintenance boundary for short settings writes.
+  int WithMaintenance(const std::function<int()>& work,
+                      bool report_errors = false);
   int DictManagement();
   int DictManagement(const std::vector<std::wstring>& args);
   int SyncUserData();

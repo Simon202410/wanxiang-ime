@@ -506,6 +506,36 @@ void RimeWithWeaselHandler::EndMaintenance() {
   m_session_status_map.clear();
 }
 
+bool RimeWithWeaselHandler::SelectRuntimeSetting(
+    const std::string& schema, const std::string& group,
+    const std::vector<std::string>& values) {
+  if (m_disabled || !RIME_API_AVAILABLE(rime_api, select_setting))
+    return false;
+  std::vector<const char*> selected;
+  for (const auto& value : values)
+    selected.push_back(value.c_str());
+  // Apply to all live sessions of this schema, preserving composition.
+  // If none is active, persist once through the session-independent API.
+  bool matched = false;
+  for (const auto& pair : m_session_status_map) {
+    const RimeSessionId session = pair.second.session_id;
+    char current[512] = {};
+    if (!session || !rime_api->get_current_schema(session, current, sizeof(current)) ||
+        schema != current)
+      continue;
+    matched = true;
+    if (!rime_api->select_setting(session, schema.c_str(), group.c_str(),
+                                  selected.data(), selected.size()))
+      return false;
+  }
+  if (!matched && !rime_api->select_setting(0, schema.c_str(), group.c_str(),
+                                           selected.data(), selected.size()))
+    return false;
+  if (m_active_session)
+    _UpdateUI(m_active_session);
+  return true;
+}
+
 void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
                                       const std::string& opt,
                                       bool val) {

@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <functional>
 #include <memory>
+#include <vector>
 #include <KeyEvent.h>
 
 #define WEASEL_IPC_WINDOW L"WanxiangIPCWindow_1.0"
@@ -32,6 +33,7 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_CHANGE_PAGE,
+  WEASEL_IPC_SELECT_RUNTIME_SETTING,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -87,6 +89,8 @@ struct RequestHandler {
   virtual void StartMaintenance() {}
   virtual void EndMaintenance() {}
   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
+  virtual bool SelectRuntimeSetting(const std::string&, const std::string&,
+                                    const std::vector<std::string>&) { return false; }
   virtual void UpdateColorTheme(BOOL darkMode) {}
 };
 
@@ -122,9 +126,11 @@ class Client {
   // 結束會話
   void EndSession();
   // 進入維護模式
-  void StartMaintenance();
+  bool StartMaintenance();
   // 退出維護模式
   void EndMaintenance();
+  bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
+                            const std::vector<std::string>& values);
   // 测试连接
   bool Echo();
   // 请求服务处理按键消息

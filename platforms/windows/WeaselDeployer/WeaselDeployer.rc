@@ -82,19 +82,6 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 // Dialog
 //
 
-IDD_SWITCHER_SETTING DIALOGEX 0, 0, 316, 190
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "【万象拼音】方案选单设定"
-FONT 9, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "请勾选所需的输入方案：",IDC_STATIC1,7,7,89,8
-    CONTROL         "",IDC_SCHEMA_LIST,"SysListView32",LVS_REPORT | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP,7,21,126,103
-    LTEXT           "选中列表中的输入方案以查看简介",IDC_SCHEMA_DESCRIPTION,144,21,165,103
-    LTEXT           " 在万象拼音里,以下快捷键可唤出方案菜单,以切换模式或选用其他输入方案。",IDC_STATIC1,7,132,273,8
-    EDITTEXT        IDC_HOTKEYS,7,147,126,14,ES_AUTOHSCROLL
-    PUSHBUTTON      "打开方案目录...",IDC_GET_SCHEMATA,7,169,90,14
-    DEFPUSHBUTTON   "中",IDOK,133,169,50,14
-END
 
 IDD_STYLE_SETTING DIALOGEX 0, 0, 500, 250
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -115,20 +102,6 @@ BEGIN
     DEFPUSHBUTTON   "中",IDOK,440,230,50,14
 END
 
-IDD_DICT_MANAGEMENT DIALOGEX 0, 0, 316, 185
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "【万象拼音】用户词典管理"
-FONT 9, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "用户词典列表：",IDC_STATIC1,7,7,57,8
-    LISTBOX         IDC_USER_DICT_LIST,7,23,108,155,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
-    LTEXT           " 当你需要将包含输入习惯的用户词典迁移到另一份配备了Rime输入法的系统,请在左列选中词典名称,“输出词典快照”,将快照文件传到另一系统上,“合入词典快照”。快照文件中的词条将合并到其所属的词典中。",IDC_STATIC1,128,23,181,45
-    PUSHBUTTON      "输出词典快照",IDC_BACKUP,128,73,84,14
-    PUSHBUTTON      "合入词典快照",IDC_RESTORE,225,73,84,14
-    LTEXT           "「导出文本码表」，是为输入方案制作者设计的功能，将使用期间新造的词组以Rime词典中的码表格式导出，以便查看、编辑。「导入文本码表」可用于将其他来源的词库整理成TSV格式后导入到Rime。在Rime输入法之间转移数据，请使用词典快照。",IDC_STATIC1,128,98,181,44
-    PUSHBUTTON      "导出文本码表",IDC_EXPORT,128,148,84,14
-    PUSHBUTTON      "导入文本码表",IDC_IMPORT,225,148,84,14
-END
 
 IDD_DIALOG_FONT DIALOG 0, 0, 424, 250
 STYLE DS_3DLOOK | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN
@@ -165,13 +138,6 @@ FONT 9, "Ms Shell Dlg"
 #ifdef APSTUDIO_INVOKED
 GUIDELINES DESIGNINFO
 BEGIN
-    IDD_SWITCHER_SETTING, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 309
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 183
-    END
 
     IDD_STYLE_SETTING, DIALOG
     BEGIN
@@ -181,13 +147,6 @@ BEGIN
         BOTTOMMARGIN, 183
     END
 
-    IDD_DICT_MANAGEMENT, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 309
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 178
-    END
 END
 #endif    // APSTUDIO_INVOKED
 
@@ -276,34 +235,7 @@ BEGIN
     DEFPUSHBUTTON   "中",IDOK,440,230,50,14
 END
 
-IDD_SWITCHER_SETTING DIALOGEX 0, 0, 316, 190
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "【万象拼音】方案選單設定"
-FONT 9, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "請勾選所需的輸入方案：",IDC_STATIC1,7,7,89,8
-    CONTROL         "",IDC_SCHEMA_LIST,"SysListView32",LVS_REPORT | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP,7,21,126,103
-    LTEXT           "選中列表中的輸入方案以查看簡介",IDC_SCHEMA_DESCRIPTION,144,21,165,103
-    LTEXT           "在万象拼音裏，以下快捷鍵可喚出方案選單，以切換模式或選用其他輸入方案。",IDC_STATIC1,7,132,273,8
-    EDITTEXT        IDC_HOTKEYS,7,147,126,14,ES_AUTOHSCROLL
-    PUSHBUTTON      "開啟方案目錄...",IDC_GET_SCHEMATA,7,169,90,14
-    DEFPUSHBUTTON   "中",IDOK,133,169,50,14
-END
 
-IDD_DICT_MANAGEMENT DIALOGEX 0, 0, 316, 185
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "【万象拼音】用戶詞典管理"
-FONT 9, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "用戶詞典列表：",IDC_STATIC1,7,7,57,8
-    LISTBOX         IDC_USER_DICT_LIST,7,23,108,155,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "當你需要將包含輸入習慣的用戶詞典遷移到另一份配備了Rime輸入法的系統，請在左列選中詞典名稱，「輸出詞典快照」，將快照文件傳到另一系統上，「合入詞典快照」。快照文件中的詞條將合併到其所屬的詞典中。",IDC_STATIC1,128,23,181,45
-    PUSHBUTTON      "輸出詞典快照",IDC_BACKUP,128,73,84,14
-    PUSHBUTTON      "合入詞典快照",IDC_RESTORE,225,73,84,14
-    LTEXT           "「導出文本碼表」，是爲輸入方案製作者設計的功能，將使用期間新造的詞組以Rime詞典中的碼表格式導出，以便查看、編輯。「導入文本碼表」可用於將其他來源的詞庫整理成TSV格式後導入到Rime。在Rime輸入法之間轉移數據，請用詞典快照。",IDC_STATIC1,128,98,181,44
-    PUSHBUTTON      "導出文本碼表",IDC_EXPORT,128,148,84,14
-    PUSHBUTTON      "導入文本碼表",IDC_IMPORT,225,148,84,14
-END
 
 IDD_DIALOG_FONT DIALOG 0, 0, 424, 250
 STYLE DS_3DLOOK | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN
@@ -348,21 +280,7 @@ BEGIN
         BOTTOMMARGIN, 183
     END
 
-    IDD_SWITCHER_SETTING, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 309
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 183
-    END
 
-    IDD_DICT_MANAGEMENT, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 309
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 178
-    END
 END
 #endif    // APSTUDIO_INVOKED
 
@@ -482,37 +400,7 @@ BEGIN
     DEFPUSHBUTTON   "OK",IDOK,440,230,50,14
 END
 
-IDD_SWITCHER_SETTING DIALOGEX 0, 0, 316, 190
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Select Schemas"
-FONT 9, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "Schemas: ",IDC_STATIC1,7,7,89,8
-    CONTROL         "",IDC_SCHEMA_LIST,"SysListView32",LVS_REPORT | LVS_ALIGNLEFT | WS_BORDER | WS_TABSTOP,7,21,136,103
-    LTEXT           "Select a schema in the list to view an introduction",IDC_SCHEMA_DESCRIPTION,148,21,165,103
-    LTEXT           "The following shortcut keys can call up the schema menu",IDC_STATIC1,7,132,273,8
-    EDITTEXT        IDC_HOTKEYS,7,147,136,14,ES_AUTOHSCROLL
-    PUSHBUTTON      "Open schema folder...",IDC_GET_SCHEMATA,7,169,90,14
-    DEFPUSHBUTTON   "OK",IDOK,255,169,53,14
-END
 
-IDD_DICT_MANAGEMENT DIALOGEX 0, 0, 417, 265
-STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Dictionary Manager"
-FONT 9, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "Dictionary List: ",IDC_STATIC1,7,7,57,8
-    LISTBOX         IDC_USER_DICT_LIST,7,23,108,214,LBS_SORT | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "When you need to migrate a user dictionary containing input habits to another system equipped with Rime input method, please select the dictionary name in the left column.",IDC_STATIC1,128,27,281,20
-    LTEXT           "[Output Snapshot] It transfers snapshot files to another system.",IDC_STATIC1,128,55,281,15
-    LTEXT           "[Merge Snapshot] It merges the entries from the snapshot file into the dictionary where they belong.",IDC_STATIC1,128,75,281,18
-    PUSHBUTTON      "Output Snapshot",IDC_BACKUP,128,105,84,16
-    PUSHBUTTON      "Merge Snapshot",IDC_RESTORE,280,105,84,16
-    LTEXT           "[Export Text Table] It is a function designed for input schema makers. It can export the newly created phrases during use in the table format of the Rime dictionary for easy viewing and editing.",IDC_STATIC1,128,146,281,45
-    LTEXT           "[Import Text Table] It can be used to organize lexicon from other sources into TSV format and then import it into Rime. To transfer data between Rime input methods, use a Dictionary Snapshot.",IDC_STATIC1,128,180,281,45
-    PUSHBUTTON      "Export Text Table",IDC_EXPORT,128,220,84,16
-    PUSHBUTTON      "Import Text Table",IDC_IMPORT,280,220,84,16
-END
 
 IDD_DIALOG_FONT DIALOG 0, 0, 424, 250
 STYLE DS_3DLOOK | DS_CENTER | DS_MODALFRAME | DS_SHELLFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN
@@ -549,13 +437,6 @@ FONT 9, "Ms Shell Dlg"
 #ifdef APSTUDIO_INVOKED
 GUIDELINES DESIGNINFO
 BEGIN
-    IDD_DICT_MANAGEMENT, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 309
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 178
-    END
 
     IDD_STYLE_SETTING, DIALOG
     BEGIN
@@ -565,13 +446,6 @@ BEGIN
         BOTTOMMARGIN, 183
     END
 
-    IDD_SWITCHER_SETTING, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 310
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 183
-    END
 END
 #endif    // APSTUDIO_INVOKED
 
