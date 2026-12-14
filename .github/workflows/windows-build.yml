@@ -13,6 +13,8 @@ on:
       - 'shared/tools/test_bundle_wanxiang_scheme.py'
       - 'shared/manifests/wanxiang-scheme.json'
       - '.github/workflows/windows-build.yml'
+      - '!**/*.md'
+      - '!**/*.mdx'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -80,6 +82,11 @@ jobs:
       - name: 构建并校验万象公共方案资源包
         run: |
           python ../../shared/tools/test_bundle_wanxiang_scheme.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Also protect retries of existing release tags with the older bundle script.
+          git -C ../../.ci/windows-scheme-source config --local core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C ../../.ci/windows-scheme-source config --local core.eol lf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../../shared/tools/bundle-wanxiang-scheme.py --source ../../.ci/windows-scheme-source --output ../../.ci/windows-scheme-bundle --expected-commit '${{ steps.sources.outputs.scheme_commit }}'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

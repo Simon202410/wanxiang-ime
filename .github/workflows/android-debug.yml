@@ -16,6 +16,8 @@ on:
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
       - '.github/workflows/android-debug.yml'
+      - '!**/*.md'
+      - '!**/*.mdx'
   pull_request:
     branches: [wanxiang]
     paths:
@@ -30,6 +32,8 @@ on:
       - 'shared/tools/prepare-unified-release.py'
       - 'shared/tools/test_unified_release.py'
       - '.github/workflows/android-debug.yml'
+      - '!**/*.md'
+      - '!**/*.mdx'
   workflow_dispatch:
 permissions:
   contents: read

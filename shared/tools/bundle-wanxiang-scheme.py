@@ -169,7 +169,10 @@ def build(source, output, expected, high_compression=False):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         raw = Path(temporary) / "source.zip"
-        subprocess.run(["git", "-C", str(source), "archive", "--format=zip",
+        # git archive applies checkout conversions, including core.autocrlf.
+        # Keep the exported resource bytes independent of the runner's OS.
+        subprocess.run(["git", "-C", str(source), "-c", "core.autocrlf=false",
+                        "-c", "core.eol=lf", "archive", "--format=zip",
                         "--output=" + str(raw.resolve()), commit], check=True)
         packed = Path(temporary) / "wanxiang.zip"
         with zipfile.ZipFile(raw) as original, zipfile.ZipFile(packed, "w",

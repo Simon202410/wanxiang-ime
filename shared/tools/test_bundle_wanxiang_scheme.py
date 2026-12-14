@@ -84,6 +84,9 @@ class BundleValidationTest(unittest.TestCase):
 
             manifests = []
             for platform in ("android", "windows"):
+                # Simulate the different Git checkout defaults on the runners.
+                git("config", "core.autocrlf", "true" if platform == "windows" else "false")
+                git("config", "core.eol", "crlf" if platform == "windows" else "lf")
                 work = root / platform
                 work.mkdir()
                 output = work / "generated"
@@ -100,6 +103,8 @@ class BundleValidationTest(unittest.TestCase):
                 self.assertNotIn("user.yaml", manifest["file_hashes"])
                 self.assertNotIn("wanxiang.gram", manifest["file_hashes"])
                 self.assertEqual(manifest["sha256"], bundle.sha(output / "wanxiang.zip"))
+                with zipfile.ZipFile(output / "wanxiang.zip") as packed:
+                    self.assertEqual(packed.read("default.yaml"), b"schema_list:\n  - schema: wanxiang\n")
             self.assertEqual(*manifests)
 
     def test_platform_must_choose_output_directory(self):
