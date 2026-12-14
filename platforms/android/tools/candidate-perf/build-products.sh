@@ -6,7 +6,6 @@ output_dir=${1:?output directory}
 mkdir -p "$output_dir"
 sudo apt-get update -qq
 sudo apt-get install -y -qq extra-cmake-modules gettext
-git submodule update --init --depth 1 native/rime-prelude
 for label in fcitx before after; do
     if [ "$label" = fcitx ]; then revision=cecea4940bb5a5db67f91d6b20e00ee5c97877ea;
     elif [ "$label" = before ]; then revision=e6d317182e25d225a6128420542ea47d161c03b9;

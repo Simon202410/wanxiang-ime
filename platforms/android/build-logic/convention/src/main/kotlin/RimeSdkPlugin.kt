@@ -202,7 +202,9 @@ internal object RimeSdkArchive {
             require("librime/$abi/include/rime_api.h" in manifest.files)
             require("librime/$abi/share/rime/source-manifest.json" in manifest.files)
         }
-        require("opencc/data/s2t.json" in manifest.files && "licenses/librime-LICENSE" in manifest.files)
+        require("licenses/librime-LICENSE" in manifest.files)
+        // EVO uses the scheme's Rewrite resources, not standalone OpenCC data.
+        if (manifest.engine_family != "evo") require("opencc/data/s2t.json" in manifest.files)
         for ((name, digest) in manifest.files) {
             val input = File(source, name)
             require(input.toPath().toRealPath().startsWith(root)) { "Development SDK link escapes its directory" }

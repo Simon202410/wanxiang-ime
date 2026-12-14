@@ -8,7 +8,6 @@ on:
       - 'shared/android/**'
       - 'shared/manifests/android-*.json'
       - '.github/workflows/android-debug.yml'
-      - '.gitmodules'
   pull_request:
     branches: [wanxiang]
     paths:
@@ -17,7 +16,6 @@ on:
       - 'shared/android/**'
       - 'shared/manifests/android-*.json'
       - '.github/workflows/android-debug.yml'
-      - '.gitmodules'
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,8 +34,6 @@ jobs:
         with:
           fetch-depth: 0
           submodules: false
-      - name: Initialize Android presets
-        run: git submodule update --init --depth 1 native/rime-prelude
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

@@ -48,7 +48,6 @@ case "$*" in
     printf '%s\n' "$5" >> "$FIXTURE_SAFE_DIRECTORIES"
     ;;
   'rev-parse --show-toplevel') printf '%s\n' "$FIXTURE_REPO" ;;
-  'submodule update --init --depth 1 native/rime-prelude') ;;
   *) echo "Unexpected fixture git command: $*" >&2; exit 91 ;;
 esac
 ''')
@@ -124,7 +123,8 @@ fi
         self.assertTrue(self.commands())
         for command in self.commands():
             self.assertTrue(command.split("|")[1].endswith("/repo"), command)
-        self.assertIn("submodule update --init --depth 1 native/rime-prelude", "\n".join(self.commands()))
+        self.assertFalse(any("submodule" in command for command in self.commands()))
+        self.assertIn("prepareRimeSdk", "\n".join(self.commands()))
 
     def test_post_create_writes_fresh_sdk_properties(self):
         result = self.run_script("post-create.sh")

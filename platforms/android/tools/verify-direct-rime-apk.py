@@ -159,7 +159,19 @@ def verify(path):
         codec_rules = sorted(n for n in names if n.startswith("org/apache/commons/codec/language/bm/")
                              or n == "org/apache/commons/codec/language/dmrules.txt")
         assert not codec_rules, f"Unused Commons Codec phonetic rules remain: {codec_rules}"
+        # Production APKs contain only a blank workspace outside the Wanxiang ZIP.
+        legacy = [n for n in names if n.startswith("assets/usr/share/opencc/")
+                  or (n.startswith("assets/usr/share/rime-data/")
+                      and not n.endswith("/")
+                      and n != "assets/usr/share/rime-data/default.yaml")]
+        assert not legacy, f"Unexpected legacy shared Rime assets: {legacy}"
+        bootstrap = apk.read("assets/usr/share/rime-data/default.yaml").decode("utf-8")
+        settings = [line.strip() for line in bootstrap.splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")]
+        assert settings == ["config_version: '0'", "schema_list: []"], "Shared workspace must be empty"
         descriptor = json.loads(apk.read("assets/descriptor.json"))
+        assert "usr/share/rime-data/opencc" not in descriptor.get("symlinks", {})
+        assert not any(n.startswith("usr/share/opencc") for n in descriptor["files"])
         assert "README.md" not in descriptor["files"], "Descriptor must not synchronize the obsolete README"
         clipboard_rules = verify_clipboard_rules(apk, descriptor)
         for name, digest in descriptor["files"].items():

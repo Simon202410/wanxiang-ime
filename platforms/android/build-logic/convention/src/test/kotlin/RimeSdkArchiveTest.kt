@@ -195,7 +195,9 @@ class RimeSdkArchiveTest {
         RimeSdkArchive.copyDevelopment(source, legacyOutput, listOf(abi))
         assertTrue(File(legacyOutput, archive).isFile)
 
-        val withoutSpdlog = legacy.copy(files = legacy.files.filterKeys { !it.startsWith("spdlog/") })
+        val withoutSpdlog = legacy.copy(files = legacy.files.filterKeys {
+            !it.startsWith("spdlog/") && !it.startsWith("opencc/")
+        })
         file.writeText(Json.encodeToString(withoutSpdlog))
         assertThrows(IllegalArgumentException::class.java) {
             RimeSdkArchive.copyDevelopment(source, temporary.newFolder(), listOf(abi))
@@ -206,6 +208,7 @@ class RimeSdkArchiveTest {
         RimeSdkArchive.copyDevelopment(source, builtinOutput, listOf(abi))
         assertTrue(File(builtinOutput, "librime/$abi/lib/librime.a").isFile)
         assertFalse(File(builtinOutput, archive).exists())
+        assertFalse(File(builtinOutput, "opencc").exists())
     }
 
     @Test fun releaseEvoLockRejectsOtherCoreAndPluginRevisions() {

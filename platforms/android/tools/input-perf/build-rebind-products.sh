@@ -4,7 +4,6 @@ set -euo pipefail
 repo_dir=$(pwd)
 output_dir=${1:?output directory}
 mkdir -p "$output_dir"
-git submodule update --init --depth 1 native/rime-prelude
 for label in before after; do
     checkout_dir="$RUNNER_TEMP/rebind-$label"
     if [ "$label" = before ]; then revision=2f6a0ea08527831d3f07df12499f5b72d5ffc0bd; else revision=$(git rev-parse HEAD); fi

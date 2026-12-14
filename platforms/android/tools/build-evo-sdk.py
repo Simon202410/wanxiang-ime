@@ -189,7 +189,6 @@ def main():
         # Lua runtime or OpenCC archive. EVO embeds its own LuaJIT objects.
         for name in dependency_names:
             shutil.copytree(deps / name / abi, output / name / abi)
-        shutil.copytree(deps / "opencc/data", output / "opencc/data")
         shutil.copytree(deps / "licenses", output / "licenses")
         shutil.copy2(core / "LICENSE", output / "licenses/librime-LICENSE")
         shutil.copytree(install / "include", output / "librime" / abi / "include")

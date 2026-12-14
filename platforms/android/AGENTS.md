@@ -11,7 +11,7 @@
 | `app/src/main/` | 输入、键盘／候选、设置、布局／主题、语音／AI、数据与更新 |
 | `app/src/main/java/org/fcitx/fcitx5/android/core/engine/` | 运行时引擎来源、授权、探测与配置绑定 |
 | `direct-rime/src/engine/java/`、`direct-rime/src/main/cpp/` | EVO 引擎接口、快照和 JNI，主应用与诊断模块共用（此处为现存内部目录名） |
-| `native/evo-release.lock.json`、`native/rime-sdk.lock.json`、`native/rime-prelude` | CI 每次运行生成的 EVO 源码快照校验文件、过渡依赖归档锁及共享预设子模块 |
+| `native/evo-release.lock.json`、`native/rime-sdk.lock.json`、`native/wanxiang-scheme.json` | CI 每次运行生成的 EVO 源码快照校验文件、过渡依赖归档锁及万象方案来源 |
 
 EVO 前端的引擎桥接位于 `app/src/main/java/org/fcitx/fcitx5/android/core/`。`DirectRimeBackend` 保留唯一 native owner、实时 Binding／Snapshot／started、输入 epoch、keyGate 与事件交付；展示缓存及发布版本由 `DirectRimePublicationState` 持有。
 
@@ -31,7 +31,7 @@ EVO 前端的引擎桥接位于 `app/src/main/java/org/fcitx/fcitx5/android/core
 
 先查 `git status --short --branch`、`git branch -vv`、`git submodule status`、`git worktree list` 和远端，保留已有修改与暂存。本仓库正式分支为 `wanxiang`，开发分支为 `dev`；实际操作先核对远端与分支。
 
-获取远端用 `git fetch --no-recurse-submodules --prune origin`，仅按需初始化 `native/rime-prelude`。找符号同时查生产调用和测试，文件存在不等于仍在使用。
+获取远端用 `git fetch --no-recurse-submodules --prune origin`；前端不再包含预设子模块。找符号同时查生产调用和测试，文件存在不等于仍在使用。
 
 按改动阅读相关契约：
 
@@ -65,9 +65,9 @@ EVO 前端的引擎桥接位于 `app/src/main/java/org/fcitx/fcitx5/android/core
 python3 tools/check-junit-results.py
 ```
 
-按改动选择测试类。Windows 用 `gradlew.bat` 和 Python；无 Bash 时以 `git submodule update --init --depth 1 native/rime-prelude`、`./gradlew.bat prepareRimeSdk` 准备。非空 `BUILD_ABI` 优先于 `-PbuildABI`，均未设则构建全部 ABI。
+按改动选择测试类。Windows 用 `gradlew.bat` 和 Python；无 Bash 时以 `./gradlew.bat prepareRimeSdk` 准备。非空 `BUILD_ABI` 优先于 `-PbuildABI`，均未设则构建全部 ABI。
 
-上述无 SDK 参数的命令用于基础依赖／本地验证；实际 EVO Debug 构建按 `native/README.md` 与 `.github/workflows/debug.yml` 生成并传入 `-PlocalRimeSdkDir`。Release CI 在 prepare 阶段解析三个 EVO 仓库的最新 main，并为每个构建 job 生成同一快照的 `native/evo-release.lock.json`；必须传入与该快照匹配的 `-PreleaseEvoSdkDir`，禁止回退旧内核。保留 `.debug` 后缀。`dev` 推送以及从 `dev` 或 `wanxiang` 手动触发的 Debug 与 Release 共用固定签名。PR 和其他分支的检查构建使用测试签名。`Versions.kt` 是唯一版本来源，正式标签及版本码须通过 CI 校验。`inputDiagnostics` 与用户统计独立。
+上述无 SDK 参数的命令用于基础依赖／本地验证；实际 EVO Debug 构建按 `native/README.md` 与 `.github/workflows/android-debug.yml` 生成并传入 `-PlocalRimeSdkDir`。Release CI 在 prepare 阶段解析三个 EVO 仓库的最新 main，并为每个构建 job 生成同一快照的 `native/evo-release.lock.json`；必须传入与该快照匹配的 `-PreleaseEvoSdkDir`，禁止回退旧内核。保留 `.debug` 后缀。`dev` 推送以及从 `dev` 或 `wanxiang` 手动触发的 Debug 与 Release 共用固定签名。PR 和其他分支的检查构建使用测试签名。`Versions.kt` 是唯一版本来源，正式标签及版本码须通过 CI 校验。`inputDiagnostics` 与用户统计独立。
 
 EVO CI 源码快照文件约束本次正式内置引擎，过渡依赖归档锁仅校验依赖来源。运行时变体沿 `RimeEngineStore`／`DirectRimeEngineOperations` 的授权、来源校验、profile 绑定与进程重启／回退路径处理。
 

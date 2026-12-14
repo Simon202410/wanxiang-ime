@@ -79,8 +79,6 @@ jobs:
           fetch-depth: 0
           submodules: false
           persist-credentials: false
-      - name: Initialize Android presets
-        run: git submodule update --init --depth 1 native/rime-prelude
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -213,8 +211,6 @@ jobs:
         with:
           submodules: false
           persist-credentials: false
-      - name: Initialize Android presets
-        run: git submodule update --init --depth 1 native/rime-prelude
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

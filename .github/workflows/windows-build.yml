@@ -74,7 +74,7 @@ jobs:
       - name: Stage EVO SDK and scheme resources
         run: |
           ./tools/prepare-evo-sdk.ps1
-          Remove-Item output/data -Recurse -Force
+          if (Test-Path -LiteralPath output/data) { Remove-Item -LiteralPath output/data -Recurse -Force }
           Expand-Archive -LiteralPath ../../.ci/windows-scheme-bundle/wanxiang.zip -DestinationPath output/data -Force
           Copy-Item ../../.ci/windows-scheme-bundle/manifest.json output/wanxiang-scheme-manifest.json
           Copy-Item README.md output/README.txt

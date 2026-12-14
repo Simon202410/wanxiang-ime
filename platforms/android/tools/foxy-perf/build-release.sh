@@ -2,7 +2,6 @@
 set -euo pipefail
 output_dir=${1:?output directory}
 mkdir -p "$output_dir"
-git submodule update --init --depth 1 native/rime-prelude
 if [ -z "${SIGN_KEY_BASE64:-}" ] && [ -z "${SIGN_KEY_FILE:-}" ]; then
     if [ "${REQUIRE_RELEASE_SIGNING:-false}" = true ]; then
         printf '%s\n' 'Release signing is required; configure the repository signing key.' >&2

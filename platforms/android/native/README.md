@@ -4,7 +4,7 @@ Debug 与 Release CI 在每次运行开始时分别解析 librime-evo、librime-
 
 开发者可通过 `-PlocalRimeSdkDir=/absolute/path/to/development-sdk` 验证本地 SDK。正式版使用 `-PreleaseEvoSdkDir`。本地 Release 验证前先运行 `python3 tools/resolve-evo-sources.py` 并按输出 SHA 更新 `native/evo-release.lock.json`。
 
-目前 `rime-sdk.lock.json` 仅作为过渡期依赖种子：`prepareRimeSdk` 下载并校验归档。EVO 构建仅复用与其 gitlink 一致且通过 SHA-256 校验的 LevelDB、Marisa、yaml-cpp，以及 OpenCC 数据和许可证，不链接归档中的旧 librime、Lua 或 OpenCC 静态库。正式 APK 内置引擎必须是 EVO。后续可迁移到独立的万象 Android 依赖 SDK。
+目前 `rime-sdk.lock.json` 仅作为过渡期依赖种子：`prepareRimeSdk` 下载并校验归档。EVO 构建仅复用与其 gitlink 一致且通过 SHA-256 校验的 LevelDB、Marisa、yaml-cpp及对应许可证，不链接归档中的旧 librime、Lua 或 OpenCC 静态库。正式 APK 内置引擎必须是 EVO。后续可迁移到独立的万象 Android 依赖 SDK。
 
 应用和诊断包要求 Android 9（API 28）及以上。EVO 源码编译、LuaJIT 目标编译器和链接探针共用 `Versions.minSdk`。
 
@@ -12,4 +12,4 @@ Debug 与 Release CI 在每次运行开始时分别解析 librime-evo、librime-
 
 使用内置日志的 EVO SDK 在清单中标记 `logging_backend: builtin`，构建、校验和链接均按这一配置处理。旧 SDK 沿用 `libspdlog.a`。
 
-`rime-prelude` 子模块提供标点与快捷键预设；用户可在「切换引擎」中授权已安装且兼容的引擎提供 APK。
+内置正式方案仅来自 `amzxyz/rime-wanxiang` 的 `rime-wanxiang-for-librime-evo` 分支。无共享预设子模块，不分发旧 OpenCC 数据。`native/empty-workspace/default.yaml` 仅提供空 `schema_list`，用于 Direct Boot 和主动创建的空工作目录，不是另一套方案。用户仍可导入自己的方案或授权兼容的引擎 APK。

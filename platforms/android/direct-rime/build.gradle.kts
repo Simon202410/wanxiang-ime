@@ -32,15 +32,11 @@ android {
     sourceSets.getByName("main").assets.directories.add(layout.buildDirectory.dir("rime-assets").get().asFile.path)
 }
 
-// Reuse the parent's versioned SDK and data.
+// Diagnostic app: empty workspace until an explicit test profile is installed.
 val prepareRimeAssets = tasks.register<Sync>("prepareRimeAssets") {
     dependsOn(rootProject.tasks.named("prepareRimeSdk"))
     into(layout.buildDirectory.dir("rime-assets/shared"))
-    from(rootProject.file("native/rime-data")) { include("default.yaml") }
-    from(rootProject.file("native/rime-prelude")) {
-        include("key_bindings.yaml", "punctuation.yaml", "symbols.yaml")
-    }
-    into("opencc") { from(rootProject.file("native/rime-sdk/opencc/data")) }
+    from(rootProject.file("native/empty-workspace")) { include("default.yaml") }
 }
 tasks.named("preBuild") { dependsOn(prepareRimeAssets) }
 tasks.configureEach {
