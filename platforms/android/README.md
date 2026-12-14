@@ -1,52 +1,11 @@
-# 万象拼音 · Wanxiang Pinyin
+# 万象拼音 · Android
 
-基于 [librime-evo](https://github.com/amzxyz/librime-evo) 的开源 Android 输入法，支持全拼、双拼、形码、音形混合及其他 Rime 输入方案。
+本前端源自 [SandyYuR/fcitx5-android](https://github.com/SandyYuR/fcitx5-android/tree/fx-rime-only) 的 `fx-rime-only` 分支，并基于 librime-evo 独立开发。
 
-## 使用说明
+## 开源许可
 
-需要 Android 9（API 28）或更高版本。
+沿用上游 GNU Lesser General Public License v2.1（[LGPL-2.1 许可证全文](LICENSE)）。各源文件的具体授权以其 SPDX 标识为准，保留原有版权声明及第三方组件的许可证。
 
-安装与设备架构匹配的 [正式 APK](https://github.com/amzxyz/wanxiang-ime/releases)，在系统设置中启用万象拼音并选择为当前输入法。首次安装自动部署内置 EVO 专用万象方案；可在「方案更新」的「还原内置方案」中恢复 APK 内置的万象拼音方案、配套词库、配置及资源（可覆盖当前工作目录或新建目录）。语言模型不随 APK 分发，需在「万象更新」中下载。切换或覆盖安装前建议备份用户数据。
+感谢 SandyYuR、fxliang、[Fcitx5 for Android](https://github.com/fcitx5-android/fcitx5-android)、Rime 及所有贡献者。
 
-在「关于」点当前版本进入「检查更新」。页面优先列出本机支持的架构中优先级最高且有包可用的 APK，可点「显示其余」查看其他安装包。没有架构匹配时会显示全部 APK。
-
-设置首页和子页按分组显示。打开设置单选时会显示当前选中的选项。展开「输入方案」中的方案可加载并编辑该方案的运行时设置。读取失败时，可在该方案下点按重试。
-
-### 部署与同步
-
-设置首页的「部署」重新构建当前 Rime 工作目录中的方案。处理中会显示「部署中」，键盘临时使用直输；维护结束并恢复可用会话后会恢复中文输入。部署完成、部分方案失败和部署失败分别提示，部分失败时仍可使用成功部署的方案。可在实时日志中查看失败原因，修正文件后重新部署。
-
-「同步」执行 Rime 的用户词典同步，任务结束后提示同步结果。
-
-### 剪贴板
-
-剪贴板的「全部」汇总复制的文本、图片、文件和同步收到的记录。「收藏」是默认分类，自建分类排在它后面。分类栏可以横滑，最末尾的「+」用于新建分类。长按分类可重命名或删除，删除后其中的条目归入「收藏」。
-
-长按条目可置顶。只有一个收藏去处时，点菜单项即可收藏或移动。有多个去处时，从「添加收藏到」或「移到分类」的子菜单选择。存入收藏会把条目移出历史，各分类内可单独搜索、置顶和删除。清理历史会保留本机收藏。导出用户数据时会保存分类、收藏条目及其附件。
-
-### 符号键盘
-
-中文标点、英文标点和常用符号排在前面。较少用的点号、竖排和小型标点集中在「排印标点」。符号键盘的「最近」键帽左下角会显示「全」或「半」，例如全角句号「。」和半角句点「.」。
-
-在任一分组点过的符号，切到「最近」就能找到。「表情和符号」设置中的「最近使用的符号调频」默认开启，使用次数多的靠前，同次数时刚用过的靠前。关闭后按最近使用时间排序。在「最近」内连点时，键位保持到下次切换分组。
-
-## 开发与发版
-
-- dev：Android Debug CI 按本平台及共享依赖路径触发，构建时解析 EVO 内核和方案源码快照。纯版本与发布记录变更不触发 Debug CI；正常代码 PR 和手动构建仍可测试。
-- wanxiang：由根目录 Release Please 维护唯一发布 PR，合并后 Android 与 Windows 一同发行。Android 与 Windows 均直接读取根目录 `version.txt`；Release Please 仅更新统一版本文件与发行记录，Android 版本码自动计算并校验历史升级顺序。
-- 正式版使用共享来源锁 `shared/manifests/windows-evo-sdk.json`，不在发布途中追踪 main。各 ABI 从锁定源码构建，校验签名、版本、内核及方案资源。
-- 正式发行包含 arm64-v8a 和 x86_64 APK；两个平台全部通过后才发布。失败保留草稿。发布说明和 `release-manifest.json` 分别记录各平台实际变更，避免无功能变更时提醒升级。
-- [构建产物与 CI](https://github.com/amzxyz/wanxiang-ime/actions)；[原生 SDK 说明](native/README.md)；[统一发行说明](../../README.md)。
-
-## 隐私与数据
-
-Rime 的本地输入方案与用户词典在设备上运行。更新检查、方案下载及用户启用的网络插件涉及联网；使用第三方服务时请查看对应服务的隐私规则。导出备份可能包含用户词典及配置，请妥善保管。
-
-## 常见问题
-
-- 正式版与 Debug 版包名不同，可共存。覆盖升级要求包名与签名一致。
-- 输入方案部署异常时，先备份用户目录并核对方案与引擎兼容性；可在 [Issues](https://github.com/amzxyz/wanxiang-ime/issues) 反馈。
-
-## 项目来源与许可
-
-源自 [SandyYuR/fcitx5-android（上游项目）](https://github.com/SandyYuR/fcitx5-android/tree/fx-rime-only) 的 fx-rime-only 分支，保留原有 Git 历史、版权声明及第三方许可证。感谢 SandyYuR、fxliang、Fcitx5 for Android、Rime 及所有贡献者。见 [LICENSE](LICENSE)。
+[返回项目主页](../../README.md)
