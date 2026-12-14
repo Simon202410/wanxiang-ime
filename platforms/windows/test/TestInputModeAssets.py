@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify both palettes, native ICO frames and visual glyph coverage."""
 import struct
+from math import ceil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,9 +25,22 @@ for suffix, color in palettes.items():
             assert 0 in alpha and 255 in alpha, (resource, w)
             assert all(tuple(pixels[j:j + 3]) == color
                        for j in range(0, len(pixels), 4) if pixels[j + 3]), (resource, w)
-            assert all(alpha[j] == 0 for j in (0, w - 1, w * (h - 1), w * h - 1)), (resource, w)
-            occupied_rows = {j // w for j, a in enumerate(alpha) if a >= 128}
-            assert len(occupied_rows) >= int(h * 0.81), (resource, w)
+            assert all(alpha[j] < 128 for j in (0, w - 1, w * (h - 1), w * h - 1)), (resource, w)
+            # Measure the glyph inside the common hollow frame.
+            inset = ceil(w * 0.10)
+            occupied_rows = {
+                y for y in range(inset, h - inset)
+                if any(alpha[y * w + x] >= 128
+                       for x in range(inset, w - inset))
+            }
+            assert int(w * 0.46) <= len(occupied_rows) <= ceil(w * 0.72), (resource, w)
+            for x, y in ((w // 2, 0), (w // 2, h - 1),
+                         (0, h // 2), (w - 1, h // 2)):
+                assert alpha[y * w + x] >= 192, (resource, w, "missing frame")
+            # Clear inner margin at all four sides.
+            for x, y in ((w // 2, inset - 1), (w // 2, h - inset),
+                         (inset - 1, h // 2), (w - inset, h // 2)):
+                assert alpha[y * w + x] < 128, (resource, w, "frame touches glyph")
             stride = ((w + 31) // 32) * 4
             mask_offset = offset + 40 + w * h * 4
             mask = data[mask_offset:mask_offset + stride * h]
@@ -43,7 +57,8 @@ for suffix, color in palettes.items():
             seen.add(w)
         assert seen == sizes, resource
 for w in sizes:
-    assert heights["en", w] >= heights["en_upper", w], (w, "lowercase glyph is smaller")
+    assert heights["en", w] < heights["en_upper", w], (w, "lowercase proportion")
+    assert heights["en", w] < heights["zh", w], (w, "lowercase proportion")
     assert len({icons[name, w] for name in ("zh", "en", "en_upper")}) == 3, w
 for project in ("WeaselTSF", "WeaselServer"):
     rc = (ROOT / project / (project + ".rc")).read_text(encoding="utf-16")
@@ -51,4 +66,4 @@ for project in ("WeaselTSF", "WeaselServer"):
         assert name + ".ico" in rc, (project, name)
     for icon_id in ("IDI_ZH_DARK", "IDI_EN_DARK", "IDI_EN_UPPER_DARK"):
         assert icon_id in rc, (project, icon_id)
-print("Verified 42 native-size frames, palette-only changes and lowercase visual size.")
+print("Verified 42 native-size frames, palette-only changes, hollow frames and balanced glyph sizes.")
