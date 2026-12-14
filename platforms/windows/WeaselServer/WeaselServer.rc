@@ -142,7 +142,7 @@ IDR_MENU_POPUP MENU
 BEGIN
     POPUP "WanxiangTray"
     BEGIN
-        MENUITEM "输入法设定 (&S)",                  ID_WEASELTRAY_SETTINGS
+        MENUITEM "输入法设置 (&S)",                  ID_WEASELTRAY_SETTINGS
         MENUITEM "用户词典管理 (&D)",                 ID_WEASELTRAY_DICT_MANAGEMENT
         MENUITEM "用户资料同步 (&N)",                 ID_WEASELTRAY_SYNC
         MENUITEM SEPARATOR

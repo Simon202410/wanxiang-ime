@@ -1,5 +1,6 @@
 #pragma once
 #include <msctf.h>
+#include <vector>
 #include <WeaselUI.h>
 
 class CLangBarItemButton : public ITfLangBarItemButton, public ITfSource {
@@ -53,6 +54,7 @@ class CLangBarItemButton : public ITfLangBarItemButton, public ITfSource {
   bool _dark_taskbar = false;
   HWND _theme_window = nullptr;
   std::wstring _theme_window_class;
+  std::vector<HBITMAP> _menu_icons;
   weasel::UIStyle& _style;
   std::wstring _current_schema_zhung_icon;
   std::wstring _current_schema_ascii_icon;

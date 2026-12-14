@@ -148,7 +148,7 @@ protected:
     void InstallIconPending();
     ATOM RegisterClass(HINSTANCE hInstance);
 
-    virtual void CustomizeMenu(HMENU) {}
+    virtual UINT TrackContextMenu(HMENU menu, HWND owner, POINT point);
 
 // Implementation
 protected:

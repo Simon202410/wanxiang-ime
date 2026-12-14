@@ -756,6 +756,11 @@ LRESULT CSystemTray::OnSettingChange(UINT uFlags, LPCTSTR lpszSection) {
 }
 #endif
 
+UINT CSystemTray::TrackContextMenu(HMENU menu, HWND owner, POINT point) {
+  return ::TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x,
+                            point.y, owner, nullptr);
+}
+
 LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
   // Return quickly if its not for this tray icon
   if (wParam != m_tnd.uID)
@@ -789,8 +794,6 @@ LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
     ::SetMenuDefaultItem(hSubMenu, m_DefaultMenuItemID, m_DefaultMenuItemByPos);
 #endif
 
-    CustomizeMenu(hSubMenu);
-
     // Display and track the popup menu
     POINT pos;
 #ifdef _WIN32_WCE
@@ -802,12 +805,13 @@ LRESULT CSystemTray::OnTrayNotification(WPARAM wParam, LPARAM lParam) {
 #endif
 
     ::SetForegroundWindow(m_tnd.hWnd);
-    ::TrackPopupMenu(hSubMenu, 0, pos.x, pos.y, 0, hTargetWnd, NULL);
+    const UINT command = TrackContextMenu(hSubMenu, hTargetWnd, pos);
 
     // BUGFIX: See "PRB: Menus for Notification Icons Don't Work Correctly"
     ::PostMessage(m_tnd.hWnd, WM_NULL, 0, 0);
 
     DestroyMenu(hMenu);
+    if (command) ::PostMessage(hTargetWnd, WM_COMMAND, command, 0);
   }
 #if defined(_WIN32_WCE)  //&& _WIN32_WCE < 211
   if (LOWORD(lParam) == WM_LBUTTONDBLCLK && bAltPressed)

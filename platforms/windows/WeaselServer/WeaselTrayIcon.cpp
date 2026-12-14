@@ -5,6 +5,7 @@
 // nasty
 #include <resource.h>
 #include <InputModeIcon.h>
+#include <WanxiangMenu.h>
 #include <WeaselUtility.h>
 
 // Select the icon's native small-size frame. Shared resource handles remain
@@ -23,7 +24,9 @@ WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
       m_schema_ascii_icon(),
       m_disabled(false) {}
 
-void WeaselTrayIcon::CustomizeMenu(HMENU hMenu) {}
+UINT WeaselTrayIcon::TrackContextMenu(HMENU menu, HWND owner, POINT point) {
+  return weasel::TrackWanxiangPopupMenu(menu, owner, point, IsSystemDarkMode());
+}
 
 BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {
   HMODULE hModule = GetModuleHandle(NULL);

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include <resource.h>
 #include <InputModeIcon.h>
+#include <WanxiangMenu.h>
 #include <thread>
 #include <shellapi.h>
 #include "WeaselTSF.h"
@@ -10,27 +11,52 @@
 
 static const DWORD LANGBARITEMSINK_COOKIE = 0x42424242;
 
-static void HMENU2ITfMenu(HMENU hMenu, ITfMenu* pTfMenu) {
-  /* NOTE: Only limited functions are supported */
-  int N = GetMenuItemCount(hMenu);
-  for (int i = 0; i < N; i++) {
-    MENUITEMINFO mii;
-    mii.cbSize = sizeof(MENUITEMINFO);
-    mii.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING;
-    mii.dwTypeData = NULL;
-    if (GetMenuItemInfo(hMenu, i, TRUE, &mii)) {
-      UINT id = mii.wID;
-      if (mii.fType == MFT_SEPARATOR)
-        pTfMenu->AddMenuItem(id, TF_LBMENUF_SEPARATOR, NULL, NULL, NULL, 0,
-                             NULL);
-      else if (mii.fType == MFT_STRING) {
-        mii.dwTypeData = (LPWSTR)malloc(sizeof(WCHAR) * (mii.cch + 1));
-        mii.cch++;
-        if (GetMenuItemInfo(hMenu, i, TRUE, &mii))
-          pTfMenu->AddMenuItem(id, 0, NULL, NULL, mii.dwTypeData, mii.cch,
-                               NULL);
-        free(mii.dwTypeData);
-      }
+static HMENU LoadLanguageBarMenu() {
+  const LANGID langid = get_language_id();
+  const UINT resource = langid == TEXTSERVICE_LANGID_HANS ? IDR_MENU_POPUP_HANS :
+                        langid == TEXTSERVICE_LANGID_HANT ? IDR_MENU_POPUP_HANT :
+                        IDR_MENU_POPUP;
+  return LoadMenuW(g_hInst, MAKEINTRESOURCEW(resource));
+}
+
+// The shell can also ask TSF to build an ITfMenu. It owns that menu's
+// presentation and outer frame; supply the same glyphs using its bitmap API.
+static void HMENU2ITfMenu(HMENU menu, ITfMenu* target,
+                          std::vector<HBITMAP>& retained_icons) {
+  const auto palette = weasel::NativeMenuPalette(IsSystemDarkMode());
+  POINT point{};
+  GetCursorPos(&point);
+  const int size = (std::min)(128, MulDiv(16, weasel::MenuDpi(point), 96));
+  const int count = GetMenuItemCount(menu);
+  for (int i = 0; i < count; ++i) {
+    MENUITEMINFOW info{sizeof(info)};
+    info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE;
+    if (!GetMenuItemInfoW(menu, i, TRUE, &info)) continue;
+    if (info.fType & MFT_SEPARATOR) {
+      target->AddMenuItem(info.wID, TF_LBMENUF_SEPARATOR, nullptr, nullptr,
+                          nullptr, 0, nullptr);
+      continue;
+    }
+    auto label = weasel::ReadMenuLabel(menu, i);
+    DWORD flags = 0;
+    if (info.fState & (MFS_DISABLED | MFS_GRAYED)) flags |= TF_LBMENUF_GRAYED;
+    if (info.fState & MFS_CHECKED) flags |= TF_LBMENUF_CHECKED;
+    HBITMAP mask = nullptr;
+    HBITMAP icon = weasel::CreateMenuIcon(info.wID, size,
+        flags & TF_LBMENUF_GRAYED ? palette.muted : palette.icon, &mask);
+    const HRESULT result = target->AddMenuItem(info.wID, flags, icon, mask,
+        label.c_str(), static_cast<ULONG>(label.size()), nullptr);
+    // Keep input bitmaps alive for the system-owned menu, including an
+    // in-process ITfMenu. Free the previous batch on the next InitMenu.
+    if (SUCCEEDED(result) && icon) {
+      retained_icons.push_back(icon);
+      if (mask) retained_icons.push_back(mask);
+    } else {
+      if (icon) DeleteObject(icon);
+      if (mask) DeleteObject(mask);
+      if (FAILED(result))
+        target->AddMenuItem(info.wID, flags, nullptr, nullptr, label.c_str(),
+                            static_cast<ULONG>(label.size()), nullptr);
     }
   }
 }
@@ -67,6 +93,7 @@ CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
 
 CLangBarItemButton::~CLangBarItemButton() {
   StopThemeWatch();
+  for (auto bitmap : _menu_icons) DeleteObject(bitmap);
   DllRelease();
 }
 
@@ -239,30 +266,36 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
     /* Open menu */
     HWND hwnd = _pTextService->_GetFocusedContextWindow();
     if (hwnd != NULL) {
-      LANGID langid = get_language_id();
-      HMENU menu;
-      if (langid == TEXTSERVICE_LANGID_HANS) {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANS));
-      } else if (langid == TEXTSERVICE_LANGID_HANT) {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP_HANT));
-      } else {
-        menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
-      }
+      HMENU menu = LoadLanguageBarMenu();
+      if (!menu) return S_OK;
       HMENU popupMenu = GetSubMenu(menu, 0);
-      UINT wID = TrackPopupMenuEx(
-          popupMenu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_HORPOSANIMATION, pt.x,
-          pt.y, hwnd, NULL);
+      const UINT wID = weasel::TrackWanxiangPopupMenu(
+          popupMenu, hwnd, pt, IsSystemDarkMode(), TPM_HORPOSANIMATION | TPM_NONOTIFY);
       DestroyMenu(menu);
-      _pTextService->_HandleLangBarMenuSelect(wID);
+      if (wID) _pTextService->_HandleLangBarMenuSelect(wID);
     }
   }
   return S_OK;
 }
 
 STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
-  HMENU menu = LoadMenuW(g_hInst, MAKEINTRESOURCE(IDR_MENU_POPUP));
+  if (!pMenu) return E_INVALIDARG;
+  HMENU menu = LoadLanguageBarMenu();
+  if (!menu) return E_FAIL;
+  for (auto bitmap : _menu_icons) DeleteObject(bitmap);
+  _menu_icons.clear();
   HMENU popupMenu = GetSubMenu(menu, 0);
-  HMENU2ITfMenu(popupMenu, pMenu);
+  if (!popupMenu) {
+    DestroyMenu(menu);
+    return E_FAIL;
+  }
+  try {
+    _menu_icons.reserve(static_cast<size_t>((std::max)(0, GetMenuItemCount(popupMenu))) * 2);
+    HMENU2ITfMenu(popupMenu, pMenu, _menu_icons);
+  } catch (...) {
+    DestroyMenu(menu);
+    return E_OUTOFMEMORY;
+  }
   DestroyMenu(menu);
   return S_OK;
 }

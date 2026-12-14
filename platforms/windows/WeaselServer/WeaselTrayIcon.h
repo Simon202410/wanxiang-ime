@@ -78,7 +78,7 @@ class WeaselTrayIcon : public CSystemTray {
   void ApplyRefresh(bool check_theme = false);
 
  protected:
-  virtual void CustomizeMenu(HMENU hMenu);
+  UINT TrackContextMenu(HMENU menu, HWND owner, POINT point) override;
 
   void Refresh(const WeaselTrayIconState& state, bool force_icon = false);
 
