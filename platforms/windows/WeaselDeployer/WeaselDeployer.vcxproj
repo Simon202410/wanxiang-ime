@@ -191,6 +191,7 @@
   <ItemGroup>
     <ClInclude Include="Configurator.h" />
     <ClInclude Include="SettingsCenter.h" />
+    <ClInclude Include="SettingsIcons.h" />
     <ClInclude Include="ResourceImports.h" />
     <ClInclude Include="FontSettingDialog.h" />
     <ClInclude Include="Resource.h" />

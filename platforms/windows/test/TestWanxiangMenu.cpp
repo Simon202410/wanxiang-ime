@@ -1,4 +1,5 @@
 #include <WanxiangMenu.h>
+#include "../WeaselDeployer/SettingsIcons.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -47,6 +48,40 @@ int main() {
       DeleteObject(mask);
       DeleteObject(icon);
     }
+  }
+  // Settings glyphs must paint at every native/high-DPI size. They use
+  // no fonts or emoji, and leave the surrounding surface untouched.
+  using settings_icons::Glyph;
+  for (int size : {16, 19, 24, 32, 40}) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    assert(bitmap && bits);
+    HDC dc = CreateCompatibleDC(nullptr);
+    assert(dc);
+    auto previous = SelectObject(dc, bitmap);
+    auto* pixels = static_cast<std::uint32_t*>(bits);
+    for (int i = static_cast<int>(Glyph::Palette); i <= static_cast<int>(Glyph::External); ++i) {
+      std::fill_n(pixels, size * size, 0x00ffffffu);
+      settings_icons::Draw(dc, static_cast<Glyph>(i), 0, 0, size, green);
+      GdiFlush();
+      bool background = false, stroke = false;
+      for (int j = 0; j < size * size; ++j) {
+        const auto p = pixels[j] & 0x00ffffffu;
+        background |= p == 0x00ffffffu;
+        stroke |= p != 0x00ffffffu;
+      }
+      assert(background && stroke);
+    }
+    SelectObject(dc, previous);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
   }
   assert(!weasel::CreateMenuIcon(99999, 20, green));
   assert(!weasel::CreateMenuIcon(ID_WEASELTRAY_SETTINGS, 0, green));

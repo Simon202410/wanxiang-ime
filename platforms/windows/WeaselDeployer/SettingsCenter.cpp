@@ -2,6 +2,7 @@
 #include "SettingsCenter.h"
 #include "Configurator.h"
 #include "ResourceImports.h"
+#include "SettingsIcons.h"
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
 #include <WeaselConstants.h>
@@ -38,6 +39,7 @@
 
 namespace {
 namespace fs = std::filesystem;
+using Glyph = settings_icons::Glyph;
 
 // The chrome palette is independent of the candidate-window theme preview.
 struct SettingsPalette {
@@ -103,8 +105,8 @@ constexpr UINT kModelPhaseChanged = WM_APP + 56;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
 enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
-enum class DictionaryView { Home, Resources, UserWords, Library };
-enum class ButtonKind { Normal, Primary, Navigation, ThemeCard, Preview, Disclosure };
+enum class DictionaryView { Resources, UserWords, Library };
+enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, Preview, Disclosure };
 enum class StatusKind { Info, Busy, Success, Error };
 enum class ModelPhase { Idle, Downloading, Cancelling, Installing };
 enum class ModelResult { Success, Cancelled, Network, Http, Length, Space, File, Format, Install };
@@ -530,7 +532,27 @@ struct ButtonInfo {
   ButtonKind kind;
   Page page = Page::Theme;
   size_t theme = 0;
+  Glyph icon = Glyph::None;
 };
+
+struct PageIcon {
+  Glyph glyph;
+  int x, y, size;
+};
+
+Glyph PageGlyph(Page page) {
+  switch (page) {
+    case Page::Theme: return Glyph::Palette;
+    case Page::Prepare:
+    case Page::Schemas: return Glyph::Keyboard;
+    case Page::Dictionaries: return Glyph::Book;
+    case Page::Deploy: return Glyph::Package;
+    case Page::WanxiangUpdate: return Glyph::Download;
+    case Page::Data: return Glyph::Folder;
+    case Page::About: return Glyph::Info;
+  }
+  return Glyph::None;
+}
 
 class SettingsCenter {
  public:
@@ -562,8 +584,14 @@ class SettingsCenter {
       LoadThemes();
       RefreshRuntime();
     }
+    DWORD expanded = 0, expanded_size = sizeof(expanded);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
+                     L"SettingsDictionaryExpanded", RRF_RT_REG_DWORD, nullptr,
+                     &expanded, &expanded_size) == ERROR_SUCCESS)
+      dictionary_expanded_ = expanded != 0;
     page_ = wizard_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
     if (page_ == Page::Dictionaries) {
+      SetDictionaryExpanded(true);
       dictionary_view_ = DictionaryView::UserWords;
       LoadDictionaries();
     }
@@ -733,7 +761,7 @@ class SettingsCenter {
 
   int Px(int logical) const { return MulDiv(logical, dpi_, 96); }
   int Logical(int pixels) const { return MulDiv(pixels, 96, dpi_); }
-  static constexpr int kNav = 166, kHeader = 58, kFooter = 66, kMargin = 24;
+  static constexpr int kNav = 186, kHeader = 58, kFooter = 66, kMargin = 24;
   const std::array<Page, 6> nav_pages_ = {
       Page::Theme, Page::Schemas, Page::Dictionaries, Page::WanxiangUpdate, Page::Data, Page::About};
   const std::array<const wchar_t*, 6> nav_titles_ = {
@@ -765,6 +793,8 @@ class SettingsCenter {
     }
     for (HWND child : nav_)
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+    for (HWND child : dictionary_nav_)
+      if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (HWND child : {sync_, deploy_, primary_, back_, cancel_})
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (HFONT old : {old_font, old_small, old_title, old_section})
@@ -781,11 +811,12 @@ class SettingsCenter {
     return child;
   }
   HWND Button(HWND parent, const std::wstring& text, ButtonKind kind,
-              std::function<void()> action, Page page = Page::Theme, size_t theme = 0) {
+              std::function<void()> action, Page page = Page::Theme, size_t theme = 0,
+              Glyph icon = Glyph::None) {
     HWND child = Control(parent, L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW);
     if (!child) return nullptr;
     SetWindowSubclass(child, ButtonVisualProc, 1, reinterpret_cast<DWORD_PTR>(this));
-    buttons_[child] = {kind, page, theme};
+    buttons_[child] = {kind, page, theme, icon};
     actions_[child] = [action = std::move(action)](WORD code, HWND) {
       if (code == BN_CLICKED) action();
     };
@@ -850,6 +881,14 @@ class SettingsCenter {
     if (tip) SetTip(child, text);
   }
 
+  void IconLabel(Glyph icon, const std::wstring& text, int x, int y, int width,
+                 int height, bool title = false, bool section = true) {
+    const int size = title ? 22 : 18;
+    page_icons_.push_back({icon, x, y + (title ? 4 : 3), size});
+    Label(text, x + size + 8, y, (std::max)(1, width - size - 8), height,
+          title, false, section);
+  }
+
   void CopyText(const std::wstring& text) {
     bool ok = false;
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
@@ -893,6 +932,11 @@ class SettingsCenter {
       RECT r = pixels(rule);
       r.bottom = (std::max)(r.bottom, r.top + 1);
       if (r.bottom > 0 && r.top < rect.bottom) Fill(dc, r, palette_.border);
+    }
+    for (const auto& icon : page_icons_) {
+      const int y = Px(icon.y - scroll_);
+      if (y + Px(icon.size) > 0 && y < rect.bottom)
+        settings_icons::Draw(dc, icon.glyph, Px(icon.x), y, Px(icon.size), palette_.accent);
     }
   }
 
@@ -995,6 +1039,15 @@ class SettingsCenter {
       SetTip(child, text);
     return child;
   }
+  HWND IconButton(Glyph icon, const std::wstring& text, int x, int y, int w, int h,
+                  std::function<void()> action, ButtonKind kind = ButtonKind::Normal) {
+    HWND child = Button(page_hwnd_, text, kind, std::move(action), Page::Theme, 0, icon);
+    Add(child, x, y, w, h);
+    if (TextClipped(text, font_, (std::max)(1, w - 34), h, false))
+      SetTip(child, text);
+    return child;
+  }
+
   HWND Checkbox(const std::wstring& title, int x, int y, int w, bool selected,
                 bool enabled, std::function<void(bool)> change) {
     HWND child = Control(page_hwnd_, L"BUTTON", title,
@@ -1044,14 +1097,10 @@ class SettingsCenter {
 
     const int cx = rect.right - Px(16);
     const int cy = (rect.top + rect.bottom) / 2;
-    const int d = dropped ? -1 : 1;
-    HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(1)), disabled ? palette_.muted : palette_.accent);
-    auto old = SelectObject(dc, pen);
-    MoveToEx(dc, cx - Px(4), cy - d * Px(2), nullptr);
-    LineTo(dc, cx, cy + d * Px(2));
-    LineTo(dc, cx + Px(4), cy - d * Px(2));
-    SelectObject(dc, old);
-    DeleteObject(pen);
+    const int size = Px(16);
+    settings_icons::Draw(dc, dropped ? Glyph::ChevronUp : Glyph::ChevronDown,
+                         cx - size / 2, cy - size / 2, size,
+                         disabled ? palette_.muted : palette_.accent);
 
     if (!disabled && GetFocus() == combo && !dropped &&
         !(SendMessageW(combo, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
@@ -1170,22 +1219,37 @@ class SettingsCenter {
     for (size_t i = 0; i < nav_.size(); ++i) {
       Page target = nav_pages_[i];
       nav_[i] = Button(hwnd_, nav_titles_[i], ButtonKind::Navigation,
-                       [this, target] { Navigate(target); }, target);
+                       [this, target] {
+                         if (target == Page::Dictionaries) ToggleDictionaryMenu();
+                         else Navigate(target);
+                       }, target);
+      // Create the children directly after their parent in native tab order.
+      if (target == Page::Dictionaries) {
+        dictionary_nav_[0] = Button(hwnd_, L"词库导入", ButtonKind::NavigationChild,
+            [this] { OpenDictionaryView(DictionaryView::Resources); },
+            Page::Dictionaries, 0, Glyph::PackagePlus);
+        dictionary_nav_[1] = Button(hwnd_, L"用户词管理", ButtonKind::NavigationChild,
+            [this] { OpenDictionaryView(DictionaryView::UserWords); },
+            Page::Dictionaries, 0, Glyph::Database);
+      }
     }
-    sync_ = Button(hwnd_, L"同步", ButtonKind::Normal, [this] { Sync(); });
+    sync_ = Button(hwnd_, L"同步", ButtonKind::Normal, [this] { Sync(); },
+                   Page::Theme, 0, Glyph::Refresh);
     deploy_ = Button(hwnd_, L"部署", ButtonKind::Primary, [this] {
       if (page_ == Page::Schemas)
         SaveRuntime([this] { StartDeploy(Page::Schemas, SchemaDirty()); });
       else if (DiscardChanges())
         StartDeploy(page_, false);
-    });
-    primary_ = Button(hwnd_, L"应用", ButtonKind::Primary, [this] { Primary(); });
-    cancel_ = Button(hwnd_, L"取消下载", ButtonKind::Normal, [this] { RequestModelCancel(); });
+    }, Page::Theme, 0, Glyph::Package);
+    primary_ = Button(hwnd_, L"应用", ButtonKind::Primary, [this] { Primary(); },
+                      Page::Theme, 0, Glyph::Check);
+    cancel_ = Button(hwnd_, L"取消下载", ButtonKind::Normal, [this] { RequestModelCancel(); },
+                     Page::Theme, 0, Glyph::Close);
     back_ = Button(hwnd_, L"上一步", ButtonKind::Normal, [this] {
       if (!wizard_ || busy_ || !DiscardChanges()) return;
       if (page_ == Page::Schemas) ChangePage(Page::Theme);
       else if (page_ == Page::Theme) ChangePage(Page::Prepare);
-    });
+    }, Page::Theme, 0, Glyph::ArrowLeft);
     Layout();
   }
 
@@ -1194,9 +1258,6 @@ class SettingsCenter {
     RECT area;
     GetClientRect(hwnd_, &area);
     const int w = Logical(area.right), h = Logical(area.bottom);
-    const int nav_step = (std::clamp)((h - kHeader - kFooter - 18) / static_cast<int>(nav_.size()), 28, 48);
-    for (size_t i = 0; i < nav_.size(); ++i)
-      Place(nav_[i], 12, kHeader + 9 + static_cast<int>(i) * nav_step, kNav - 24, nav_step - 4);
     Place(page_hwnd_, kNav, kHeader, w - kNav, (std::max)(1, h - kHeader - kFooter));
     Place(deploy_, w - 216, h - 49, 82, 34);
     Place(sync_, w - 306, h - 49, 82, 34);
@@ -1260,6 +1321,7 @@ class SettingsCenter {
     card_controls_.clear();
     cards_.clear();
     rules_.clear();
+    page_icons_.clear();
     in_card_ = false;
     hot_ = nullptr;
     progress_ = nullptr;
@@ -1319,11 +1381,38 @@ class SettingsCenter {
   }
 
   void Heading(const std::wstring& heading, const std::wstring& subtitle, int width, int& y) {
-    Label(heading, kMargin, y, width, 32, true);
+    const Glyph icon = page_ == Page::Dictionaries
+        ? dictionary_view_ == DictionaryView::UserWords ? Glyph::Database :
+          dictionary_view_ == DictionaryView::Library ? Glyph::Layers : Glyph::PackagePlus
+        : PageGlyph(page_);
+    IconLabel(icon, heading, kMargin, y, width, 32, true);
     y += 38;
     if (!subtitle.empty()) {
       Label(subtitle, kMargin, y, width, 36, false, true);
       y += 44;
+    }
+  }
+
+  void LayoutNavigation(int height) {
+    const bool expanded = !wizard_ && dictionary_expanded_;
+    // Reserve room for eight normal rows, even when collapsed; expanding
+    // the group never changes row heights or truncates the final entries.
+    const int count = wizard_ ? 4 : 8;
+    const int step = (std::clamp)((height - kHeader - kFooter - 18) / count, 24, 44);
+    int y = kHeader + 9;
+    dictionary_branch_ = {};
+    for (size_t i = 0; i < nav_.size(); ++i) {
+      if (wizard_ && i >= 4) break;
+      Place(nav_[i], 12, y, kNav - 24, step - 4);
+      y += step;
+      if (i == 2 && expanded) {
+        // The green branch is painted on the sidebar, not inside buttons.
+        dictionary_branch_ = RECT{25, y + 2, 26, y + step * 2 - 6};
+        for (HWND child : dictionary_nav_) {
+          Place(child, 34, y, kNav - 46, step - 4);
+          y += step;
+        }
+      }
     }
   }
 
@@ -1352,6 +1441,13 @@ class SettingsCenter {
       EnableWindow(nav_[i], !busy_ && ready_ && !wizard_);
       InvalidateRect(nav_[i], nullptr, TRUE);
     }
+    const bool show_children = !wizard_ && dictionary_expanded_;
+    for (HWND child : dictionary_nav_) {
+      ShowWindow(child, show_children ? SW_SHOW : SW_HIDE);
+      EnableWindow(child, show_children && !busy_ && ready_);
+      InvalidateRect(child, nullptr, TRUE);
+    }
+    LayoutNavigation(h);
     const bool normal = ready_ && !wizard_ && page_ != Page::Deploy;
     ShowWindow(sync_, normal ? SW_SHOW : SW_HIDE);
     ShowWindow(deploy_, normal ? SW_SHOW : SW_HIDE);
@@ -1375,6 +1471,11 @@ class SettingsCenter {
       enabled = enabled && CurrentDirty() &&
                 (page_ != Page::Schemas || !selected_.empty());
     }
+    auto& primary_info = buttons_[primary_];
+    primary_info.icon = page_ == Page::Deploy ? (busy_ ? Glyph::None : Glyph::Refresh) :
+        page_ == Page::Prepare && DeploymentRequired() ? Glyph::Package :
+        wizard_ && page_ != Page::Schemas ? Glyph::ArrowRight :
+        wizard_ && page_ == Page::Schemas && SchemaDirty() ? Glyph::Package : Glyph::Check;
     SetWindowTextW(primary_, primary.c_str());
     const bool show_primary = wizard_ || page_ == Page::Prepare ||
                               page_ == Page::Deploy ||
@@ -1397,8 +1498,23 @@ class SettingsCenter {
     InvalidateRect(hwnd_, nullptr, TRUE);
   }
 
-  void ChangePage(Page page) {
-    if (page_ != Page::Deploy) scroll_positions_[page_] = scroll_;
+  void RememberPageScroll() {
+    if (page_ == Page::Deploy) return;
+    scroll_positions_[page_] = scroll_;
+    if (page_ == Page::Dictionaries)
+      dictionary_scroll_[dictionary_view_] = scroll_;
+  }
+
+  void SetDictionaryExpanded(bool expanded) {
+    if (dictionary_expanded_ == expanded) return;
+    dictionary_expanded_ = expanded;
+    const DWORD value = expanded ? 1 : 0;
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
+                    L"SettingsDictionaryExpanded", REG_DWORD, &value, sizeof(value));
+  }
+
+  void ChangePage(Page page, std::optional<DictionaryView> dictionary = std::nullopt) {
+    RememberPageScroll();
     if (wizard_ && page == Page::Schemas && page_ != Page::Schemas) {
       // Expose the selected schemas' real runtime controls without requiring
       // a new user to discover the disclosure arrows first.
@@ -1411,11 +1527,18 @@ class SettingsCenter {
     page_ = page;
     scroll_ = page == Page::Deploy ? 0 : scroll_positions_[page];
     if (page == Page::Dictionaries) {
-      dictionary_view_ = DictionaryView::Home;
-      attach_target_.reset();
-      resource_loaded_ = false;
+      if (dictionary) {
+        dictionary_view_ = *dictionary;
+        SetDictionaryExpanded(true);
+      }
+      if (dictionary_view_ != DictionaryView::Library) attach_target_.reset();
+      if (dictionary_view_ == DictionaryView::UserWords) LoadDictionaries();
+      scroll_ = dictionary_scroll_[dictionary_view_];
     }
     BuildPage();
+    if (page == Page::Dictionaries && dictionary_view_ != DictionaryView::UserWords &&
+        !resource_loaded_ && !busy_)
+      ReloadResourceCatalog(false);
   }
 
   void Navigate(Page page) {
@@ -1543,15 +1666,15 @@ class SettingsCenter {
     int x = kMargin;
     const bool builtin = std::any_of(schemas_.begin(), schemas_.end(),
                                      [](const auto& s) { return s.id == "wanxiang"; });
-    auto default_button = PageButton(L"使用内置万象", x, y, 142, 34, [this] {
+    auto default_button = IconButton(Glyph::Package, L"使用内置万象", x, y, 142, 34, [this] {
       selected_ = {"wanxiang"};
       BuildPage();
     });
     EnableWindow(default_button, builtin);
-    PageButton(L"导入方案文件夹", x + 152, y, 148, 34, [this] { Import(); });
+    IconButton(Glyph::FolderOpen, L"导入方案文件夹", x + 152, y, 148, 34, [this] { Import(); });
     const bool compact = width < 404;
     if (compact) y += 44;
-    PageButton(L"刷新列表", compact ? x : x + 310, y, 94, 34, [this] {
+    IconButton(Glyph::Refresh, L"刷新列表", compact ? x : x + 310, y, 94, 34, [this] {
       auto previous = selected_;
       LoadSchemas();
       selected_.clear();
@@ -1595,7 +1718,7 @@ class SettingsCenter {
       if (checked && !selected_.empty() && selected_.front() == schema.id) {
         Label(L"首选方案", status_right - 84, y + 6, 84, 24, false, true, true);
       } else if (checked) {
-        PageButton(L"设为首选", status_right - 90, y, 90, 30, [this, id = schema.id] {
+        IconButton(Glyph::Star, L"设为首选", status_right - 100, y, 100, 30, [this, id = schema.id] {
           selected_.erase(std::remove(selected_.begin(), selected_.end(), id), selected_.end());
           selected_.insert(selected_.begin(), id);
           BuildPage();
@@ -1698,10 +1821,10 @@ class SettingsCenter {
         }
         Rime()->free_deployment_result(&result);
       }
-      PageButton(L"返回方案选择", kMargin, y, 138, 34, [this] {
+      IconButton(Glyph::ArrowLeft, L"返回方案选择", kMargin, y, 138, 34, [this] {
         ChangePage(wizard_ ? Page::Prepare : ready_ ? Page::Schemas : Page::Prepare);
       });
-      PageButton(L"查看日志", kMargin + 148, y, 100, 34, [] {
+      IconButton(Glyph::File, L"查看日志", kMargin + 148, y, 100, 34, [] {
         ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
       });
       y += 50;
@@ -1716,7 +1839,7 @@ class SettingsCenter {
     const auto selection = selected_;
     const HWND hwnd = hwnd_;
     stage_ = DeploymentStage::Preparing;
-    if (page_ != Page::Deploy) scroll_positions_[page_] = scroll_;
+    RememberPageScroll();
     page_ = Page::Deploy;
     scroll_ = 0;
     RunJob(L"正在部署…", [this, hwnd, selection, save_selection] {
@@ -1781,15 +1904,15 @@ class SettingsCenter {
             wizard_ ? L"选择喜欢的浅色或深色主题，保留默认配色也可以。点击下一步设置输入方式。"
                     : L"直接选择配色，预览候选窗口。需要更细的调整时进入编辑模式。",
             width, y);
-    auto light = PageButton(dark_theme_ ? L"浅色主题" : L"✓ 浅色主题",
+    auto light = IconButton(Glyph::Sun, dark_theme_ ? L"浅色主题" : L"✓ 浅色主题",
         kMargin, y, 116, 34, [this] { dark_theme_ = false; BuildPage(); },
         dark_theme_ ? ButtonKind::Normal : ButtonKind::Primary);
-    auto dark = PageButton(dark_theme_ ? L"✓ 深色主题" : L"深色主题",
+    auto dark = IconButton(Glyph::Moon, dark_theme_ ? L"✓ 深色主题" : L"深色主题",
         kMargin + 126, y, 116, 34, [this] { dark_theme_ = true; BuildPage(); },
         dark_theme_ ? ButtonKind::Primary : ButtonKind::Normal);
     (void)light; (void)dark;
     if (width < 372) y += 44;
-    PageButton(L"编辑主题…", kMargin + width - 118, y, 118, 34,
+    IconButton(Glyph::Edit, L"编辑主题…", kMargin + width - 118, y, 118, 34,
                [this] { SaveThemes([this] { OpenThemeEditor(); }); });
     y += 48;
     if (themes_.empty()) {
@@ -1962,7 +2085,7 @@ class SettingsCenter {
     if (!data.loaded) {
       Label(L"无法读取方案运行时设置。请重新部署或重试。", x, y, width, 36);
       y += 42;
-      PageButton(L"重试读取", x, y, 110, 34, [this, schema] {
+      IconButton(Glyph::Refresh, L"重试读取", x, y, 110, 34, [this, schema] {
         runtime_.erase(schema);
         BuildPage();
       });
@@ -2148,6 +2271,15 @@ class SettingsCenter {
   using ResourceAction = resource_imports::Action;
   using ResourceRequest = resource_imports::Request;
 
+  static Glyph ResourceGlyph(ResourceKind kind) {
+    switch (kind) {
+      case ResourceKind::Dictionary: return Glyph::Book;
+      case ResourceKind::Rewrite: return Glyph::Rewrite;
+      case ResourceKind::Auxiliary: return Glyph::Sliders;
+    }
+    return Glyph::Layers;
+  }
+
   static const wchar_t* ResourceKindLabel(ResourceKind kind) {
     switch (kind) {
       case ResourceKind::Dictionary: return L"词库";
@@ -2157,53 +2289,36 @@ class SettingsCenter {
     return L"资源";
   }
 
-  void OpenDictionaryView(DictionaryView view) {
-    if (busy_) return;
-    dictionary_view_ = view;
-    scroll_ = 0;
-    if (view != DictionaryView::Library) attach_target_.reset();
-    if (view == DictionaryView::UserWords) LoadDictionaries();
-    BuildPage();
-    if ((view == DictionaryView::Resources || view == DictionaryView::Library) &&
-        !resource_loaded_)
-      ReloadResourceCatalog(false);
+  void ToggleDictionaryMenu() {
+    if (busy_ || wizard_ || !ready_) return;
+    if (page_ != Page::Dictionaries) {
+      OpenDictionaryView(DictionaryView::Resources);
+      return;
+    }
+    // Collapsing the group leaves the active content page alone.
+    SetDictionaryExpanded(!dictionary_expanded_);
+    UpdateChrome();
   }
 
-  void DictionaryBack(const std::wstring& label, int width, int& y) {
-    PageButton(L"‹ 返回", kMargin, y, 80, 30, [this] {
-      OpenDictionaryView(dictionary_view_ == DictionaryView::Library
-                             ? DictionaryView::Resources : DictionaryView::Home);
-    });
-    Label(L"词库管理  /  " + label, kMargin + 92, y + 5, width - 92, 27, false, true);
-    y += 42;
+  void OpenDictionaryView(DictionaryView view) {
+    if (busy_ || wizard_ || !ready_) return;
+    if (page_ != Page::Dictionaries && !DiscardChanges()) return;
+    if (page_ == Page::Dictionaries && dictionary_view_ == view &&
+        (view == DictionaryView::UserWords ||
+         (view == DictionaryView::Resources && resource_loaded_))) {
+      SetDictionaryExpanded(true);
+      UpdateChrome();
+      return;
+    }
+    ChangePage(Page::Dictionaries, view);
   }
 
   void BuildDictionaries(int width, int& y) {
     switch (dictionary_view_) {
-      case DictionaryView::Resources: BuildResourceImports(width, y); return;
-      case DictionaryView::UserWords: BuildUserWords(width, y); return;
-      case DictionaryView::Library: BuildResourceLibrary(width, y); return;
-      case DictionaryView::Home: break;
+      case DictionaryView::Resources: BuildResourceImports(width, y); break;
+      case DictionaryView::UserWords: BuildUserWords(width, y); break;
+      case DictionaryView::Library: BuildResourceLibrary(width, y); break;
     }
-    Heading(L"词库管理", L"导入方案构建资源，或管理输入法学习记录。两者独立保存。", width, y);
-    auto card = [&](const std::wstring& title, const std::wstring& description,
-                    DictionaryView target) {
-      const int top = y;
-      in_card_ = true;
-      y += 12;
-      PageButton(title, kMargin + 12, y, width - 24, 38,
-                 [this, target] { OpenDictionaryView(target); });
-      y += 44;
-      Label(description, kMargin + 20, y, width - 40, 48, false, true);
-      y += 55;
-      in_card_ = false;
-      cards_.push_back({kMargin, top, kMargin + width, y});
-      y += 12;
-    };
-    card(L"词库导入", L"按方案管理词库、Rewrite 滤镜与辅助码，导入、挂载及启用已有资源。",
-         DictionaryView::Resources);
-    card(L"用户词管理", L"管理自动学习和手动调频产生的用户词典，备份、恢复、导入和导出。",
-         DictionaryView::UserWords);
   }
 
   void ReloadResourceCatalog(bool refresh) {
@@ -2291,12 +2406,11 @@ class SettingsCenter {
   }
 
   void BuildResourceImports(int width, int& y) {
-    DictionaryBack(L"词库导入", width, y);
     Heading(L"词库导入", L"从已部署的 EVO 构建声明中选择资源。导入文件保存在资源库，不修改原方案。",
             width, y);
-    PageButton(L"刷新构建资源", kMargin, y, 128, 34,
+    IconButton(Glyph::Refresh, L"刷新构建资源", kMargin, y, 128, 34,
                [this] { ReloadResourceCatalog(true); });
-    PageButton(L"资源库", kMargin + 138, y, 98, 34,
+    IconButton(Glyph::Layers, L"资源库", kMargin + 138, y, 98, 34,
                [this] { attach_target_.reset(); OpenDictionaryView(DictionaryView::Library); });
     y += 46;
     if (!resource_loaded_) {
@@ -2327,7 +2441,7 @@ class SettingsCenter {
       if (s.id == resource_scheme_) index = static_cast<int>(i);
     }
     resource_scheme_ = resources_.schemes[index].id;
-    Label(L"输入方案", kMargin, y, width, 26, false, false, true);
+    IconLabel(Glyph::Keyboard, L"输入方案", kMargin, y, width, 26);
     y += 30;
     Combo(labels, index, kMargin, y, (std::min)(width, 390), true, [this](int selected) {
       if (selected < 0 || static_cast<size_t>(selected) >= resources_.schemes.size()) return;
@@ -2351,20 +2465,36 @@ class SettingsCenter {
       for (const auto& resource : scheme.resources) {
         if (resource.kind != kind) continue;
         if (first) {
-          Label(ResourceKindLabel(kind), kMargin, y, width, 28, false, false, true);
+          IconLabel(ResourceGlyph(kind), ResourceKindLabel(kind), kMargin, y, width, 28);
           y += 34;
           first = false;
         }
         const int top = y, x = kMargin + 12, inner = width - 24;
         in_card_ = true;
         y += 12;
-        Label(u8tow(resource.label), x, y, inner, 28, false, false, true);
+        const bool inline_actions = resource.importable && inner >= 500;
+        const int title_width = inline_actions ? inner - 254 : inner;
+        const int title_y = y;
+        IconLabel(ResourceGlyph(kind), u8tow(resource.label), x, y, title_width, 28);
         y += 30;
         auto owners = ResourceOwners(kind, resource.symbol);
         std::wstring description = u8tow(resource.symbol);
         if (owners > 1) description += L"  ·  " + std::to_wstring(owners) + L" 个方案共享";
-        Label(description, x, y, inner, 26, false, true);
-        y += 32;
+        Label(description, x + 26, y, title_width - 26, 26, false, true);
+        y += 28;
+        if (resource.importable) {
+          const int action_x = inline_actions ? x + inner - 244 : x;
+          const int action_y = inline_actions ? title_y + 9 : y;
+          IconButton(Glyph::FileIn, L"导入文件", action_x, action_y, 104, 32,
+                     [this, id = scheme.id, resource] { ImportResource(id, resource); });
+          IconButton(Glyph::Link, L"挂载已有资源", action_x + 114, action_y, 130, 32,
+                     [this, id = scheme.id, resource] {
+                       attach_target_ = ResourceRequest{ResourceAction::Attach, resource.kind,
+                                                        id, resource.symbol, {}, {}};
+                       OpenDictionaryView(DictionaryView::Library);
+                     });
+          if (!inline_actions) y += 40;
+        }
         if (!resource.warning.empty()) {
           Label(L"挂载状态异常：" + u8tow(resource.warning), x, y, inner, 44, false, true);
           y += 50;
@@ -2372,16 +2502,6 @@ class SettingsCenter {
         if (!resource.importable) {
           Label(L"无法追加此资源：" + u8tow(resource.reason), x, y, inner, 46, false, true);
           y += 54;
-        } else {
-          PageButton(L"导入文件", x, y, 104, 32,
-                     [this, id = scheme.id, resource] { ImportResource(id, resource); });
-          PageButton(L"挂载已有资源", x + 114, y, 130, 32,
-                     [this, id = scheme.id, resource] {
-                       attach_target_ = ResourceRequest{ResourceAction::Attach, resource.kind,
-                                                        id, resource.symbol, {}, {}};
-                       OpenDictionaryView(DictionaryView::Library);
-                     });
-          y += 42;
         }
         bool has_binding = false;
         for (const auto& b : resources_.bindings) {
@@ -2403,10 +2523,10 @@ class SettingsCenter {
           y += 32;
           Label(u8tow(b.file), x + 22, y, inner - 22, 24, false, true);
           y += 28;
-          auto replace = PageButton(L"重新导入", x, y, 100, 30,
+          auto replace = IconButton(Glyph::FileIn, L"重新导入", x, y, 100, 30,
                    [this, id = scheme.id, resource, b] { ImportResource(id, resource, b.file); });
           EnableWindow(replace, resource.importable);
-          PageButton(L"移除挂载", x + 110, y, 104, 30, [this, id = scheme.id, b] {
+          IconButton(Glyph::Unlink, L"移除挂载", x + 110, y, 104, 30, [this, id = scheme.id, b] {
             if (MessageBoxW(hwnd_, L"移除这个共享资源的挂载？文件仍保留在资源库。",
                             L"词库导入", MB_YESNO | MB_ICONQUESTION) == IDYES)
               RunResourceRequest({ResourceAction::RemoveBinding, b.kind, id, b.symbol, b.file, {}});
@@ -2426,7 +2546,9 @@ class SettingsCenter {
   }
 
   void BuildResourceLibrary(int width, int& y) {
-    DictionaryBack(L"资源库", width, y);
+    IconButton(Glyph::ArrowLeft, L"返回词库导入", kMargin, y, 142, 30,
+               [this] { OpenDictionaryView(DictionaryView::Resources); });
+    y += 42;
     Heading(attach_target_ ? L"选择已有资源" : L"资源库",
             attach_target_ ? L"选择同类型文件并挂载到当前构建资源。"
                            : L"这里保留所有已导入的文件。移除挂载不会自动删除文件。",
@@ -2439,7 +2561,7 @@ class SettingsCenter {
     if (!resources_.error.empty()) {
       Label(u8tow(resources_.error), kMargin, y, width, 54);
       y += 62;
-      PageButton(L"刷新构建资源", kMargin, y, 128, 32,
+      IconButton(Glyph::Refresh, L"刷新构建资源", kMargin, y, 128, 32,
                  [this] { ReloadResourceCatalog(true); });
       y += 42;
       return;
@@ -2451,7 +2573,7 @@ class SettingsCenter {
       const int top = y, x = kMargin + 12, inner = width - 24;
       in_card_ = true;
       y += 12;
-      Label(u8tow(asset.name), x, y, inner, 28, false, false, true);
+      IconLabel(ResourceGlyph(asset.kind), u8tow(asset.name), x, y, inner, 28);
       y += 30;
       size_t used = 0;
       for (const auto& b : resources_.bindings)
@@ -2463,11 +2585,11 @@ class SettingsCenter {
       if (attach_target_) {
         auto request = *attach_target_;
         request.file = asset.file;
-        auto button = PageButton(L"挂载", x, y, 92, 32,
+        auto button = IconButton(Glyph::Link, L"挂载", x, y, 92, 32,
                          [this, request] { RunResourceRequest(request); }, ButtonKind::Primary);
         EnableWindow(button, !asset.missing);
       } else {
-        auto button = PageButton(L"删除文件", x, y, 108, 32, [this, asset] {
+        auto button = IconButton(Glyph::Trash, L"删除文件", x, y, 108, 32, [this, asset] {
           if (MessageBoxW(hwnd_, L"删除资源库中的这个文件？此操作不能撤销。",
                           L"词库导入", MB_YESNO | MB_ICONWARNING) == IDYES)
             RunResourceRequest({ResourceAction::DeleteAsset, asset.kind, {}, {}, asset.file, {}});
@@ -2500,32 +2622,46 @@ class SettingsCenter {
   }
 
   void BuildUserWords(int width, int& y) {
-    DictionaryBack(L"用户词管理", width, y);
     Heading(L"用户词管理", L"管理中州韵学习产生的用户词典，支持备份、恢复、导出与导入。", width, y);
+    const int top = y, left = kMargin + 16, inner = width - 32;
+    in_card_ = true;
+    y += 16;
+    IconLabel(Glyph::Database, L"用户词典", left, y, inner, 26);
+    y += 34;
     if (dictionaries_.empty()) {
-      Label(L"暂无用户词典。可以先恢复已有的词典快照。", kMargin, y, width, 38);
+      Label(L"暂无用户词典。可以先恢复已有的词典快照。", left, y, inner, 38, false, true);
       y += 46;
     } else {
       int selected = static_cast<int>(std::find(dictionaries_.begin(),
           dictionaries_.end(), dictionary_) - dictionaries_.begin());
-      Combo(dictionaries_, selected, kMargin, y, (std::min)(width, 390),
+      Combo(dictionaries_, selected, left, y, (std::min)(inner, 390),
             true, [this](int i) {
               if (i >= 0 && static_cast<size_t>(i) < dictionaries_.size())
                 dictionary_ = dictionaries_[i];
             });
-      y += 52;
+      y += 48;
     }
-    int x = kMargin;
-    for (const auto& entry : std::array<std::pair<const wchar_t*, const wchar_t*>, 4>{{
-         {L"备份", L"backup"}, {L"恢复", L"restore"}, {L"导出", L"export"}, {L"导入", L"import"}}}) {
-      if (x + 88 > kMargin + width) { x = kMargin; y += 44; }
-      auto button = PageButton(entry.first, x, y, 88, 34,
-                               [this, op = std::wstring(entry.second)] { DictOperation(op); });
-      EnableWindow(button, !dictionary_.empty() || std::wstring(entry.second) == L"restore");
-      x += 98;
+    Rule(left, y, inner);
+    y += 15;
+    struct Operation { const wchar_t* label; const wchar_t* command; Glyph icon; };
+    static constexpr std::array<Operation, 4> operations = {{
+        {L"备份", L"backup", Glyph::Archive}, {L"恢复", L"restore", Glyph::History},
+        {L"导出", L"export", Glyph::FileOut}, {L"导入", L"import", Glyph::FileIn}}};
+    const int columns = inner >= 382 ? 4 : 2;
+    const int button_width = (std::min)(112, (inner - (columns - 1) * 10) / columns);
+    for (size_t i = 0; i < operations.size(); ++i) {
+      const auto& op = operations[i];
+      auto button = IconButton(op.icon, op.label,
+          left + static_cast<int>(i % columns) * (button_width + 10),
+          y + static_cast<int>(i / columns) * 44, button_width, 34,
+          [this, command = std::wstring(op.command)] { DictOperation(command); });
+      EnableWindow(button, !dictionary_.empty() || std::wstring(op.command) == L"restore");
     }
-    y += 48;
-    PageButton(L"打开用户文件夹", kMargin, y, 150, 34, [] {
+    y += static_cast<int>((operations.size() + columns - 1) / columns) * 44 + 4;
+    in_card_ = false;
+    cards_.push_back({kMargin, top, kMargin + width, y});
+    y += 16;
+    IconButton(Glyph::FolderOpen, L"打开用户文件夹", kMargin, y, 150, 34, [] {
       ShellExecuteW(nullptr, L"open", WeaselUserDataPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
     y += 48;
@@ -2576,7 +2712,7 @@ class SettingsCenter {
     const int x = kMargin + 16, inner_width = width - 32;
     in_card_ = true;
     y += 16;
-    Label(L"语言模型（DLM）", x, y, inner_width, 28, false, false, true);
+    IconLabel(Glyph::Layers, L"语言模型（DLM）", x, y, inner_width, 28);
     y += 34;
     Label(model.wstring(), x, y, inner_width, 42, false, true, false, true);
     y += 48;
@@ -2586,7 +2722,7 @@ class SettingsCenter {
     Label(!ec && size ? L"当前用户模型：" + std::to_wstring(size / (1024 * 1024)) + L" MiB"
                        : L"尚未安装用户模型（可能使用内置模型）",
           x, y, (std::max)(100, inner_width - 104), 32, false, true);
-    PageButton(L"复制路径", x + inner_width - 94, y, 94, 30,
+    IconButton(Glyph::Copy, L"复制路径", x + inner_width - 94, y, 94, 30,
                [this, model] { CopyText(model.wstring()); });
     y += 40;
     const auto phase = model_phase_.load();
@@ -2608,9 +2744,9 @@ class SettingsCenter {
     } else {
       const bool retry = model_has_result_ && model_result_ != ModelResult::Success &&
                          model_result_ != ModelResult::Cancelled;
-      PageButton(retry ? L"重试更新" : L"更新语言模型", x, y, 144, 34,
+      IconButton(retry ? Glyph::Refresh : Glyph::Download, retry ? L"重试更新" : L"更新语言模型", x, y, 144, 34,
                  [this] { UpdateEvoModel(); }, ButtonKind::Primary);
-      PageButton(L"查看发布页", x + 154, y, 118, 34, [] {
+      IconButton(Glyph::External, L"查看发布页", x + 154, y, 118, 34, [] {
         ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS",
                       nullptr, nullptr, SW_SHOWNORMAL);
       });
@@ -2758,29 +2894,29 @@ class SettingsCenter {
 
   void BuildData(int width, int& y) {
     Heading(L"数据管理", L"管理方案、语言模型与用户数据。", width, y);
-    Label(L"用户数据目录", kMargin, y, width, 26);
+    IconLabel(Glyph::Folder, L"用户数据目录", kMargin, y, width, 26);
     y += 32;
     Label(WeaselUserDataPath().wstring(), kMargin, y, width, 44, false, true, false, true);
     y += 48;
-    PageButton(L"打开文件夹", kMargin, y, 118, 34, [] {
+    IconButton(Glyph::FolderOpen, L"打开文件夹", kMargin, y, 118, 34, [] {
       ShellExecuteW(nullptr, L"open", WeaselUserDataPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
-    PageButton(L"复制路径", kMargin + 128, y, 100, 34,
+    IconButton(Glyph::Copy, L"复制路径", kMargin + 128, y, 100, 34,
                [this] { CopyText(WeaselUserDataPath().wstring()); });
     if (width < 368) {
       y += 44;
-      PageButton(L"查看部署日志", kMargin, y, 130, 34, [] {
+      IconButton(Glyph::File, L"查看部署日志", kMargin, y, 130, 34, [] {
         ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
       });
     } else {
-      PageButton(L"查看部署日志", kMargin + 238, y, 130, 34, [] {
+      IconButton(Glyph::File, L"查看部署日志", kMargin + 238, y, 130, 34, [] {
         ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
       });
     }
     y += 62;
-    Label(L"用户数据同步", kMargin, y, width, 26);
+    IconLabel(Glyph::Refresh, L"用户数据同步", kMargin, y, width, 26);
     y += 32;
-    PageButton(L"立即同步", kMargin, y, 118, 34, [this] { Sync(); });
+    IconButton(Glyph::Refresh, L"立即同步", kMargin, y, 118, 34, [this] { Sync(); });
     y += 50;
   }
 
@@ -2790,11 +2926,11 @@ class SettingsCenter {
     y += 38;
     Label(L"librime-evo / Lua / Octagram", kMargin, y, width, 28);
     y += 44;
-    PageButton(L"项目主页", kMargin, y, 116, 34, [] {
+    IconButton(Glyph::Globe, L"项目主页", kMargin, y, 116, 34, [] {
       ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/wanxiang-ime",
                     nullptr, nullptr, SW_SHOWNORMAL);
     });
-    PageButton(L"检查版本", kMargin + 126, y, 116, 34, [] {
+    IconButton(Glyph::Download, L"检查版本", kMargin + 126, y, 116, 34, [] {
       ShellExecuteW(nullptr, L"open", L"https://github.com/amzxyz/wanxiang-ime/releases",
                     nullptr, nullptr, SW_SHOWNORMAL);
     });
@@ -2940,44 +3076,6 @@ class SettingsCenter {
     }
   }
 
-  void DrawNavIcon(HDC dc, Page page, int x, int y, COLORREF color) {
-    HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(1)), color);
-    auto old_pen = SelectObject(dc, pen);
-    auto old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    auto line = [&](int a, int b, int c, int d) {
-      MoveToEx(dc, x + Px(a), y + Px(b), nullptr);
-      LineTo(dc, x + Px(c), y + Px(d));
-    };
-    auto box = [&](int a, int b, int c, int d, int radius = 3) {
-      RoundRect(dc, x + Px(a), y + Px(b), x + Px(c), y + Px(d), Px(radius), Px(radius));
-    };
-    auto circle = [&](int a, int b, int c, int d) {
-      Ellipse(dc, x + Px(a), y + Px(b), x + Px(c), y + Px(d));
-    };
-    switch (page) {
-      case Page::Theme:
-        circle(2, 2, 16, 16); line(9, 2, 9, 16); line(9, 6, 14, 6); line(9, 11, 14, 11); break;
-      case Page::Prepare:
-      case Page::Schemas:
-        box(1, 4, 17, 15);
-        for (int i = 4; i <= 14; i += 4) { line(i, 7, i + 1, 7); line(i, 10, i + 1, 10); }
-        line(5, 13, 13, 13); break;
-      case Page::Dictionaries:
-        box(3, 1, 15, 17); line(6, 2, 6, 16); line(8, 5, 12, 5); line(8, 8, 12, 8); break;
-      case Page::Deploy:
-      case Page::WanxiangUpdate:
-        line(9, 1, 9, 11); line(5, 7, 9, 11); line(9, 11, 13, 7);
-        line(2, 12, 2, 16); line(2, 16, 16, 16); line(16, 16, 16, 12); break;
-      case Page::Data:
-        box(2, 4, 16, 16); line(2, 7, 16, 7); line(5, 2, 10, 2); line(10, 2, 12, 4); break;
-      case Page::About:
-        circle(1, 1, 17, 17); line(9, 8, 9, 13); circle(8, 4, 10, 6); break;
-    }
-    SelectObject(dc, old_brush);
-    SelectObject(dc, old_pen);
-    DeleteObject(pen);
-  }
-
   LRESULT DrawItem(const DRAWITEMSTRUCT& item) {
     if (item.CtlType == ODT_COMBOBOX) {
       const bool edit = (item.itemState & ODS_COMBOBOXEDIT) != 0;
@@ -3004,12 +3102,20 @@ class SettingsCenter {
       return TRUE;
     }
     bool disabled = (item.itemState & ODS_DISABLED) != 0;
-    bool selected = info.kind == ButtonKind::Navigation && info.page == page_;
+    const bool child_nav = info.kind == ButtonKind::NavigationChild;
+    const bool navigation = child_nav || info.kind == ButtonKind::Navigation;
+    const bool group = !wizard_ && info.kind == ButtonKind::Navigation &&
+                       info.page == Page::Dictionaries;
+    bool selected = child_nav
+        ? page_ == Page::Dictionaries &&
+          (item.hwndItem == dictionary_nav_[1] ? dictionary_view_ == DictionaryView::UserWords
+                                               : dictionary_view_ != DictionaryView::UserWords)
+        : navigation && info.page == page_;
     bool primary = info.kind == ButtonKind::Primary;
-    COLORREF surrounding = info.kind == ButtonKind::Navigation ? palette_.sidebar :
-        ControlBackground(item.hwndItem);
-    COLORREF background = selected ? palette_.mint : primary ? palette_.accent :
-        info.kind == ButtonKind::Navigation ? surrounding : palette_.surface;
+    COLORREF surrounding = navigation ? palette_.sidebar : ControlBackground(item.hwndItem);
+    COLORREF background = selected ? (child_nav && !high_contrast_ ? palette_.surface : palette_.mint)
+                                   : primary ? palette_.accent :
+        navigation ? surrounding : palette_.surface;
     if (disabled && primary) background = palette_.border;
     if (!disabled && hot_ == item.hwndItem && !selected)
       background = primary ? palette_.accent_hover : palette_.hover;
@@ -3017,35 +3123,56 @@ class SettingsCenter {
       background = primary ? palette_.accent_pressed : palette_.pressed;
     Fill(dc, rect, surrounding);
     Rounded(dc, rect, background,
-            selected || primary || info.kind == ButtonKind::Navigation ? background : palette_.border, Px(9));
+            selected || primary || navigation ? background : palette_.border, Px(9));
     wchar_t buffer[256] = {};
     GetWindowTextW(item.hwndItem, buffer, _countof(buffer));
     COLORREF color = disabled ? palette_.muted : primary ? palette_.on_accent : selected ? palette_.selected_text : palette_.ink;
     UINT align = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
-    if (info.kind == ButtonKind::Navigation) {
+    if (navigation) {
       const int cy = (rect.top + rect.bottom) / 2;
-      if (selected) {
-        RECT indicator{rect.left + Px(2), cy - Px(11), rect.left + Px(5), cy + Px(11)};
+      if (selected && (!group || !dictionary_expanded_)) {
+        RECT indicator{rect.left + Px(2), cy - Px(10), rect.left + Px(4), cy + Px(10)};
         Rounded(dc, indicator, palette_.accent, palette_.accent, Px(3));
         color = palette_.selected_text;
       }
-      DrawNavIcon(dc, info.page, rect.left + Px(15), cy - Px(9), color);
-      rect.left += Px(42);
+      const int size = Px(child_nav ? 16 : 19);
+      const int left = rect.left + Px(child_nav ? 10 : 12);
+      settings_icons::Draw(dc, child_nav ? info.icon : PageGlyph(info.page),
+                           left, cy - size / 2, size, color);
+      rect.left = left + size + Px(8);
+      rect.right -= Px(7);
+      if (group) {
+        const int arrow = Px(15);
+        settings_icons::Draw(dc, dictionary_expanded_ ? Glyph::ChevronDown : Glyph::ChevronRight,
+                             rect.right - arrow, cy - arrow / 2, arrow, color);
+        rect.right -= arrow + Px(4);
+      }
+      align = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+    } else if (info.icon != Glyph::None && info.kind != ButtonKind::Disclosure) {
+      // Center the icon and text as a single group, retaining a small gap
+      // at either edge even for long translated captions.
+      const int size = Px(16), gap = Px(5), margin = Px(6);
+      const auto old_font = SelectObject(dc, font_);
+      SIZE text_size{};
+      GetTextExtentPoint32W(dc, buffer, lstrlenW(buffer), &text_size);
+      SelectObject(dc, old_font);
+      const int available = (std::max)(0, static_cast<int>(rect.right - rect.left) - 2 * margin);
+      const int group_width = (std::min)(available, size + gap + static_cast<int>(text_size.cx));
+      const int left = rect.left + (std::max)(margin, (static_cast<int>(rect.right - rect.left) - group_width) / 2);
+      settings_icons::Draw(dc, info.icon, left, (rect.top + rect.bottom - size) / 2, size, color);
+      rect.left = left + size + gap;
+      rect.right -= margin;
       align = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     }
     if (info.kind == ButtonKind::Disclosure) {
       const int cx = (rect.left + rect.right) / 2;
       const int cy = (rect.top + rect.bottom) / 2;
-      const int direction = buffer[0] == L'收' ? -1 : 1;
-      HPEN pen = CreatePen(PS_SOLID, (std::max)(1, Px(2)), disabled ? palette_.muted : palette_.accent);
-      auto old = SelectObject(dc, pen);
-      MoveToEx(dc, cx - Px(5), cy - direction * Px(3), nullptr);
-      LineTo(dc, cx, cy + direction * Px(3));
-      LineTo(dc, cx + Px(5), cy - direction * Px(3));
-      SelectObject(dc, old);
-      DeleteObject(pen);
+      const int size = Px(18);
+      settings_icons::Draw(dc, buffer[0] == L'收' ? Glyph::ChevronUp : Glyph::ChevronDown,
+                           cx - size / 2, cy - size / 2, size,
+                           disabled ? palette_.muted : palette_.accent);
     } else {
-      Text(dc, rect, buffer, selected ? section_ : font_, color, align);
+      Text(dc, rect, buffer, child_nav ? small_ : selected ? section_ : font_, color, align);
     }
     if ((item.itemState & ODS_FOCUS) && !disabled) {
       RECT focus = item.rcItem;
@@ -3094,8 +3221,7 @@ class SettingsCenter {
             SetStatus(L"请完成设置引导", StatusKind::Info);
             ChangePage(Page::Prepare);
           } else if (ready_) {
-            if (w == 1 && DiscardChanges()) {
-              if (page_ != Page::Dictionaries) ChangePage(Page::Dictionaries);
+            if (w == 1) {
               OpenDictionaryView(DictionaryView::UserWords);
             } else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
           }
@@ -3155,6 +3281,11 @@ class SettingsCenter {
         RECT sidebar{0, Px(kHeader), Px(kNav), client.bottom - Px(kFooter)};
         Fill(dc, header, palette_.mint);
         Fill(dc, sidebar, palette_.sidebar);
+        if (!wizard_ && dictionary_expanded_ && !IsRectEmpty(&dictionary_branch_)) {
+          RECT branch{Px(dictionary_branch_.left), Px(dictionary_branch_.top),
+                      Px(dictionary_branch_.left) + (std::max)(1, Px(1)), Px(dictionary_branch_.bottom)};
+          Fill(dc, branch, palette_.field_border);
+        }
         if (auto icon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd_, GCLP_HICON)))
           DrawIconEx(dc, Px(18), Px(12), icon, Px(32), Px(32), 0, nullptr, DI_NORMAL);
         RECT brand{Px(62), 0, client.right - Px(150), Px(kHeader)};
@@ -3323,10 +3454,14 @@ class SettingsCenter {
   HWND hwnd_ = nullptr, page_hwnd_ = nullptr, sync_ = nullptr, deploy_ = nullptr,
        primary_ = nullptr, back_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
   std::array<HWND, 6> nav_{};
+  std::array<HWND, 2> dictionary_nav_{};
+  bool dictionary_expanded_ = false;
+  RECT dictionary_branch_{};
   HFONT font_ = nullptr, small_ = nullptr, title_ = nullptr, section_ = nullptr;
   HWND hot_ = nullptr;
   bool in_card_ = false;
   std::vector<RECT> cards_, rules_;
+  std::vector<PageIcon> page_icons_;
   std::set<HWND> card_controls_;
   HBRUSH canvas_brush_ = nullptr, surface_brush_ = nullptr;
   std::vector<ChildLayout> children_;
@@ -3340,7 +3475,8 @@ class SettingsCenter {
   std::array<std::string, 2> themes_selected_, themes_original_;
   std::map<std::string, RuntimePage> runtime_;
   std::set<std::string> expanded_schemas_;
-  DictionaryView dictionary_view_ = DictionaryView::Home;
+  DictionaryView dictionary_view_ = DictionaryView::Resources;
+  std::map<DictionaryView, int> dictionary_scroll_;
   resource_imports::Catalog resources_;
   bool resource_loaded_ = false;
   std::string resource_scheme_;

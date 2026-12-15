@@ -193,12 +193,39 @@ function Check-ResourceManagement {
     try {
         $window = Wait-SettingsWindow $settings
         Click-GuideButton $settings $window '词库管理'
-        [void](Wait-GuideControl $settings $window 'Button' '词库导入')
-        [void](Wait-GuideControl $settings $window 'Button' '用户词管理')
-        Click-GuideButton $settings $window '词库导入'
+        # Opening the group immediately opens resource imports, not a
+        # second landing page. The children must be native sidebar buttons.
+        [void](Wait-GuideControl $settings $window 'Static' '词库导入')
         [void](Wait-GuideControl $settings $window 'Button' '资源库')
         [void](Wait-GuideControl $settings $window 'ComboBox' $null)
         [void](Wait-GuideControl $settings $window 'Button' '导入文件')
+        [void](Wait-GuideControl $settings $window 'Button' '词库导入')
+        Click-GuideButton $settings $window '用户词管理'
+        [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
+        [void](Wait-GuideControl $settings $window 'Button' '恢复')
+        Click-GuideButton $settings $window '词库管理'
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ([WanxiangPathCheck]::FindControl($window, 'Button', '词库导入') -ne [IntPtr]::Zero -and
+               [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        if ([WanxiangPathCheck]::FindControl($window, 'Button', '词库导入') -ne [IntPtr]::Zero -or
+            [WanxiangPathCheck]::FindControl($window, 'Button', '用户词管理') -ne [IntPtr]::Zero) {
+            throw 'Dictionary navigation did not collapse'
+        }
+        [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
+        Click-GuideButton $settings $window '词库管理'
+        [void](Wait-GuideControl $settings $window 'Button' '词库导入')
+        [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
+        Click-GuideButton $settings $window '主题'
+        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Button' '词库导入')
+        Click-GuideButton $settings $window '词库导入'
+        [void](Wait-GuideControl $settings $window 'Static' '词库导入')
+        Run-Silent $exe '/dict'
+        [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
+        if ($settings.HasExited -or $window -ne [WanxiangPathCheck]::FindSettingsWindow()) {
+            throw 'User dictionary shortcut did not activate the existing settings window'
+        }
+        Write-Host 'Verified tree navigation, direct content, collapse, retained expansion and user dictionary activation.'
         if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
             -not $settings.WaitForExit(5000)) { throw 'Resource manager did not close normally' }
     } finally {

@@ -95,5 +95,10 @@ resources = (ROOT / "WeaselDeployer/ResourceImports.cpp").read_text(encoding="ut
 assert "resource_imports/manifest.json" in resources
 assert '"originalLocal"' in resources and '"downloaded"' in resources
 assert 'RestoreJournal' in resources and 'DeployWorkspaceInMaintenance' in resources
-assert center.index('card(L"词库导入"') < center.index('card(L"用户词管理"')
+assert 'DictionaryView::Home' not in center
+assert center.index('dictionary_nav_[0] = Button(hwnd_, L"词库导入"') < center.index(
+    'dictionary_nav_[1] = Button(hwnd_, L"用户词管理"')
+assert 'SettingsDictionaryExpanded' in center and 'dictionary_branch_' in center
+assert 'ToggleDictionaryMenu()' in center
+assert 'SettingsIcons.h' in center and 'IconButton(Glyph::FileIn' in center
 print("Windows product identity, resource encoding and installer isolation verified.")
