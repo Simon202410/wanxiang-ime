@@ -191,7 +191,12 @@ assert 'L"修改同步 ID"' in center
 discovery = center.split("bool LoadDictionaries()", 1)[1].split("void BuildUserWords(", 1)[0]
 assert "DiscoverLocalUserDictionaries(WeaselUserDataPath())" in discovery
 assert "user_dict_iterator_init" not in discovery and "WithMaintenance(" not in discovery
-assert "user_dict_iterator_init" not in configurator
+rename_id = configurator.split("int Configurator::RenameSyncId(", 1)[1].split("int Configurator::SyncUserData(", 1)[0]
+assert "user_dict_iterator_init" in rename_id and "WithMaintenance(" in rename_id
+assert "user_dict_iterator_init" not in configurator.replace(rename_id, "")
+assert 'snapshots.Prepare(new_owner)' in rename_id
+assert 'levers->backup_user_dict(wtou8(dict).c_str())' in rename_id
+assert 'snapshots.Publish()' in rename_id and 'snapshots.Restore()' in rename_id
 listing = configurator.split("int Configurator::ListDictionaries()", 1)[1].split("int Configurator::DictManagement(", 1)[0]
 assert "DiscoverLocalUserDictionaries" in listing and "WithMaintenance" not in listing
 assert '".userdb.txt"' not in configurator and 'L"*.userdb.tsv"' in center

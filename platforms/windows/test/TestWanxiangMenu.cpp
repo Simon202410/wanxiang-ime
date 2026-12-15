@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cmath>
 #include <set>
+#include <sstream>
 
 int main() {
   // All owned chrome colors are neutral in both modes. Test contrast and
@@ -153,6 +154,66 @@ int main() {
     { std::ifstream file(conflict / L"snapshot.txt"); std::getline(file, contents); }
     assert(contents == "other device");
 
+    // Only the exact TSV owner metadata changes, not record rows or line endings.
+    const std::string original =
+        "#@/db_type\tuserdb\r\n#@/user_id\told-device\r\n"
+        "#@/record_count\t1\r\n#@/manual_clock\t123\r\n"
+        "abc\told-device\tc=7 d=0 t=123 p=3 m=9\r\n";
+    auto updated = original;
+    updated.replace(updated.find("old-device"), std::string("old-device").size(), "new-id");
+    {
+      std::istringstream in(original);
+      std::ostringstream out;
+      assert(weasel::RewriteSyncSnapshotOwner(in, out, "new-id"));
+      assert(out.str() == updated);
+    }
+    for (const auto* invalid : {"#@/db_type\tuserdb\n",
+                                "#@/db_type\ttabledb\n#@/user_id\told\n",
+                                "#@/db_type\tuserdb\n#@/user_id\ta\n#@/user_id\tb\n"}) {
+      std::istringstream in(invalid);
+      std::ostringstream out;
+      assert(!weasel::RewriteSyncSnapshotOwner(in, out, "new-id"));
+    }
+    const auto snapshot = old / L"active.userdb.tsv";
+    const auto orphan = old / L"orphan.userdb.tsv";
+    const auto unsynced = old / L"unsynced.userdb.tsv";
+    const auto write = [](const fs::path& path, const std::string& bytes) {
+      std::ofstream file(path, std::ios::binary);
+      file << bytes;
+      file.close();
+      assert(file.good());
+    };
+    const auto read = [](const fs::path& path) {
+      std::ifstream file(path, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    write(snapshot, original);
+    write(orphan, original);
+    {
+      weasel::SyncSnapshotOwnerChange transaction(old);
+      assert(transaction.Prepare("new-id"));
+      transaction.TrackBackup(L"active");
+      // Simulate native backup changing the DB owner and publishing newer rows.
+      write(snapshot, "native fresh export");
+      transaction.TrackBackup(L"unsynced");
+      write(unsynced, "native fresh export");
+      assert(transaction.Publish());
+      assert(read(snapshot) == updated && read(orphan) == updated);
+      assert(!fs::exists(unsynced));
+      // A later error must restore the exact original snapshots.
+      assert(transaction.Restore());
+      assert(transaction.Cleanup());
+      assert(read(snapshot) == original && read(orphan) == original);
+    }
+    {
+      write(old / L"bad.userdb.tsv", "not an EVO snapshot");
+      weasel::SyncSnapshotOwnerChange transaction(old);
+      assert(!transaction.Prepare("new-id"));
+      assert(transaction.Restore());
+      assert(transaction.Cleanup());
+      assert(read(snapshot) == original && read(orphan) == original);
+      fs::remove(old / L"bad.userdb.tsv");
+    }
     // Discovery is a directory-name operation, independent of LevelDB
     // locks, metadata, enabled schemas and synchronization snapshots.
     const auto user_dir = root / L"userdata";

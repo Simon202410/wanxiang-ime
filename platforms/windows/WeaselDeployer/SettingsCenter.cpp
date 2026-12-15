@@ -2955,7 +2955,7 @@ class SettingsCenter {
       return;
     }
     auto outcome = std::make_shared<SyncIdChange>();
-    RunJob(L"正在重命名同步设备目录…", [this, original, id, outcome] {
+    RunJob(L"正在更新同步 ID 和用户词典归属…", [this, original, id, outcome] {
       return configurator_.RenameSyncId(original, id, outcome.get());
     }, [this, outcome](bool ok) {
       SetStatus(ok ? L"同步 ID 已更新" :

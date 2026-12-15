@@ -249,7 +249,9 @@ function Wait-TestSyncId([string]$config, [string]$id, [string]$markerPath) {
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Sync ID transaction did not complete: $id"
 }
-function Check-SyncIdRename($settings, [IntPtr]$window) {
+function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
+    $settings = $settingsRef.Value
+    $window = $windowRef.Value
     $config = Join-Path $env:APPDATA 'wanxiang-ime/installation.yaml'
     $syncRoot = Join-Path $env:APPDATA 'wanxiang-ime/sync'
     $old = Read-TestSyncId $config
@@ -257,6 +259,19 @@ function Check-SyncIdRename($settings, [IntPtr]$window) {
     $from = Join-Path $syncRoot $old
     $to = Join-Path $syncRoot $new
     $marker = 'wanxiang-ci-rename-sentinel.txt'
+    $snapshots = @{}
+    foreach ($file in @(Get-ChildItem -LiteralPath $from -File -Filter '*.userdb.tsv')) {
+        $contents = [IO.File]::ReadAllText($file.FullName)
+        if ($contents -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($old) + '?$')) {
+            throw 'Original snapshot owner is not the device ID'
+        }
+        $snapshots[$file.Name] = $contents
+    }
+    if ($snapshots.Count -lt 1) { throw 'No real synced user dictionary to test owner migration' }
+    $exportName = @($snapshots.Keys)[0]
+    $dictName = $exportName.Substring(0, $exportName.Length - '.userdb.tsv'.Length)
+    $scratch = Join-Path $env:RUNNER_TEMP ('sync-id-export-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $scratch | Out-Null
     $syncLine = [regex]::Match((Get-Content -LiteralPath $config -Raw), '(?m)^sync_dir:.*$').Value
     if (-not $syncLine) { throw 'Cannot read configured sync directory' }
     $token = [guid]::NewGuid().ToString('N')
@@ -287,7 +302,31 @@ function Check-SyncIdRename($settings, [IntPtr]$window) {
         if ([regex]::Match((Get-Content -LiteralPath $config -Raw), '(?m)^sync_dir:.*$').Value -ne $syncLine) {
             throw 'Renaming the device ID unexpectedly changed sync_dir'
         }
+        foreach ($name in $snapshots.Keys) {
+            $expected = [regex]::Replace($snapshots[$name], '(?m)^#@/user_id	[^
+]+',
+                ("#@/user_id" + "`t" + $new))
+            if ([IO.File]::ReadAllText((Join-Path $to $name)) -cne $expected) {
+                throw "Renamed snapshot changed more than its owner: $name"
+            }
+        }
         [void](Wait-ServiceReady)
+        # Export again from the actual DB without syncing or backing it up:
+        # export reads its stored /user_id, rather than installation.yaml.
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) { throw 'Settings did not close for native DB verification' }
+        $exported = Join-Path $scratch $exportName
+        $exe = Join-Path $root 'WanxiangDeployer.exe'
+        Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
+        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($new) + '?$')) {
+            throw 'Actual local UserDB still has the old owner after ID change'
+        }
+        $replacement = Start-Process -FilePath $exe -ArgumentList '/dict' -PassThru
+        $settingsRef.Value = $replacement
+        $settings.Dispose()
+        $settings = $replacement
+        $window = Wait-SettingsWindow $settings
+        $windowRef.Value = $window
         $edit = Wait-GuideControl $settings $window 'Edit' $new
         if (-not [WanxiangPathCheck]::SetControlText($edit, $old)) { throw 'Could not restore test sync ID' }
         Click-GuideButton $settings $window '修改同步 ID'
@@ -298,9 +337,15 @@ function Check-SyncIdRename($settings, [IntPtr]$window) {
         }
         [void](Wait-ServiceReady)
         [void](Wait-GuideControl $settings $window 'Edit' $old)
-        Write-Host 'Verified native sync ID rename, installation.yaml update, collision refusal and input service recovery.'
+        foreach ($name in $snapshots.Keys) {
+            if ([IO.File]::ReadAllText((Join-Path $from $name)) -cne $snapshots[$name]) {
+                throw "Reversing the ID failed to restore the original snapshot: $name"
+            }
+        }
+        Write-Host 'Verified sync ID, existing TSV owners, actual native UserDB owner, collision refusal and input service recovery.'
     } finally {
         Remove-Item -LiteralPath (Join-Path $from $marker),(Join-Path $to $marker) -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 function Wait-UserDictionaryItem($settings, [IntPtr]$window, [string]$name, [bool]$present) {
@@ -474,7 +519,7 @@ function Check-ResourceManagement {
         [void](Wait-GuideControl $settings $window 'Static' '同步 ID')
         [void](Wait-GuideControl $settings $window 'Button' '修改同步 ID')
         Check-LiveUserDictionaryDiscovery $settings $window
-        Check-SyncIdRename $settings $window
+        Check-SyncIdRename ([ref]$settings) ([ref]$window)
         if ([WanxiangPathCheck]::FindControl($window, 'Button', '打开用户文件夹') -ne [IntPtr]::Zero) {
             throw 'Duplicate user folder action remains in user dictionary management'
         }
