@@ -15,7 +15,7 @@ namespace weasel {
 inline constexpr wchar_t kSyncResultNoticeClass[] = L"WanxiangSyncResultNotice";
 inline constexpr ULONG_PTR kSyncResultCopyData = 0x57585352;  // WXSR
 inline constexpr int kSyncResultOpenId = 101;
-inline constexpr int kSyncResultPathId = 102;
+inline constexpr int kSyncResultTitleId = 102;
 
 // WM_COPYDATA copies the UTF-16 directory across processes. No pointer is
 // retained; the receiving UI owns its copy. Keep this separate from queued
@@ -45,8 +45,8 @@ inline std::optional<std::filesystem::path> DecodeSyncCompletion(const COPYDATAS
   return path;
 }
 
-// Persistent nonactivating result, separate from the animated maintenance
-// notice. The user may dismiss it explicitly or open the exact device folder.
+// Persistent nonactivating result, with the same footprint as deployment.
+// The directory is retained solely for the Open action, not drawn as text.
 class SyncResultNotice {
  public:
   SyncResultNotice() = default;
@@ -63,20 +63,18 @@ class SyncResultNotice {
     MONITORINFO info{sizeof(info)};
     if (!GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &info))
       SystemParametersInfoW(SPI_GETWORKAREA, 0, &info.rcWork, 0);
-    const int width = (std::min)(Px(420), static_cast<int>(info.rcWork.right - info.rcWork.left));
-    const int height = (std::min)(Px(164), static_cast<int>(info.rcWork.bottom - info.rcWork.top));
-    const int margin = Px(16), button_height = Px(32);
-    const int button_y = height - Px(44);
-    SetWindowTextW(detail_, directory_.empty() ? L"同步成功，但未能读取输出目录。" : L"新的数据位于：");
-    SetWindowTextW(path_, directory_.c_str());
+    const int width = (std::min)(Px(kMaintenanceNoticeWidthDip),
+                                 static_cast<int>(info.rcWork.right - info.rcWork.left));
+    const int height = (std::min)(Px(kMaintenanceNoticeHeightDip),
+                                  static_cast<int>(info.rcWork.bottom - info.rcWork.top));
+    const int margin = Px(12), button_height = Px(24);
+    const int button_y = height - Px(8) - button_height;
+    SetWindowTextW(title_, directory_.empty() ? L"同步完成（目录不可用）" : L"已完成同步");
     EnableWindow(open_, !directory_.empty());
     PrepareAppearance();
-    MoveWindow(title_, margin, Px(10), width - 2 * margin, Px(26), TRUE);
-    MoveWindow(detail_, margin, Px(37), width - 2 * margin, Px(21), TRUE);
-    MoveWindow(path_, margin, Px(59), width - 2 * margin,
-               (std::max)(Px(18), button_y - Px(65)), TRUE);
-    MoveWindow(ok_, width - margin - Px(72), button_y, Px(72), button_height, TRUE);
-    MoveWindow(open_, width - margin - Px(198), button_y, Px(116), button_height, TRUE);
+    MoveWindow(title_, Px(43), Px(7), width - Px(53), Px(23), TRUE);
+    MoveWindow(ok_, width - margin - Px(54), button_y, Px(54), button_height, TRUE);
+    MoveWindow(open_, width - margin - Px(158), button_y, Px(96), button_height, TRUE);
     HRGN region = MenuOutlineRegion(width, height, Px(12));
     if (region && !SetWindowRgn(window_, region, FALSE)) DeleteObject(region);
     SetWindowPos(window_, HWND_TOPMOST,
@@ -91,7 +89,9 @@ class SyncResultNotice {
   void Hide() { if (window_) ShowWindow(window_, SW_HIDE); }
   void Destroy() {
     if (window_) DestroyWindow(window_);
-    window_ = title_ = detail_ = path_ = open_ = ok_ = nullptr;
+    window_ = title_ = open_ = ok_ = nullptr;
+    if (icon_) DeleteObject(icon_);
+    icon_ = nullptr;
     if (font_) DeleteObject(font_);
     if (title_font_) DeleteObject(title_font_);
     if (brush_) DeleteObject(brush_);
@@ -115,11 +115,11 @@ class SyncResultNotice {
   }
 
  private:
-  HWND window_ = nullptr, title_ = nullptr, detail_ = nullptr, path_ = nullptr;
-  HWND open_ = nullptr, ok_ = nullptr;
+  HWND window_ = nullptr, title_ = nullptr, open_ = nullptr, ok_ = nullptr;
   UINT dpi_ = 96;
   HFONT font_ = nullptr, title_font_ = nullptr;
   HBRUSH brush_ = nullptr;
+  HBITMAP icon_ = nullptr;
   MenuPalette palette_{};
   std::filesystem::path directory_;
 
@@ -141,12 +141,10 @@ class SyncResultNotice {
         kSyncResultNoticeClass, L"已完成同步", WS_POPUP | WS_CLIPCHILDREN,
         0, 0, 1, 1, nullptr, nullptr, wc.hInstance, this);
     if (!window_) return false;
-    title_ = Child(L"STATIC", L"已完成同步", SS_LEFT | SS_NOPREFIX);
-    detail_ = Child(L"STATIC", L"", SS_LEFT | SS_NOPREFIX);
-    path_ = Child(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, kSyncResultPathId);
+    title_ = Child(L"STATIC", L"已完成同步", SS_LEFT | SS_NOPREFIX, kSyncResultTitleId);
     open_ = Child(L"BUTTON", L"打开文件夹", BS_OWNERDRAW, kSyncResultOpenId);
     ok_ = Child(L"BUTTON", L"确定", BS_OWNERDRAW, IDOK);
-    if (title_ && detail_ && path_ && open_ && ok_) return true;
+    if (title_ && open_ && ok_) return true;
     Destroy();
     return false;
   }
@@ -157,16 +155,18 @@ class SyncResultNotice {
         L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
     palette_ = NativeMenuPalette(!light);
+    if (icon_) DeleteObject(icon_);
+    icon_ = CreateMenuIcon(ID_WEASELTRAY_SYNC, Px(22), palette_.icon);
     HFONT old_font = font_, old_title = title_font_;
     HBRUSH old_brush = brush_;
-    font_ = CreateFontW(-Px(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    font_ = CreateFontW(-Px(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH, L"Microsoft YaHei UI");
-    title_font_ = CreateFontW(-Px(16), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+    title_font_ = CreateFontW(-Px(14), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH, L"Microsoft YaHei UI");
     brush_ = CreateSolidBrush(palette_.background);
-    for (HWND child : {title_, detail_, path_, open_, ok_})
+    for (HWND child : {title_, open_, ok_})
       SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(
           child == title_ ? title_font_ : font_), TRUE);
     if (old_font) DeleteObject(old_font);
@@ -202,7 +202,7 @@ class SyncResultNotice {
                                                 nullptr, nullptr, SW_SHOWNORMAL)) > 32) {
       Hide();
     } else {
-      SetWindowTextW(detail_, L"无法打开目录，请检查路径和权限。");
+      SetWindowTextW(title_, L"无法打开同步目录");
     }
   }
 
@@ -245,8 +245,20 @@ class SyncResultNotice {
         HDC dc = BeginPaint(hwnd, &paint);
         RECT rect{};
         GetClientRect(hwnd, &rect);
-        PaintMenuFrame(dc, rect.right, rect.bottom, self->Px(12), 1,
+        PaintMenuFrame(dc, rect.right, rect.bottom, self->Px(12), self->Px(1),
                        self->palette_.background, self->palette_.border);
+        if (self->icon_) {
+          HDC source = CreateCompatibleDC(dc);
+          if (source) {
+            auto old = SelectObject(source, self->icon_);
+            const int size = self->Px(22);
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            AlphaBlend(dc, self->Px(12), self->Px(9), size, size,
+                       source, 0, 0, size, size, blend);
+            SelectObject(source, old);
+            DeleteDC(source);
+          }
+        }
         EndPaint(hwnd, &paint);
         return 0;
       }

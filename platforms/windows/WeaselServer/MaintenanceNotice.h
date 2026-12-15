@@ -198,8 +198,8 @@ class MaintenanceNotice {
     if (!GetMonitorInfoW(monitor_, &info)) {
       SystemParametersInfoW(SPI_GETWORKAREA, 0, &info.rcWork, 0);
     }
-    width_ = Px(252);
-    height_ = Px(64);
+    width_ = Px(kMaintenanceNoticeWidthDip);
+    height_ = Px(kMaintenanceNoticeHeightDip);
     PrepareVisuals();
     HRGN shape = MenuOutlineRegion(width_, height_, Px(12));
     if (shape && !SetWindowRgn(window_, shape, FALSE)) DeleteObject(shape);

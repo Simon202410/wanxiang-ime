@@ -64,6 +64,8 @@ int main() {
     assert(notice.Busy() && IsWindowVisible(window));
     notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Success, process);
     assert(IsWindowVisible(window));  // The completed notice remains briefly.
+    RECT deploy_bounds{};
+    assert(GetWindowRect(window, &deploy_bounds));
     notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Preparing, process);
     notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Working, process);
     notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Failure, process);
@@ -82,10 +84,33 @@ int main() {
     assert(!IsWindowVisible(window));
     assert(!(GetWindowLongPtrW(result, GWL_EXSTYLE) & WS_EX_TRANSPARENT));
     assert(GetWindowLongPtrW(result, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+    const auto decoded_path = weasel::DecodeSyncCompletion(&data);
+    assert(decoded_path && *decoded_path == std::filesystem::path(sync_path));
     wchar_t displayed[256]{};
-    GetWindowTextW(GetDlgItem(result, weasel::kSyncResultPathId), displayed, _countof(displayed));
-    assert(sync_path == displayed);
+    GetWindowTextW(GetDlgItem(result, weasel::kSyncResultTitleId), displayed, _countof(displayed));
+    assert(std::wstring(displayed) == L"\u5df2\u5b8c\u6210\u540c\u6b65");
+    // The result has only a title and two buttons; the path is never displayed.
+    int child_count = 0;
+    for (HWND child = GetWindow(result, GW_CHILD); child;
+         child = GetWindow(child, GW_HWNDNEXT)) {
+      ++child_count;
+      GetWindowTextW(child, displayed, _countof(displayed));
+      assert(std::wstring(displayed).find(sync_path) == std::wstring::npos);
+    }
+    assert(child_count == 3);
+    RECT sync_bounds{};
+    assert(GetWindowRect(result, &sync_bounds));
+    assert(sync_bounds.right - sync_bounds.left == deploy_bounds.right - deploy_bounds.left);
+    assert(sync_bounds.bottom - sync_bounds.top == deploy_bounds.bottom - deploy_bounds.top);
     assert(IsWindowEnabled(GetDlgItem(result, weasel::kSyncResultOpenId)));
+    const std::wstring long_path = sync_path + L"\\" + std::wstring(180, L'x');
+    COPYDATASTRUCT long_data{weasel::kSyncResultCopyData,
+        static_cast<DWORD>((long_path.size() + 1) * sizeof(wchar_t)),
+        const_cast<wchar_t*>(long_path.c_str())};
+    assert(SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&long_data)));
+    RECT long_bounds{};
+    assert(GetWindowRect(result, &long_bounds));
+    assert(EqualRect(&sync_bounds, &long_bounds));
     Sleep(3100);
     SendMessageW(window, WM_TIMER, 1, 0);
     assert(IsWindowVisible(result));
