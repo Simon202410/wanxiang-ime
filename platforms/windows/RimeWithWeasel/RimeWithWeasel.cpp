@@ -576,12 +576,9 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
 }
 
 bool RimeWithWeaselHandler::_IsDeployerRunning() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerMutex");
-  bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
-  if (hMutex) {
-    CloseHandle(hMutex);
-  }
-  return deployer_detected;
+  // A status check must not create or transiently own the very mutex
+  // which the deployer uses to reserve the workspace.
+  return weasel::MaintenanceMutexExists(weasel::kRimeMaintenanceMutex);
 }
 
 void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {

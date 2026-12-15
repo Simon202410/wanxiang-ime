@@ -3,8 +3,10 @@
 #include <InputModeIcon.h>
 #include <WanxiangMenu.h>
 #include <WanxiangMaintenance.h>
+#include <WanxiangServiceControl.h>
+#include <memory>
 #include <WanxiangRefresh.h>
-#include <thread>
+#include <new>
 #include <shellapi.h>
 #include "WeaselTSF.h"
 #include "LanguageBar.h"
@@ -26,6 +28,66 @@ static LONG ReadWanxiangRoot(std::wstring& dir) {
   return RegGetStringValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"WanxiangRoot",
                            dir, KEY_WOW64_32KEY);
 }
+
+namespace {
+struct MaintenanceMenuRequest {
+  HMODULE module;
+  UINT command;
+};
+
+DWORD WINAPI DispatchMaintenanceMenu(void* parameter) {
+  HMODULE module = nullptr;
+  {
+    std::unique_ptr<MaintenanceMenuRequest> request(
+        static_cast<MaintenanceMenuRequest*>(parameter));
+    module = request->module;
+    try {
+      if (!weasel::MaintenanceOperationActive()) {
+        DWORD response = 0;
+        auto result = weasel::SendServiceControl(WEASEL_IPC_TRAY_COMMAND,
+                                                  request->command, 0, &response);
+        if (result == weasel::ControlReply::Missing) {
+          // The service may have failed to start. Redeploy directly through
+          // the same guarded maintenance entry, without opening settings.
+          std::wstring root;
+          if (ReadWanxiangRoot(root) != ERROR_SUCCESS ||
+              !weasel::LaunchInstalledCommand(root, L"WanxiangDeployer.exe",
+                  request->command == ID_WEASELTRAY_DEPLOY ? L"/deploy-menu" : L"/sync-menu"))
+            MessageBoxW(nullptr, L"未能启动维护任务，请检查万象拼音安装路径。",
+                        L"万象拼音", MB_OK | MB_ICONWARNING);
+        } else if (result != weasel::ControlReply::Accepted || response == 0) {
+          // Do not retry a request that may already have reached the server.
+          if (!weasel::MaintenanceOperationActive())
+            MessageBoxW(nullptr, L"输入服务未确认维护请求，请重启输入服务后重试。",
+                        L"万象拼音", MB_OK | MB_ICONWARNING);
+        }
+      }
+    } catch (...) {
+      OutputDebugStringW(L"Wanxiang: maintenance menu dispatch failed.\n");
+    }
+  }
+  // The TSF DLL may otherwise be unloaded while this worker is running.
+  FreeLibraryAndExitThread(module, 0);
+  return 0;
+}
+
+bool PostMaintenanceMenu(UINT command) {
+  HMODULE module = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+          reinterpret_cast<LPCWSTR>(&DispatchMaintenanceMenu), &module))
+    return false;
+  auto* request = new (std::nothrow) MaintenanceMenuRequest{module, command};
+  if (!request) { FreeLibrary(module); return false; }
+  HANDLE thread = CreateThread(nullptr, 0, DispatchMaintenanceMenu, request, 0, nullptr);
+  if (!thread) {
+    delete request;
+    FreeLibrary(module);
+    return false;
+  }
+  CloseHandle(thread);
+  return true;
+}
+}  // namespace
 
 static bool open(const std::wstring& path) {
   return (uintptr_t)ShellExecuteW(NULL, L"open", path.c_str(), NULL, NULL,
@@ -388,21 +450,19 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   switch (wID) {
     case ID_WEASELTRAY_DEPLOY:
     case ID_WEASELTRAY_SYNC:
-      // Do not make the language-bar UI thread wait on the Rime IPC lock.
-      if (!weasel::MaintenanceOperationActive()) {
-        HWND server = FindWindowW(WEASEL_IPC_WINDOW, nullptr);
-        if (server) PostMessageW(server, WM_COMMAND, wID, 0);
-      }
+      // The existing named pipe supports restricted TSF hosts; window
+      // messages across integrity levels can be blocked by UIPI.
+      if (!weasel::MaintenanceOperationActive() && !PostMaintenanceMenu(wID))
+        MessageBoxW(nullptr, L"无法发起维护请求。", L"万象拼音", MB_OK | MB_ICONWARNING);
       break;
     case ID_WEASELTRAY_RERUN_SERVICE:
     case ID_WEASELTRAY_INSTALLDIR:
       if (ReadWanxiangRoot(dir) == ERROR_SUCCESS) {
         if (wID == ID_WEASELTRAY_RERUN_SERVICE) {
-          std::thread th([dir]() {
-            ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
-                          NULL, dir.c_str(), SW_HIDE);
-          });
-          th.detach();
+          if (!weasel::MaintenanceOperationActive() &&
+              !weasel::LaunchInstalledCommand(dir, L"WanxiangServer.exe", L"/restart"))
+            MessageBoxW(nullptr, L"无法启动输入服务，请检查安装路径。",
+                        L"万象拼音", MB_OK | MB_ICONWARNING);
         } else
           open(dir);
       }

@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include <WeaselUtility.h>
 #include <WanxiangMaintenance.h>
+#include <WanxiangServiceControl.h>
 #include <fstream>
 #include <vector>
 #include "WeaselDeployer.h"
@@ -88,8 +89,10 @@ static bool RequestExistingMaintenance(weasel::MaintenanceKind kind) {
 }
 
 static int RejectMenuMaintenance(weasel::MaintenanceKind kind) {
-  if (!weasel::MaintenanceOperationActive())
-    weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected);
+  if (!weasel::MaintenanceOperationActive() &&
+      !weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected))
+    MessageBoxW(nullptr, L"暂不能执行维护，请先保存设置或完成其他任务。",
+                L"万象拼音", MB_OK | MB_ICONINFORMATION);
   return 1;
 }
 
@@ -260,10 +263,26 @@ static int Run(int argc, wchar_t* argv[]) {
   }
 
   const auto menu_kind = MenuMaintenanceKind(argc, argv);
-  if (menu_kind == weasel::MaintenanceKind::Deploy)
-    return configurator.UpdateWorkspace();
-  if (menu_kind == weasel::MaintenanceKind::Sync)
-    return configurator.SyncUserData();
+  if (weasel::ValidMaintenanceKind(menu_kind)) {
+    const bool offline = !FindWindowW(WEASEL_IPC_WINDOW, nullptr);
+    const int result = menu_kind == weasel::MaintenanceKind::Deploy
+        ? configurator.UpdateWorkspace() : configurator.SyncUserData();
+    if (offline && !FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
+      if (result == 0) {
+        // Recover a missing input service after a successful offline task.
+        if (!weasel::LaunchInstalledCommand(WeaselSharedDataPath().parent_path().wstring(),
+                                             L"WanxiangServer.exe", L"/start")) {
+          MessageBoxW(nullptr, L"维护完成，但输入服务启动失败。请重启输入服务。",
+                      L"万象拼音", MB_OK | MB_ICONWARNING);
+          return 1;
+        }
+      } else {
+        MessageBoxW(nullptr, L"维护未完成，请查看日志并重试。",
+                    L"万象拼音", MB_OK | MB_ICONWARNING);
+      }
+    }
+    return result;
+  }
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
   }

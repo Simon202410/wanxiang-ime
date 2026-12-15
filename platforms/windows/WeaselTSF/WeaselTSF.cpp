@@ -1,6 +1,8 @@
 ﻿#include "stdafx.h"
 
 #include <WeaselIPCData.h>
+#include <WanxiangServiceControl.h>
+#include <WanxiangMaintenance.h>
 #include <thread>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -273,15 +275,10 @@ bool WeaselTSF::_EnsureServerConnected() {
       };
       if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
           !count_server_process()) {
-        std::wstring dir = _GetRootDir();
-        std::thread th([dir, this]() {
-          ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
-                        NULL, dir.c_str(), SW_HIDE);
-          // wait 500ms, then reconnect
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
-          _Reconnect();
-        });
-        th.detach();
+        // No detached callback may access this TSF object after teardown.
+        // Let the next normal input/focus event reconnect on its own thread.
+        if (!weasel::MaintenanceOperationActive())
+          weasel::LaunchInstalledCommand(_GetRootDir(), L"WanxiangServer.exe", L"/start");
       }
       if (hMutex) {
         CloseHandle(hMutex);

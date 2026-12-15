@@ -144,4 +144,16 @@ ipc = (ROOT / "WeaselIPCServer/WeaselServerImpl.cpp").read_text(encoding="utf-8-
 assert ipc.index("resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0)") < ipc.index("std::lock_guard guard(g_api_mutex)")
 tray_icon = (ROOT / "WeaselServer/WeaselTrayIcon.cpp").read_text(encoding="utf-8-sig")
 assert "ShowBalloon(" not in tray_icon
+server = (ROOT / "WeaselServer/WeaselServer.cpp").read_text(encoding="utf-8-sig")
+assert "IsWindowsBlueOrLaterEx()" not in server
+assert "while (client.Connect()" not in server
+assert "WaitForSingleObject(process, 15000)" in server
+assert "SendServiceControl(WEASEL_IPC_SHUTDOWN_SERVER" in server
+control = (ROOT / "include/WanxiangServiceControl.h").read_text(encoding="utf-8-sig")
+assert "FILE_FLAG_OVERLAPPED" in control and "CancelIoEx" in control
+assert "SendServiceControl(WEASEL_IPC_TRAY_COMMAND" in language_bar
+assert "PostMessageW(server, WM_COMMAND" not in language_bar
+assert 'L"\\\\start_service.bat"' not in language_bar
+assert "FreeLibraryAndExitThread(module, 0)" in language_bar
+assert "MaintenanceMutexExists(weasel::kRimeMaintenanceMutex)" in (ROOT / "RimeWithWeasel/RimeWithWeasel.cpp").read_text(encoding="utf-8-sig")
 print("Windows product identity, resource encoding and installer isolation verified.")

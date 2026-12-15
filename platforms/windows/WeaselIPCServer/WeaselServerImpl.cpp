@@ -181,8 +181,8 @@ HWND ServerImpl::Start() {
 int ServerImpl::Stop() {
   // DO NOT exit process or finalize here
   // Let WeaselServer handle this
-  PostMessage(WM_QUIT);
-  return 0;
+  const DWORD thread = GetWindowThreadProcessId(m_hWnd, nullptr);
+  return thread && PostThreadMessageW(thread, WM_QUIT, 0, 0) ? 0 : 1;
 }
 
 static std::mutex g_api_mutex;

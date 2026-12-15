@@ -39,6 +39,9 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(IntPtr window);
+    public static IntPtr FindServiceWindow() {
+        return FindWindow("WanxiangIPCWindow_1.0", null);
+    }
     public static IntPtr FindSettingsWindow() {
         IntPtr window = FindWindow("WanxiangSettingsCenter", null);
         return window != IntPtr.Zero && IsWindowVisible(window) ? window : IntPtr.Zero;
@@ -447,6 +450,90 @@ function Check-GuiSubsystemAndHeadlessDeployment {
     Write-Host 'Verified GUI PE subsystem, CLI output redirection, independent deployment and nonblocking shared maintenance gate.'
 }
 
+# Keep the relative pipe name identical to GetPipeName() in include/WeaselIPC.h.
+# NamedPipeClientStream supplies the \\.\pipe\ prefix itself.
+$servicePipeName = [Environment]::UserName + '\WanxiangNamedPipe'
+
+function Wait-ServiceReady([uint32]$differentFrom = 0) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+    $lastState = 'Service window not found'
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $window = [WanxiangPathCheck]::FindServiceWindow()
+        if ($window -ne [IntPtr]::Zero) {
+            [uint32]$owner = 0
+            [void][WanxiangPathCheck]::GetWindowThreadProcessId($window, [ref]$owner)
+            $lastState = "Service window found: PID=$owner; previous PID=$differentFrom"
+            if ($owner -ne 0 -and $owner -ne $differentFrom) {
+                $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName, [IO.Pipes.PipeDirection]::InOut)
+                try {
+                    $pipe.Connect(500)
+                    Write-Host "Service ready: PID=$owner; pipe=$servicePipeName"
+                    return $owner
+                } catch [TimeoutException] {
+                    $lastState += "; pipe connection timed out: $($_.Exception.Message)"
+                } catch [IO.IOException] {
+                    $lastState += "; pipe I/O error: $($_.Exception.Message)"
+                } finally { $pipe.Dispose() }
+            }
+        } else {
+            $lastState = 'Service window not found'
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    $processIds = @(Get-Process -Name WanxiangServer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ', '
+    throw "Wanxiang input service did not become ready: $lastState; pipe=$servicePipeName; running server PIDs=[$processIds]"
+}
+function Check-ServiceRestartAndMenuDeploy {
+    $exe = Join-Path $root 'WanxiangServer.exe'
+    $start = Start-Process -FilePath $exe -ArgumentList '/start' -PassThru
+    $start.Dispose()
+    $first = Wait-ServiceReady
+    $old = Get-Process -Id $first
+    $restart = Start-Process -FilePath $exe -ArgumentList '/restart' -PassThru
+    try {
+        if (-not $old.WaitForExit(25000)) { throw 'Restart did not stop the old service process' }
+        $current = Wait-ServiceReady $first
+        if ($current -ne $restart.Id) { throw 'Restart did not activate the new service process' }
+        $stamp = Join-Path $build '.wanxiang-deployed'
+        $before = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
+        # Send the real TSF menu command over the existing IPC wire protocol.
+        # WEASEL_IPC_TRAY_COMMAND=WM_APP+13, ID_WEASELTRAY_DEPLOY=40002.
+        $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName, [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+        try {
+            $pipe.Connect(5000)
+            $pipe.ReadMode = [IO.Pipes.PipeTransmissionMode]::Message
+            $message = [byte[]]::new(12)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]0x800d),0,$message,0,4)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]40002),0,$message,4,4)
+            $pipe.Write($message,0,$message.Length)
+            $response = [byte[]]::new(4)
+            $read = $pipe.ReadAsync($response,0,4)
+            if (-not $read.Wait(10000) -or $read.Result -ne 4 -or
+                [BitConverter]::ToUInt32($response,0) -ne 1) {
+                throw 'Service did not acknowledge the TSF deploy menu command'
+            }
+        } finally { $pipe.Dispose() }
+        $deadline = [DateTime]::UtcNow.AddSeconds(300)
+        do {
+            $active = $null
+            $held = [Threading.Mutex]::TryOpenExisting('WanxiangMaintenanceOperationMutex', [ref]$active)
+            if ($held) { $active.Dispose() }
+            if ([WanxiangPathCheck]::FindSettingsWindow() -ne [IntPtr]::Zero) {
+                throw 'TSF deployment unexpectedly opened settings'
+            }
+            if (-not $held -and (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -gt $before) { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($held -or (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -le $before) {
+            throw 'TSF menu command did not complete deployment'
+        }
+        Write-Host 'Verified native service restart and real IPC menu deployment.'
+    } finally {
+        $old.Dispose()
+        $restart.Dispose()
+    }
+}
+
 function Run-Silent([string]$exe, [string]$arguments = '/S') {
     Write-Host "Running: $exe $arguments"
     $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
@@ -485,6 +572,7 @@ try {
         throw 'Missing pending-deployment marker'
     }
     Check-FirstRunWizard
+    Check-ServiceRestartAndMenuDeploy
     Check-GuiSubsystemAndHeadlessDeployment
     Check-ResourceManagement
     if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
