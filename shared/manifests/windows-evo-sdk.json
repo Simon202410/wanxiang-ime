@@ -20,7 +20,7 @@
   "scheme": {
     "repository": "amzxyz/rime-wanxiang",
     "ref": "rime-wanxiang-for-librime-evo",
-    "commit": "9c2de07243056a41c3afdf0b0f1ff65a3b08dfec"
+    "commit": "235b58020864669f788dc6b7a9f1c877b17fc171"
   },
   "lua_repository": "amzxyz/librime-evo-lua",
   "lua_commit": "a7d42f48b23ba86ae741e7bfec2bdbc834f95d48",
