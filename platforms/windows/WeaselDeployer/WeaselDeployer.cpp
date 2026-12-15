@@ -60,7 +60,9 @@ static bool ActivateExistingSettings(int argc, wchar_t* argv[]) {
     action = 1;
   else if (argc == 2 && IsOption(argv[1], L"/deploy-ui"))
     action = 2;
-  else if (argc != 1 && !(argc == 2 && IsOption(argv[1], L"/install")))
+  else if (argc == 2 && IsOption(argv[1], L"/install"))
+    action = 3;
+  else if (argc != 1)
     return false;
 
   HWND window = nullptr;

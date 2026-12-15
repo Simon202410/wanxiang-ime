@@ -44,7 +44,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Based on GPL-3.0 Weasel, RIME Devel
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\WanxiangDeployer.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "打开万象拼音设置"
+!define MUI_FINISHPAGE_RUN_TEXT "打开万象拼音设置引导"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -294,10 +294,16 @@ Function DirectoryPageLeave
 FunctionEnd
 
 Function LaunchSettings
-  ; Launch through the interactive shell from the completed installer page.
-  ; No deployment or waiting for the settings window in the install section.
-  SetShellVarContext all
-  Exec '"$WINDIR\explorer.exe" "$SMPROGRAMS\${START_MENU}\输入法设置.lnk"'
+  ; The installation is already complete. Ask the interactive Explorer
+  ; desktop to open /install; do not start the deployer as the elevated
+  ; installer account or wait for the wizard/deployment to finish.
+  ClearErrors
+  ExecWait '"$INSTDIR\WanxiangSetup.exe" /launch-settings' $0
+  IfErrors launch_settings_failed
+  StrCmp $0 "0" launch_settings_done
+launch_settings_failed:
+  MessageBox MB_OK|MB_ICONINFORMATION "安装已完成。未能自动打开设置引导，请从开始菜单打开「输入法设置」继续。"
+launch_settings_done:
 FunctionEnd
 
 Section "Wanxiang Pinyin"
@@ -315,12 +321,29 @@ root_verified:
   ClearErrors
   SetOutPath "$INSTDIR"
   IfErrors install_failed
-  ; Never stop another input method's service.
-  IfFileExists "$INSTDIR\WanxiangServer.exe" 0 service_stopped
-  ExecWait '"$INSTDIR\WanxiangServer.exe" /q' $0
+  ; Check only a previously verified installation. Run the NEW setup helper
+  ; outside the install directory so older running versions are supported.
+  StrCmp $RegisteredRoot "" service_stopped
+  InitPluginsDir
+  StrCpy $FailureCode 29
+  ClearErrors
+  File /oname=$PLUGINSDIR\WanxiangSetup.exe "WanxiangSetup.exe"
   IfErrors install_failed
-  StrCmp $0 "0" 0 install_failed
-  Sleep 800
+prepare_update:
+  StrCpy $FailureCode 29
+  DetailPrint "正在关闭旧版万象设置与输入服务…"
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\WanxiangSetup.exe" /prepare-update:"$INSTDIR"' $0
+  IfErrors install_failed
+  StrCmp $0 "0" service_stopped
+  StrCmp $0 "28" update_busy
+  Goto install_failed
+update_busy:
+  StrCpy $FailureCode 28
+  IfSilent install_failed
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "万象拼音设置窗口、部署任务或程序文件仍在使用。请关闭设置窗口并等待部署、同步等操作完成，然后重试。安装器不会强制结束进程。" IDRETRY prepare_update
+  SetErrorLevel 28
+  Abort
 service_stopped:
   StrCpy $FailureCode 21
   FileOpen $1 "$INSTDIR\${MARKER}" w
@@ -487,10 +510,24 @@ FunctionEnd
 Section "Uninstall"
   SetShellVarContext all
   ClearErrors
-  ExecWait '"$INSTDIR\WanxiangServer.exe" /q' $0
+  ; The installed helper can safely wait for settings and the server, but
+  ; cannot probe its own running executable. Use a private temporary copy.
+  InitPluginsDir
+  CopyFiles /SILENT "$INSTDIR\WanxiangSetup.exe" "$PLUGINSDIR"
   IfErrors uninstall_failed
-  StrCmp $0 "0" 0 uninstall_failed
-  Sleep 800
+un_prepare_update:
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\WanxiangSetup.exe" /prepare-update:"$INSTDIR"' $0
+  IfErrors uninstall_failed
+  StrCmp $0 "0" un_prepared
+  StrCmp $0 "28" 0 uninstall_failed
+  IfSilent un_busy
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "万象拼音设置或部署任务仍在运行，或程序文件仍被占用。请关闭设置窗口并等待操作完成后重试。" IDRETRY un_prepare_update
+un_busy:
+  SetErrorLevel 28
+  Abort
+un_prepared:
+  ClearErrors
   ExecWait '"$INSTDIR\WanxiangSetup.exe" /u' $0
   IfErrors uninstall_failed
   StrCmp $0 "0" 0 uninstall_failed

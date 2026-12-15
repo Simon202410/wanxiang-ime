@@ -8,9 +8,19 @@
 #include <thread>
 
 #include "InstallOptionsDlg.h"
+#include "UpgradePreflight.h"
 
 #include <ShellScalingApi.h>
+#include <exdisp.h>
+#include <shldisp.h>
+#include <shlobj.h>
+#include <shlguid.h>
+#include <servprov.h>
+#include <atlcomcli.h>
 #pragma comment(lib, "Shcore.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "uuid.lib")
 CAppModule _Module;
 
 static int Run(LPTSTR lpCmdLine);
@@ -53,6 +63,47 @@ static std::wstring install_dir() {
   size_t pos = dir.find_last_of(L"\\");
   dir.resize(pos);
   return dir;
+}
+
+// Ask the existing desktop Explorer to launch the installed settings program.
+// An elevated installer may be running with a different administrator's
+// credentials; never initialize the user's Rime workspace in that account.
+static int LaunchSettingsForDesktopUser() {
+  const auto root = install_dir();
+  const auto target = root + L"\\WanxiangDeployer.exe";
+  if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) return 1;
+  CComPtr<IShellWindows> windows;
+  HRESULT hr = windows.CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER);
+  if (FAILED(hr)) return 1;
+  CComVariant location(static_cast<long>(CSIDL_DESKTOP));
+  CComVariant empty;
+  long desktop_handle = 0;
+  CComPtr<IDispatch> desktop;
+  hr = windows->FindWindowSW(&location, &empty, SWC_DESKTOP, &desktop_handle,
+                              SWFO_NEEDDISPATCH, &desktop);
+  if (FAILED(hr) || !desktop) return 1;
+  CComQIPtr<IServiceProvider> provider(desktop);
+  if (!provider) return 1;
+  CComPtr<IShellBrowser> browser;
+  hr = provider->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser));
+  if (FAILED(hr) || !browser) return 1;
+  CComPtr<IShellView> view;
+  hr = browser->QueryActiveShellView(&view);
+  if (FAILED(hr) || !view) return 1;
+  CComPtr<IDispatch> background;
+  hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&background));
+  if (FAILED(hr) || !background) return 1;
+  CComQIPtr<IShellFolderViewDual> folder(background);
+  if (!folder) return 1;
+  CComPtr<IDispatch> application;
+  hr = folder->get_Application(&application);
+  if (FAILED(hr) || !application) return 1;
+  CComQIPtr<IShellDispatch2> shell(application);
+  if (!shell) return 1;
+  hr = shell->ShellExecute(CComBSTR(target.c_str()), CComVariant(L"/install"),
+                           CComVariant(root.c_str()), CComVariant(L"open"),
+                           CComVariant(static_cast<long>(SW_SHOWNORMAL)));
+  return SUCCEEDED(hr) ? 0 : 1;
 }
 
 static int CustomInstall(bool installing) {
@@ -162,6 +213,32 @@ LPCTSTR GetParamByPrefix(LPCTSTR lpCmdLine, LPCTSTR prefix) {
 
 static int Run(LPTSTR lpCmdLine) {
   constexpr bool silent = true;
+  if (!wcscmp(L"/launch-settings", lpCmdLine)) {
+    try {
+      return LaunchSettingsForDesktopUser();
+    } catch (...) {
+      return 1;
+    }
+  }
+  // The installer extracts this new helper to its private temp directory.
+  // Only the already registered installation is eligible for this command.
+  if (auto path = GetParamByPrefix(lpCmdLine, L"/prepare-update:")) {
+    if (!IsProcAdmin()) return wanxiang::installer::kPreflightFailed;
+    try {
+      std::wstring root(path);
+      if (root.size() >= 2 && root.front() == L'"' && root.back() == L'"')
+        root = root.substr(1, root.size() - 2);
+      std::wstring registered;
+      if (RegGetStringValue(HKEY_LOCAL_MACHINE, L"Software\\Wanxiang\\IME",
+                            L"InstallDir", registered, KEY_WOW64_32KEY) != ERROR_SUCCESS ||
+          root.empty() || registered.empty() ||
+          !wanxiang::installer::SamePath(fs::path(root), fs::path(registered)))
+        return wanxiang::installer::kPreflightFailed;
+      return wanxiang::installer::PrepareUpdate(fs::path(root));
+    } catch (...) {
+      return wanxiang::installer::kPreflightFailed;
+    }
+  }
   // parameter /? or /help to show commandline args
   if (!wcscmp(L"/?", lpCmdLine) || !wcscmp(L"/help", lpCmdLine)) {
     WCHAR msg[1024] = {0};

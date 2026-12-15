@@ -34,6 +34,47 @@ using System.Runtime.InteropServices;
 public static class WanxiangPathCheck {
     [DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     public static extern uint GetLongPathName(string path, StringBuilder output, uint size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW", ExactSpelling = true)]
+    private static extern IntPtr FindWindow(string className, string windowName);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr window);
+    public static IntPtr FindSettingsWindow() {
+        IntPtr window = FindWindow("WanxiangSettingsCenter", null);
+        return window != IntPtr.Zero && IsWindowVisible(window) ? window : IntPtr.Zero;
+    }
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    private delegate bool EnumChildProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc callback, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr ReadControlText(IntPtr window, uint message, UIntPtr size,
+        StringBuilder value, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW", ExactSpelling = true)]
+    public static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
+    public static IntPtr FindControl(IntPtr parent, string type, string text) {
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(parent, delegate(IntPtr window, IntPtr ignored) {
+            if (!IsWindowVisible(window) || !IsWindowEnabled(window)) return true;
+            var cls = new StringBuilder(64);
+            GetClassName(window, cls, cls.Capacity);
+            if (!string.Equals(cls.ToString(), type, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrEmpty(text)) {
+                var value = new StringBuilder(256);
+                UIntPtr result;
+                if (ReadControlText(window, 0x000D, (UIntPtr)(uint)value.Capacity, value,
+                    0x0002, 100, out result) == IntPtr.Zero || value.ToString() != text) return true;
+            }
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
 }
 '@
 function Get-ExistingLongPath([string]$path, [string]$kind) {
@@ -73,6 +114,77 @@ function Check-StartMenu {
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Settings shortcut bytes (base64): $([Convert]::ToBase64String([IO.File]::ReadAllBytes($settingsLink)))"
         throw "Native settings shortcut verification failed: exit code $LASTEXITCODE"
+    }
+}
+function Wait-SettingsWindow($process) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($process.HasExited) { throw 'Settings process exited before opening its window' }
+        $candidate = [WanxiangPathCheck]::FindSettingsWindow()
+        if ($candidate -ne [IntPtr]::Zero) {
+            [uint32]$owner = 0
+            [void][WanxiangPathCheck]::GetWindowThreadProcessId($candidate, [ref]$owner)
+            if ($owner -eq $process.Id) { return $candidate }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'Settings window did not open'
+}
+function Wait-GuideControl($process, [IntPtr]$window, [string]$type, $text, [int]$seconds = 30) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ($process.HasExited) { throw "Settings exited before showing [$text]" }
+        $control = [WanxiangPathCheck]::FindControl($window, $type, $text)
+        if ($control -ne [IntPtr]::Zero) { return $control }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Settings control did not appear: [$type] [$text]"
+}
+function Click-GuideButton($process, [IntPtr]$window, [string]$name, [int]$seconds = 30) {
+    $button = Wait-GuideControl $process $window 'Button' $name $seconds
+    if (-not [WanxiangPathCheck]::PostMessage($button, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)) {
+        throw "Cannot click settings button [$name]"
+    }
+    Write-Host "Clicked wizard button [$name]"
+}
+function Check-FirstRunWizard {
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $settingsReg = 'HKCU:\Software\Wanxiang\IME'
+    $settings = Start-Process -FilePath $exe -ArgumentList '/install' -PassThru
+    try {
+        $window = Wait-SettingsWindow $settings
+        [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+        Click-GuideButton $settings $window '开始部署（下一步）'
+        [void](Wait-GuideControl $settings $window 'Static' '选择候选窗口主题' 300)
+        if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
+            throw 'Guide entered theme selection before deployment completed'
+        }
+        # The completion value must be absent until the user clicks Finish.
+        # Get-ItemPropertyValue throws if the named value does not exist,
+        # even with SilentlyContinue. Inspect the key's value names instead.
+        if ((Test-Path -LiteralPath $settingsReg) -and
+            ((Get-Item -LiteralPath $settingsReg).GetValueNames() -contains 'SettingsOnboardingGeneration')) {
+            throw 'Deployment alone incorrectly marked onboarding completed'
+        }
+        Click-GuideButton $settings $window '下一步'
+        [void](Wait-GuideControl $settings $window 'Static' '设置输入方式')
+        [void](Wait-GuideControl $settings $window 'ComboBox' $null)
+        Click-GuideButton $settings $window '完成'
+        [void](Wait-GuideControl $settings $window 'Button' '输入方案')
+        [void](Wait-GuideControl $settings $window 'Static' '输入方案')
+        if ($settings.HasExited -or $window -ne [WanxiangPathCheck]::FindSettingsWindow()) {
+            throw 'Completing the wizard did not retain the same settings window'
+        }
+        $generation = Get-ItemPropertyValue -LiteralPath $settingsReg -Name 'SettingsOnboardingGeneration'
+        if ($generation -ne (Get-Item -LiteralPath (Join-Path $root 'wanxiang-deployment.marker')).LastWriteTimeUtc.ToFileTimeUtc()) {
+            throw 'Wizard did not record the completed installation generation'
+        }
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) { throw 'Completed settings window did not close normally' }
+        Write-Host 'Verified guide: deploy, theme, input type, completion in the same settings window.'
+    } finally {
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
     }
 }
 function Check-Original {
@@ -135,6 +247,8 @@ $installErrors = @{
     25 = 'Cannot register service autostart'
     26 = 'Cannot create the settings shortcut'
     27 = 'Cannot remove obsolete shortcuts'
+    28 = 'Settings, deployment, or another program still holds an installed file'
+    29 = 'Upgrade preflight could not verify or inspect the installed programs'
 }
 function Run-Silent([string]$exe, [string]$arguments = '/S') {
     Write-Host "Running: $exe $arguments"
@@ -173,7 +287,7 @@ try {
     if (-not (Test-Path (Join-Path $root 'wanxiang-deployment.marker'))) {
         throw 'Missing pending-deployment marker'
     }
-    Run-Silent (Join-Path $root 'WanxiangDeployer.exe') '/deploy'
+    Check-FirstRunWizard
     if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
         throw 'Successful deployment did not record completion'
     }
@@ -194,8 +308,57 @@ try {
     foreach ($name in $legacyLinks) {
         New-Item -ItemType File -Path (Join-Path $startMenu $name) -Force | Out-Null
     }
-    Write-Host 'Upgrade using the registered custom install root'
-    Run-Silent $Installer
+    # An incompatible file lock must be reported before any payload is
+    # changed. Do not let a silent install continue with mixed binaries.
+    $settingsExe = Join-Path $root 'WanxiangDeployer.exe'
+    $deploymentMarker = Join-Path $root 'wanxiang-deployment.marker'
+    $markerBefore = (Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc
+    $exeHashBefore = (Get-FileHash -LiteralPath $settingsExe).Hash
+    $lock = [IO.File]::Open($settingsExe, [IO.FileMode]::Open,
+        [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($blockedUpgrade.ExitCode -ne 28) {
+            throw "Upgrade with a locked executable must return 28, got $($blockedUpgrade.ExitCode)"
+        }
+        if ((Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc -ne $markerBefore) {
+            throw 'Blocked upgrade modified installation state'
+        }
+        if ((Get-FileHash -LiteralPath $settingsExe).Hash -ne $exeHashBefore) {
+            throw 'Blocked upgrade modified the settings executable'
+        }
+    } finally {
+        $lock.Dispose()
+    }
+    Write-Host 'Verified locked executable blocks upgrade without changing the deployment marker.'
+
+    # Reproduce upgrading while the actual, idle unified settings center
+    # remains open. The installer must close it gracefully and wait for exit.
+    $settings = Start-Process -FilePath $settingsExe -PassThru
+    try {
+        $window = [IntPtr]::Zero
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
+        while ([DateTime]::UtcNow -lt $deadline) {
+            if ($settings.HasExited) { throw 'Settings process exited before its window opened' }
+            $candidate = [WanxiangPathCheck]::FindSettingsWindow()
+            if ($candidate -ne [IntPtr]::Zero) {
+                [uint32]$windowProcess = 0
+                [void][WanxiangPathCheck]::GetWindowThreadProcessId($candidate, [ref]$windowProcess)
+                if ($windowProcess -eq $settings.Id) { $window = $candidate; break }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if ($window -eq [IntPtr]::Zero) { throw 'Settings window did not open' }
+        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Button' '输入方案')
+        Write-Host 'Upgrade using the registered custom install root with settings window open'
+        Run-Silent $Installer
+        if (-not $settings.WaitForExit(5000)) { throw 'Upgrade left the settings process running' }
+    } finally {
+        # Disposable CI cleanup only, never a production installer action.
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
+    }
     Check-Original
     Check-InstallRoot
     Check-StartMenu
@@ -204,6 +367,19 @@ try {
         throw 'Upgrade unexpectedly deployed user resources'
     }
     Run-Silent (Join-Path $root 'WanxiangDeployer.exe') '/deploy'
+    # Even a successful CLI redeployment must not skip the new install's guide.
+    $settings = Start-Process -FilePath $settingsExe -PassThru
+    try {
+        $window = Wait-SettingsWindow $settings
+        [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+        [void](Wait-GuideControl $settings $window 'Button' '下一步')
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) { throw 'Incomplete guide did not close normally' }
+        Write-Host 'Verified that deployment and completion of the new installation guide are independent.'
+    } finally {
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
+    }
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Upgrade removed user data' }
     Run-Silent (Join-Path $root 'uninstall.exe')
     Check-Original

@@ -46,6 +46,15 @@ assert "Uninstall\\WanxiangIME" in installer
 assert 'InstallDir "$PROGRAMFILES64\\wanxiang-ime"' in installer
 assert '!insertmacro MUI_PAGE_DIRECTORY' in installer
 assert '!define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings' in installer
+launch = installer.split("Function LaunchSettings\n", 1)[1].split("FunctionEnd", 1)[0]
+assert '/launch-settings' in launch
+setup = (ROOT / "WeaselSetup/WeaselSetup.cpp").read_text(encoding="utf-8-sig")
+assert "LaunchSettingsForDesktopUser" in setup and 'CComVariant(L"/install")' in setup
+center = (ROOT / "WeaselDeployer/SettingsCenter.cpp").read_text(encoding="utf-8-sig")
+assert 'OnboardingPending(install_generation_)' in center
+finish = center.split("void FinishOnboarding()", 1)[1].split("bool ThemeDirty()", 1)[0]
+assert "RecordOnboarding(install_generation_)" in finish
+assert "DestroyWindow" not in finish
 section = installer.split('Section "Wanxiang Pinyin"', 1)[1].split('SectionEnd', 1)[0]
 assert 'WanxiangDeployer.exe" /install' not in section
 assert 'ExecWait \'"$INSTDIR\\WanxiangDeployer.exe" /deploy' not in section
@@ -55,6 +64,12 @@ assert not re.search(r'(?m)^\s*GetFullPathName\s', installer), (
     'NSIS GetFullPathName rejects nonexistent custom installation destinations')
 assert 'wanxiang-deployment.marker' in section
 assert 'Call un.CheckOwnedRoot' in installer
+assert '/prepare-update:' in section
+assert section.index('/prepare-update:') < section.index('File "LICENSE.txt"')
+preflight = (ROOT / "WeaselSetup/UpgradePreflight.h").read_text(encoding="utf-8-sig")
+assert "WM_CLOSE" in preflight
+assert "WaitForSingleObject" in preflight
+assert "TerminateProcess(" not in preflight
 assert "wanxiang-ime-windows-" in installer
 assert "Software\\Rime" not in installer
 assert 'RMDir /r "$APPDATA' not in installer  # Read-only destination checks are allowed.

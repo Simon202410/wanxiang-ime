@@ -203,6 +203,38 @@ bool WorkspaceReady() {
   return true;
 }
 
+// Deployment and onboarding have separate lifecycles. A compiled workspace
+// is not proof that the user has finished choosing a theme/input type.
+constexpr wchar_t kOnboardingKey[] = L"Software\\Wanxiang\\IME";
+constexpr wchar_t kOnboardingValue[] = L"SettingsOnboardingGeneration";
+
+ULONGLONG InstallGeneration() {
+  const auto marker = WeaselSharedDataPath().parent_path() / L"wanxiang-deployment.marker";
+  WIN32_FILE_ATTRIBUTE_DATA info{};
+  if (!GetFileAttributesExW(marker.c_str(), GetFileExInfoStandard, &info) ||
+      (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+    return 0;
+  ULARGE_INTEGER generation{};
+  generation.LowPart = info.ftLastWriteTime.dwLowDateTime;
+  generation.HighPart = info.ftLastWriteTime.dwHighDateTime;
+  return generation.QuadPart;
+}
+
+bool OnboardingPending(ULONGLONG generation) {
+  if (!generation) return false;  // Manually copied/legacy installations.
+  ULONGLONG completed = 0;
+  DWORD size = sizeof(completed);
+  return RegGetValueW(HKEY_CURRENT_USER, kOnboardingKey, kOnboardingValue,
+                      RRF_RT_REG_QWORD, nullptr, &completed, &size) != ERROR_SUCCESS ||
+         size != sizeof(completed) || completed != generation;
+}
+
+bool RecordOnboarding(ULONGLONG generation) {
+  if (!generation) return true;
+  return RegSetKeyValueW(HKEY_CURRENT_USER, kOnboardingKey, kOnboardingValue,
+                         REG_QWORD, &generation, sizeof(generation)) == ERROR_SUCCESS;
+}
+
 bool SaveSchemaSelection(const std::vector<std::string>& selection) {
   if (selection.empty())
     return false;
@@ -515,18 +547,20 @@ class SettingsCenter {
     if (!Levers())
       return 1;
     ready_ = WorkspaceReady();
-    wizard_ = !ready_;
-    upgrade_ = ready_ && (installing_ || WanxiangDeploymentPending());
+    install_generation_ = InstallGeneration();
+    deployment_pending_ = !ready_ || WanxiangDeploymentPending();
+    wizard_ = installing_ || deployment_pending_ || OnboardingPending(install_generation_);
     LoadSchemas();
     if (ready_) {
       LoadThemes();
       RefreshRuntime();
     }
-    page_ = !ready_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
+    page_ = wizard_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
     if (page_ == Page::Dictionaries)
       LoadDictionaries();
-    SetStatus(ready_ ? L"部署完成" : L"请选择输入方案",
-              ready_ ? StatusKind::Success : StatusKind::Info);
+    SetStatus(deployment_pending_ ? L"请选择输入方案并开始部署" :
+              wizard_ ? L"继续完成设置引导" : L"部署完成",
+              wizard_ ? StatusKind::Info : StatusKind::Success);
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
     InitCommonControlsEx(&controls);
 
@@ -555,7 +589,7 @@ class SettingsCenter {
       return 1;
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
-    if (upgrade_ || (deploy_now_ && ready_))
+    if (deploy_now_ && ready_)
       PostMessageW(hwnd_, kStartUpgrade, 0, 0);
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -1155,10 +1189,8 @@ class SettingsCenter {
     for (size_t i = 0; i < nav_.size(); ++i)
       Place(nav_[i], 12, kHeader + 9 + static_cast<int>(i) * nav_step, kNav - 24, nav_step - 4);
     Place(page_hwnd_, kNav, kHeader, w - kNav, (std::max)(1, h - kHeader - kFooter));
-    Place(primary_, w - 126, h - 49, 108, 34);
     Place(deploy_, w - 216, h - 49, 82, 34);
     Place(sync_, w - 306, h - 49, 82, 34);
-    Place(back_, w - 224, h - 49, 90, 34);
     Place(cancel_, w - 126, h - 49, 108, 34);
     // Height changes only require scrolling; defer rebuilding during a resize
     // gesture or a core operation, then restore the focused control.
@@ -1287,10 +1319,20 @@ class SettingsCenter {
   }
 
   void UpdateChrome() {
+    // Reserve the wider primary slot throughout the guide, so the longer
+    // action label fits without moving buttons between steps. Revert to the
+    // regular footer geometry when Finish switches out of wizard mode.
+    RECT footer_area{};
+    GetClientRect(hwnd_, &footer_area);
+    const int w = Logical(footer_area.right), h = Logical(footer_area.bottom);
+    const int primary_width = wizard_ ? 176 : 108;
+    Place(primary_, w - 18 - primary_width, h - 49, primary_width, 34);
+    Place(back_, w - 18 - primary_width - 98, h - 49, 90, 34);
+
     static constexpr std::array<Page, 4> steps = {
         Page::Prepare, Page::Deploy, Page::Theme, Page::Schemas};
     static constexpr std::array<const wchar_t*, 4> step_names = {
-        L"1  准备方案", L"2  部署", L"3  主题", L"4  输入方案"};
+        L"1  准备方案", L"2  部署", L"3  主题", L"4  输入方式"};
     for (size_t i = 0; i < nav_.size(); ++i) {
       const bool show = !wizard_ || i < steps.size();
       if (show) {
@@ -1313,7 +1355,7 @@ class SettingsCenter {
     std::wstring primary = L"应用";
     bool enabled = !busy_;
     if (page_ == Page::Prepare) {
-      primary = ready_ && !SchemaDirty() ? L"下一步" : L"开始部署";
+      primary = DeploymentRequired() ? L"开始部署（下一步）" : L"下一步";
       enabled = enabled && !selected_.empty();
     } else if (page_ == Page::Deploy) {
       primary = busy_ ? L"部署中…" : L"重试部署";
@@ -1348,6 +1390,15 @@ class SettingsCenter {
 
   void ChangePage(Page page) {
     if (page_ != Page::Deploy) scroll_positions_[page_] = scroll_;
+    if (wizard_ && page == Page::Schemas && page_ != Page::Schemas) {
+      // Expose the selected schemas' real runtime controls without requiring
+      // a new user to discover the disclosure arrows first.
+      for (const auto& id : selected_)
+        if (std::any_of(compiled_.begin(), compiled_.end(),
+                        [&](const auto& schema) { return schema.id == id; }))
+          expanded_schemas_.insert(id);
+      scroll_positions_[page] = 0;
+    }
     page_ = page;
     scroll_ = page == Page::Deploy ? 0 : scroll_positions_[page];
     if (page == Page::Dictionaries)
@@ -1365,6 +1416,29 @@ class SettingsCenter {
   void SetStatus(std::wstring message, StatusKind kind) {
     status_ = std::move(message);
     status_kind_ = kind;
+  }
+
+  bool DeploymentRequired() const {
+    return !ready_ || deployment_pending_ || SchemaDirty();
+  }
+
+  void FinishOnboarding() {
+    if (DeploymentRequired() || RuntimeDirty() || ThemeDirty()) {
+      SetStatus(L"请先完成部署并保存当前设置", StatusKind::Error);
+      UpdateChrome();
+      return;
+    }
+    // Only the final user action records completion, not a successful deploy.
+    if (InstallGeneration() != install_generation_ ||
+        !RecordOnboarding(install_generation_)) {
+      SetStatus(L"无法记录设置引导完成状态，请重试", StatusKind::Error);
+      UpdateChrome();
+      return;
+    }
+    wizard_ = false;
+    SetStatus(L"设置引导已完成", StatusKind::Success);
+    // Retain the same window and the user's current input scheme page.
+    BuildPage();
   }
 
   bool ThemeDirty() const { return themes_selected_ != themes_original_; }
@@ -1444,10 +1518,15 @@ class SettingsCenter {
   }
 
   void BuildSchemas(int width, int& y) {
-    Heading(page_ == Page::Prepare ? L"准备输入方案" : L"输入方案",
+    Heading(page_ == Page::Prepare ? L"准备输入方案" :
+            wizard_ ? L"设置输入方式" : L"输入方案",
         page_ == Page::Prepare
-            ? L"使用内置万象，或导入自己的方案。部署成功后即可设置主题与输入方式。"
-            : L"勾选启用的方案，展开各方案设置输入类型、辅助码等。仅方案列表变更需要部署。",
+            ? (DeploymentRequired()
+                   ? L"至少勾选一个输入方案，也可导入其他方案。点击右下角「开始部署（下一步）」，部署成功后自动进入主题设置。"
+                   : L"当前方案已部署。可调整启用方案，或点击「下一步」进入主题设置。")
+            : wizard_
+                ? L"为已启用的方案选择输入类型（全拼、双拼等）、辅助码与模糊音。确认后点击完成。"
+                : L"勾选启用的方案，展开各方案设置输入类型、辅助码等。仅方案列表变更需要部署。",
         width, y);
     int x = kMargin;
     const bool builtin = std::any_of(schemas_.begin(), schemas_.end(),
@@ -1608,8 +1687,7 @@ class SettingsCenter {
         Rime()->free_deployment_result(&result);
       }
       PageButton(L"返回方案选择", kMargin, y, 138, 34, [this] {
-        upgrade_ = false;
-        ChangePage(ready_ ? Page::Schemas : Page::Prepare);
+        ChangePage(wizard_ ? Page::Prepare : ready_ ? Page::Schemas : Page::Prepare);
       });
       PageButton(L"查看日志", kMargin + 148, y, 100, 34, [] {
         ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1638,7 +1716,8 @@ class SettingsCenter {
           });
     }, [this, target](bool ok) {
       ready_ = ok && WorkspaceReady();
-      if (!ready_) {
+      deployment_pending_ = !ready_ || WanxiangDeploymentPending();
+      if (deployment_pending_) {
         wizard_ = true;
         SetStatus(L"部署失败，请修正后重试", StatusKind::Error);
         BuildPage();
@@ -1649,7 +1728,6 @@ class SettingsCenter {
       RefreshRuntime();
       LoadThemes();
       SetStatus(L"部署完成", StatusKind::Success);
-      upgrade_ = false;
       ChangePage(target);
     });
     BuildPage();
@@ -1686,7 +1764,10 @@ class SettingsCenter {
   }
 
   void BuildThemes(int width, int& y) {
-    Heading(L"主题", L"直接选择配色，预览候选窗口。需要更细的调整时进入编辑模式。", width, y);
+    Heading(wizard_ ? L"选择候选窗口主题" : L"主题",
+            wizard_ ? L"选择喜欢的浅色或深色主题，保留默认配色也可以。点击下一步设置输入方式。"
+                    : L"直接选择配色，预览候选窗口。需要更细的调整时进入编辑模式。",
+            width, y);
     auto light = PageButton(dark_theme_ ? L"浅色主题" : L"✓ 浅色主题",
         kMargin, y, 116, 34, [this] { dark_theme_ = false; BuildPage(); },
         dark_theme_ ? ButtonKind::Normal : ButtonKind::Primary);
@@ -2386,7 +2467,8 @@ class SettingsCenter {
     if (busy_) return;
     switch (page_) {
       case Page::Prepare:
-        if (ready_ && !SchemaDirty()) ChangePage(Page::Theme);
+        if (selected_.empty()) return;
+        if (!DeploymentRequired()) ChangePage(Page::Theme);
         else StartDeploy(Page::Theme, true);
         break;
       case Page::Deploy: StartDeploy(deploy_target_, deploy_save_selection_); break;
@@ -2398,18 +2480,7 @@ class SettingsCenter {
             StartDeploy(Page::Schemas, true);
             return;
           }
-          if (wizard_) {
-            wizard_ = false;
-            SetStatus(L"首次设置完成", StatusKind::Success);
-            // An installer waiting for this result must be allowed to finish.
-            // A normal first launch stays in the same settings center.
-            if (installing_) {
-              result_ = 0;
-              DestroyWindow(hwnd_);
-            } else {
-              BuildPage();
-            }
-          }
+          if (wizard_) FinishOnboarding();
         });
         break;
       default: break;
@@ -2653,9 +2724,17 @@ class SettingsCenter {
           FLASHWINFO flash{sizeof(flash), hwnd_, FLASHW_TRAY, 2, 0};
           FlashWindowEx(&flash);
         }
-        if (!busy_ && ready_ && !wizard_ && top == hwnd_) {
-          if (w == 1) Navigate(Page::Dictionaries);
-          else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
+        if (!busy_ && top == hwnd_ && !wizard_) {
+          if (w == 3 && DiscardChanges()) {
+            install_generation_ = InstallGeneration();
+            deployment_pending_ = !ready_ || WanxiangDeploymentPending();
+            wizard_ = true;
+            SetStatus(L"请完成设置引导", StatusKind::Info);
+            ChangePage(Page::Prepare);
+          } else if (ready_) {
+            if (w == 1) Navigate(Page::Dictionaries);
+            else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
+          }
         }
         return 0;
       }
@@ -2717,7 +2796,10 @@ class SettingsCenter {
         RECT brand{Px(62), 0, client.right - Px(150), Px(kHeader)};
         Text(dc, brand, L"万象拼音 · 设置", title_, high_contrast_ ? palette_.on_accent : palette_.heading);
         RECT right{client.right - Px(145), 0, client.right - Px(18), Px(kHeader)};
-        Text(dc, right, wizard_ ? L"首次配置" : L"设置中心", small_, high_contrast_ ? palette_.on_accent : palette_.heading,
+        const int step = page_ == Page::Prepare ? 1 : page_ == Page::Deploy ? 2 :
+                         page_ == Page::Theme ? 3 : 4;
+        Text(dc, right, wizard_ ? L"设置引导 " + std::to_wstring(step) + L" / 4" : L"设置中心",
+             small_, high_contrast_ ? palette_.on_accent : palette_.heading,
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
         RECT footer_line{0, client.bottom - Px(kFooter), client.right,
                          client.bottom - Px(kFooter) + 1};
@@ -2851,7 +2933,8 @@ class SettingsCenter {
 
   Configurator& configurator_;
   bool installing_, dictionary_page_, dark_theme_, deploy_now_;
-  bool ready_ = false, wizard_ = false, upgrade_ = false, busy_ = false;
+  bool ready_ = false, wizard_ = false, deployment_pending_ = false, busy_ = false;
+  ULONGLONG install_generation_ = 0;
   bool deploy_save_selection_ = false;
   bool sizing_ = false, runtime_saving_ = false;
   bool high_contrast_ = false;
