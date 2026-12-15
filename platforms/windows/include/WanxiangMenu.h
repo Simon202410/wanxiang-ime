@@ -1,7 +1,7 @@
 #pragma once
 
-// Shared presentation for Wanxiang's own native popup menus. Keep the actual
-// HMENU, command IDs, localized strings, and Windows menu input loop intact.
+// Shared presentation for Wanxiang's tray and TSF popup menus. Read the
+// original HMENU commands/labels; own only the normal-mode popup surface.
 #include <windows.h>
 #include <commctrl.h>
 #include <shellscalingapi.h>
@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cwctype>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -265,19 +266,65 @@ inline wchar_t MenuMnemonic(const std::wstring& label) {
   return 0;
 }
 
-// Scope-owned menu data and GDI objects. Only subclass an owner on this
-// thread, and handle only our menu item data. Foreign-thread owners and
-// high contrast use native menus with the same icon set instead.
+// The normal menu has a single outline, not an owner-drawn border inside
+// Windows' nonclient menu frame. The region clips the real outer corners.
+inline HRGN MenuOutlineRegion(int width, int height, int diameter) {
+  if (width <= 0 || height <= 0) return nullptr;
+  // GDI's rounded-region endpoint handling is not the same as a client
+  // rectangle. Construct symmetric, half-open pixel spans explicitly.
+  // This includes the last column/row and clips all four corners equally.
+  const int radius = (std::min)({diameter / 2, width / 2, height / 2});
+  if (radius <= 0) return CreateRectRgn(0, 0, width, height);
+  HRGN shape = CreateRectRgn(0, radius, width, height - radius);
+  HRGN strip = CreateRectRgn(0, 0, 0, 0);
+  if (!shape || !strip) {
+    if (shape) DeleteObject(shape);
+    if (strip) DeleteObject(strip);
+    return nullptr;
+  }
+  for (int row = 0; row < radius; ++row) {
+    const double dy = radius - row - 0.5;
+    const double extent = std::sqrt(radius * static_cast<double>(radius) - dy * dy);
+    const int inset = (std::max)(0, static_cast<int>(std::ceil(radius - extent - 0.5)));
+    if (!SetRectRgn(strip, inset, row, width - inset, row + 1) ||
+        CombineRgn(shape, shape, strip, RGN_OR) == ERROR ||
+        !SetRectRgn(strip, inset, height - row - 1, width - inset, height - row) ||
+        CombineRgn(shape, shape, strip, RGN_OR) == ERROR) {
+      DeleteObject(strip);
+      DeleteObject(shape);
+      return nullptr;
+    }
+  }
+  DeleteObject(strip);
+  return shape;
+}
+
+inline void PaintMenuFrame(HDC dc, int width, int height, int diameter,
+                           int line, COLORREF background, COLORREF border) {
+  if (width <= 2 * line || height <= 2 * line) return;
+  HRGN outer = MenuOutlineRegion(width, height, diameter);
+  HRGN inner = MenuOutlineRegion(width - 2 * line, height - 2 * line,
+                                 (std::max)(0, diameter - 2 * line));
+  if (inner) OffsetRgn(inner, line, line);
+  HBRUSH edge = CreateSolidBrush(border), fill = CreateSolidBrush(background);
+  if (outer && edge) FillRgn(dc, outer, edge);
+  if (inner && fill) FillRgn(dc, inner, fill);
+  if (fill) DeleteObject(fill);
+  if (edge) DeleteObject(edge);
+  if (inner) DeleteObject(inner);
+  if (outer) DeleteObject(outer);
+}
+
 class PopupMenuPresentation {
  public:
   PopupMenuPresentation(HMENU menu, HWND owner, POINT point, bool dark)
       : menu_(menu), owner_(owner), dpi_(MenuDpi(point)),
         palette_(NativeMenuPalette(dark)) {}
   ~PopupMenuPresentation() {
-    Restore();
-    for (auto& item : items_) {
+    ClosePopup();
+    RestoreBitmaps();
+    for (auto& item : items_)
       if (item.icon) DeleteObject(item.icon);
-    }
     if (font_) DeleteObject(font_);
     if (bold_) DeleteObject(bold_);
   }
@@ -285,18 +332,16 @@ class PopupMenuPresentation {
   PopupMenuPresentation& operator=(const PopupMenuPresentation&) = delete;
 
   UINT Track(POINT point, UINT flags) {
-    if (!Prepare()) return NativeTrack(point, flags | TPM_NONOTIFY);
-    if (!palette_.high_contrast && owner_ &&
-        GetWindowThreadProcessId(owner_, nullptr) == GetCurrentThreadId() &&
-        SetWindowSubclass(owner_, OwnerProc, SubclassId(),
-                          reinterpret_cast<DWORD_PTR>(this))) {
-      subclassed_ = true;
-      if (Install(true)) return NativeTrack(point, flags);
-      Restore();
+    if (!Prepare()) return NativeTrack(point, flags);
+    if (!palette_.high_contrast && owner_ && IsWindow(owner_) && !GetCapture() &&
+        GetWindowThreadProcessId(owner_, nullptr) == GetCurrentThreadId()) {
+      if (auto command = TrackPopup(point, flags)) return *command;
+      ClosePopup();
     }
-    // Native fallback is still fully keyboard accessible and uses alpha icons.
-    if (!Install(false)) Restore();
-    return NativeTrack(point, flags | TPM_NONOTIFY);
+    // Accessibility/high-contrast, unsupported menus or failed activation:
+    // use the unchanged system menu, with its native keyboard behavior.
+    if (!InstallBitmaps()) RestoreBitmaps();
+    return NativeTrack(point, flags);
   }
 
  private:
@@ -304,40 +349,48 @@ class PopupMenuPresentation {
     MENUITEMINFOW original{sizeof(MENUITEMINFOW)};
     std::wstring text;
     HBITMAP icon = nullptr;
+    int height = 0;
     bool separator = false;
     bool changed = false;
   };
 
   int Px(int n) const { return (std::max)(1, MulDiv(n, dpi_, 96)); }
-  UINT_PTR SubclassId() const { return reinterpret_cast<UINT_PTR>(this); }
-
+  bool Enabled(int index) const {
+    return index >= 0 && static_cast<size_t>(index) < items_.size() &&
+           !items_[index].separator &&
+           !(items_[index].original.fState & (MFS_DISABLED | MFS_GRAYED));
+  }
   UINT NativeTrack(POINT point, UINT flags) const {
     if (!owner_ || !IsWindow(owner_)) return 0;
-    return TrackPopupMenuEx(menu_, flags | TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                            point.x, point.y, owner_, nullptr);
+    return TrackPopupMenuEx(menu_, flags | TPM_RETURNCMD | TPM_RIGHTBUTTON |
+                            TPM_NONOTIFY, point.x, point.y, owner_, nullptr);
+  }
+  HFONT Font(bool is_default = false) const {
+    if (is_default && bold_) return bold_;
+    return font_ ? font_ : reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
   }
 
   bool Prepare() {
     const int count = GetMenuItemCount(menu_);
-    if (count <= 0) return false;
+    if (count <= 0 || count > 128) return false;
     items_.resize(static_cast<size_t>(count));
-    const int icon_size = (std::min)(128, Px(20));
+    const int icon_size = (std::min)(128, Px(18));
     for (UINT i = 0; i < items_.size(); ++i) {
       auto& item = items_[i];
-      item.original.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_DATA |
-                            MIIM_BITMAP | MIIM_SUBMENU;
+      item.original.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_BITMAP | MIIM_SUBMENU;
       if (!GetMenuItemInfoW(menu_, i, TRUE, &item.original) ||
-          item.original.hSubMenu || (item.original.fType & MFT_OWNERDRAW))
+          item.original.hSubMenu ||
+          (item.original.fType & (MFT_OWNERDRAW | MFT_BITMAP | MFT_RADIOCHECK)) ||
+          (item.original.fState & MFS_CHECKED))
         return false;
       item.separator = (item.original.fType & MFT_SEPARATOR) != 0;
       if (item.separator) continue;
       item.text = ReadMenuLabel(menu_, i);
       if (item.text.empty()) return false;
-      const bool disabled = (item.original.fState & (MFS_DISABLED | MFS_GRAYED)) != 0;
+      const bool disabled = !Enabled(static_cast<int>(i));
       item.icon = CreateMenuIcon(item.original.wID, icon_size,
                                  disabled ? palette_.muted : palette_.icon);
     }
-
     NONCLIENTMETRICSW metrics{sizeof(metrics)};
     using SpiForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
     auto spi = reinterpret_cast<SpiForDpi>(GetProcAddress(
@@ -359,62 +412,28 @@ class PopupMenuPresentation {
     return true;
   }
 
-  bool Install(bool owner_draw) {
+  bool InstallBitmaps() {
     for (UINT i = 0; i < items_.size(); ++i) {
       auto& item = items_[i];
+      if (!item.icon) continue;
       MENUITEMINFOW info{sizeof(info)};
-      if (owner_draw) {
-        info.fMask = MIIM_FTYPE | MIIM_DATA;
-        info.fType = item.original.fType | MFT_OWNERDRAW;
-        info.dwItemData = reinterpret_cast<ULONG_PTR>(&item);
-        // Retain the actual menu string for accessibility and restoration.
-        if (!item.separator) {
-          info.fMask |= MIIM_STRING;
-          info.dwTypeData = item.text.data();
-          info.cch = static_cast<UINT>(item.text.size());
-        }
-      } else if (item.icon) {
-        info.fMask = MIIM_BITMAP;
-        info.hbmpItem = item.icon;
-      } else {
-        continue;
-      }
+      info.fMask = MIIM_BITMAP;
+      info.hbmpItem = item.icon;
       if (!SetMenuItemInfoW(menu_, i, TRUE, &info)) return false;
       item.changed = true;
     }
     return true;
   }
-
-  void Restore() {
-    if (IsMenu(menu_)) {
-      for (UINT i = 0; i < items_.size(); ++i) {
-        auto& item = items_[i];
-        if (!item.changed) continue;
-        MENUITEMINFOW info = item.original;
-        info.fMask = MIIM_FTYPE | MIIM_DATA | MIIM_BITMAP;
-        if (!item.separator) {
-          info.fMask |= MIIM_STRING;
-          info.dwTypeData = item.text.data();
-          info.cch = static_cast<UINT>(item.text.size());
-        }
-        SetMenuItemInfoW(menu_, i, TRUE, &info);
-        item.changed = false;
-      }
+  void RestoreBitmaps() {
+    if (!IsMenu(menu_)) return;
+    for (UINT i = 0; i < items_.size(); ++i) {
+      auto& item = items_[i];
+      if (!item.changed) continue;
+      MENUITEMINFOW info = item.original;
+      info.fMask = MIIM_BITMAP;
+      SetMenuItemInfoW(menu_, i, TRUE, &info);
+      item.changed = false;
     }
-    if (subclassed_ && owner_ && IsWindow(owner_))
-      RemoveWindowSubclass(owner_, OwnerProc, SubclassId());
-    subclassed_ = false;
-  }
-
-  Item* Find(ULONG_PTR data) {
-    for (auto& item : items_)
-      if (reinterpret_cast<ULONG_PTR>(&item) == data) return &item;
-    return nullptr;
-  }
-
-  HFONT Font(bool is_default = false) const {
-    if (is_default && bold_) return bold_;
-    return font_ ? font_ : reinterpret_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
   }
 
   static void Fill(HDC dc, RECT r, COLORREF color) {
@@ -422,40 +441,255 @@ class PopupMenuPresentation {
     if (brush) { FillRect(dc, &r, brush); DeleteObject(brush); }
   }
 
-  void Measure(MEASUREITEMSTRUCT& measure, const Item& item) const {
-    if (item.separator) {
-      measure.itemWidth = Px(12);
-      measure.itemHeight = Px(9);
-      return;
-    }
+  bool Measure(POINT point, RECT& work) {
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor))
+      return false;
+    work = monitor.rcWork;
     HDC dc = GetDC(owner_);
-    RECT text{};
-    if (dc) {
-      auto old = SelectObject(dc, Font((item.original.fState & MFS_DEFAULT) != 0));
-      DrawTextW(dc, item.text.c_str(), static_cast<int>(item.text.size()), &text,
-                DT_CALCRECT | DT_SINGLELINE);
-      SelectObject(dc, old);
-      ReleaseDC(owner_, dc);
+    if (!dc) return false;
+    content_width_ = Px(144);
+    content_height_ = 0;
+    for (auto& item : items_) {
+      if (item.separator) {
+        item.height = Px(7);
+      } else {
+        RECT text{};
+        auto old = SelectObject(dc, Font((item.original.fState & MFS_DEFAULT) != 0));
+        DrawTextW(dc, item.text.c_str(), static_cast<int>(item.text.size()), &text,
+                  DT_CALCRECT | DT_SINGLELINE);
+        SelectObject(dc, old);
+        content_width_ = (std::max)(content_width_, static_cast<int>(text.right) + Px(44));
+        item.height = (std::max)(Px(30), static_cast<int>(text.bottom) + Px(10));
+      }
+      content_height_ += item.height;
     }
-    measure.itemWidth = (std::max)(Px(154), static_cast<int>(text.right) + Px(58));
-    measure.itemHeight = (std::max)(Px(32), static_cast<int>(text.bottom) + Px(12));
+    ReleaseDC(owner_, dc);
+    // 1 DIP outline and 2 DIP breathing space; no system frame/gutter.
+    line_ = Px(1);
+    inset_ = line_ + Px(2);
+    diameter_ = Px(8);
+    width_ = content_width_ + 2 * inset_;
+    height_ = content_height_ + 2 * inset_;
+    return width_ <= work.right - work.left && height_ <= work.bottom - work.top;
   }
 
-  void Draw(const DRAWITEMSTRUCT& draw, const Item& item) const {
+  bool CreatePopup(POINT point, UINT flags) {
+    RECT work{};
+    if (!Measure(point, work)) return false;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCWSTR>(&PopupProc), &module_))
+      return false;
+    class_name_ = L"WanxiangMenu_" + std::to_wstring(reinterpret_cast<ULONG_PTR>(this));
+    WNDCLASSW wc{};
+    wc.hInstance = module_;
+    wc.lpfnWndProc = PopupProc;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = class_name_.c_str();
+    if (!RegisterClassW(&wc)) return false;
+    registered_ = true;
+    LONG x = point.x, y = point.y;
+    if (flags & TPM_RIGHTALIGN) x -= width_;
+    else if (flags & TPM_CENTERALIGN) x -= width_ / 2;
+    if (flags & TPM_BOTTOMALIGN) y -= height_;
+    else if (flags & TPM_VCENTERALIGN) y -= height_ / 2;
+    else if (y + height_ > work.bottom && point.y - height_ >= work.top)
+      y = point.y - height_;
+    x = (std::clamp)(x, work.left, work.right - width_);
+    y = (std::clamp)(y, work.top, work.bottom - height_);
+    previous_foreground_ = GetForegroundWindow();
+    previous_focus_ = GetFocus();
+    popup_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        class_name_.c_str(), L"Wanxiang context menu", WS_POPUP | WS_CLIPCHILDREN,
+        x, y, width_, height_, owner_, nullptr, module_, this);
+    if (!popup_) return false;
+    HRGN shape = MenuOutlineRegion(width_, height_, diameter_);
+    if (!shape) return false;
+    if (!SetWindowRgn(popup_, shape, FALSE)) {
+      DeleteObject(shape);
+      return false;
+    }
+    // Native listbox exposes real strings, focus and selection to Windows
+    // accessibility. The frame and item painting are entirely ours.
+    list_ = CreateWindowExW(0, L"LISTBOX", L"Wanxiang menu",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | LBS_NOTIFY | LBS_OWNERDRAWVARIABLE |
+        LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT,
+        inset_, inset_, content_width_, content_height_, popup_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(1)), module_, nullptr);
+    if (!list_) return false;
+    SendMessageW(list_, WM_SETFONT, reinterpret_cast<WPARAM>(Font()), FALSE);
+    for (size_t i = 0; i < items_.size(); ++i) {
+      const auto& item = items_[i];
+      const LRESULT index = SendMessageW(list_, LB_ADDSTRING, 0,
+          reinterpret_cast<LPARAM>(item.separator ? L"" : item.text.c_str()));
+      if (index != static_cast<LRESULT>(i) ||
+          SendMessageW(list_, LB_SETITEMHEIGHT, i, item.height) == LB_ERR)
+        return false;
+    }
+    RECT list_client{}, first{}, last{};
+    if (!GetClientRect(list_, &list_client) ||
+        SendMessageW(list_, LB_GETITEMRECT, 0, reinterpret_cast<LPARAM>(&first)) == LB_ERR ||
+        SendMessageW(list_, LB_GETITEMRECT, items_.size() - 1,
+                     reinterpret_cast<LPARAM>(&last)) == LB_ERR ||
+        first.top != 0 || last.bottom > list_client.bottom ||
+        list_client.right != content_width_)
+      return false;
+    return true;
+  }
+
+  std::optional<UINT> TrackPopup(POINT point, UINT flags) {
+    if (!CreatePopup(point, flags)) return std::nullopt;
+    ShowWindow(popup_, SW_SHOWNORMAL);
+    SetForegroundWindow(popup_);
+    if (!popup_ || !list_ || GetForegroundWindow() != popup_) return std::nullopt;
+    SetFocus(list_);
+    if (!popup_ || !list_ || GetFocus() != list_) return std::nullopt;
+    SetCapture(popup_);
+    if (!popup_ || GetCapture() != popup_) return std::nullopt;
+    tracking_ = true;
+    UpdateWindow(popup_);
+    // Like TrackPopupMenu, run a scoped message loop. Do not swallow
+    // WM_QUIT or dispatch a command until the popup has been destroyed.
+    MSG message{};
+    while (!done_ && popup_ && IsWindow(owner_)) {
+      const BOOL status = GetMessageW(&message, nullptr, 0, 0);
+      if (status <= 0) {
+        if (status == 0) PostQuitMessage(static_cast<int>(message.wParam));
+        break;
+      }
+      if ((message.hwnd == popup_ || message.hwnd == list_) &&
+          HandleInput(message.message, message.wParam))
+        continue;
+      TranslateMessage(&message);
+      DispatchMessageW(&message);
+    }
+    const UINT command = command_;
+    ClosePopup();
+    return command;
+  }
+
+  void ClosePopup() {
+    const HWND popup = popup_;
+    const bool restore_foreground = popup && GetForegroundWindow() == popup;
+    tracking_ = false;
+    if (popup && GetCapture() == popup) ReleaseCapture();
+    if (popup && IsWindow(popup)) DestroyWindow(popup);
+    popup_ = list_ = nullptr;
+    if (restore_foreground && previous_foreground_ && IsWindow(previous_foreground_)) {
+      SetForegroundWindow(previous_foreground_);
+      if (previous_focus_ && IsWindow(previous_focus_) &&
+          GetWindowThreadProcessId(previous_focus_, nullptr) == GetCurrentThreadId() &&
+          GetAncestor(previous_focus_, GA_ROOT) == GetForegroundWindow())
+        SetFocus(previous_focus_);
+    }
+    if (registered_) UnregisterClassW(class_name_.c_str(), module_);
+    registered_ = false;
+  }
+
+  void Select(int index) {
+    if (!Enabled(index)) index = -1;
+    if (!list_ || index == selected_) return;
+    selected_ = index;
+    SendMessageW(list_, LB_SETCURSEL, static_cast<WPARAM>(index), 0);
+    if (index < 0) InvalidateRect(list_, nullptr, FALSE);
+  }
+  void Step(int direction, bool from_edge = false) {
+    const int count = static_cast<int>(items_.size());
+    if (!count) return;
+    int index = selected_;
+    if (from_edge || index < 0)
+      index = direction > 0 ? -1 : count;
+    for (int i = 0; i < count; ++i) {
+      index = (index + direction + count) % count;
+      if (Enabled(index)) { Select(index); return; }
+    }
+  }
+  int Hit() const {
+    if (!list_) return -1;
+    POINT point{};
+    RECT rect{};
+    if (!GetCursorPos(&point) || !ScreenToClient(list_, &point) ||
+        !GetClientRect(list_, &rect) || !PtInRect(&rect, point)) return -1;
+    const auto result = SendMessageW(list_, LB_ITEMFROMPOINT, 0,
+                                    MAKELPARAM(point.x, point.y));
+    if (HIWORD(result)) return -1;
+    const int index = LOWORD(result);
+    RECT row{};
+    if (SendMessageW(list_, LB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&row)) == LB_ERR ||
+        !PtInRect(&row, point)) return -1;
+    return index;
+  }
+  void Choose(int index) {
+    if (!Enabled(index)) return;
+    command_ = items_[index].original.wID;
+    done_ = true;
+  }
+
+  bool HandleInput(UINT message, WPARAM w) {
+    switch (message) {
+      case WM_MOUSEMOVE: Select(Hit()); return true;
+      case WM_LBUTTONDOWN:
+      case WM_RBUTTONDOWN: {
+        const int index = Hit();
+        outside_press_ = index < 0;
+        Select(index);
+        pressed_ = Enabled(index) ? index : -1;
+        return true;
+      }
+      case WM_LBUTTONUP:
+      case WM_RBUTTONUP: {
+        const int index = Hit();
+        if (outside_press_ || index < 0) done_ = true;
+        else if (pressed_ >= 0) Choose(index);
+        outside_press_ = false;
+        pressed_ = -1;
+        return true;
+      }
+      case WM_MBUTTONDOWN:
+      case WM_XBUTTONDOWN: done_ = true; return true;
+      case WM_MOUSEWHEEL: Step(GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1); return true;
+      case WM_CONTEXTMENU: return true;
+      case WM_KEYDOWN:
+      case WM_SYSKEYDOWN:
+        switch (w) {
+          case VK_ESCAPE: case VK_TAB: done_ = true; return true;
+          case VK_UP: Step(-1); return true;
+          case VK_DOWN: Step(1); return true;
+          case VK_HOME: Step(1, true); return true;
+          case VK_END: Step(-1, true); return true;
+          case VK_RETURN: case VK_SPACE: Choose(selected_); return true;
+          case VK_LEFT: case VK_RIGHT: return true;
+        }
+        // Translate other keys to WM_CHAR/WM_SYSCHAR for mnemonics.
+        return false;
+      case WM_CHAR:
+      case WM_SYSCHAR: {
+        const auto key = static_cast<wchar_t>(std::towlower(static_cast<wchar_t>(w)));
+        for (int i = 0; key && i < static_cast<int>(items_.size()); ++i)
+          if (Enabled(i) && MenuMnemonic(items_[i].text) == key) { Choose(i); break; }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void Draw(const DRAWITEMSTRUCT& draw) const {
+    if (draw.itemID >= items_.size()) return;
+    const auto& item = items_[draw.itemID];
     HDC dc = draw.hDC;
     RECT r = draw.rcItem;
     const int saved = SaveDC(dc);
     if (!saved) return;
     IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
     Fill(dc, r, palette_.background);
-    const bool disabled = (draw.itemState & (ODS_DISABLED | ODS_GRAYED)) != 0;
-    const bool selected = (draw.itemState & ODS_SELECTED) && !disabled;
     if (item.separator) {
       const LONG y = (r.top + r.bottom) / 2;
-      Fill(dc, {r.left + Px(42), y, r.right - Px(12), y + 1}, palette_.separator);
+      Fill(dc, {r.left + Px(32), y, r.right - Px(8), y + 1}, palette_.separator);
     } else {
-      if (selected) {
-        RECT highlight{r.left + Px(5), r.top + Px(2), r.right - Px(5), r.bottom - Px(2)};
+      const bool disabled = !Enabled(static_cast<int>(draw.itemID));
+      if ((draw.itemState & ODS_SELECTED) && !disabled) {
+        RECT highlight{r.left + Px(1), r.top + Px(1), r.right - Px(1), r.bottom - Px(1)};
         HBRUSH brush = CreateSolidBrush(palette_.selected);
         if (brush) {
           auto old_brush = SelectObject(dc, brush);
@@ -467,74 +701,91 @@ class PopupMenuPresentation {
           DeleteObject(brush);
         }
       }
-      const int size = (std::min)(128, Px(20));
-      HBITMAP icon = item.icon;
-      if (icon) {
+      const int size = (std::min)(128, Px(18));
+      if (item.icon) {
         HDC source = CreateCompatibleDC(dc);
         if (source) {
-          auto old = SelectObject(source, icon);
+          auto old = SelectObject(source, item.icon);
           BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-          AlphaBlend(dc, r.left + Px(13), (r.top + r.bottom - size) / 2, size, size,
+          AlphaBlend(dc, r.left + Px(8), (r.top + r.bottom - size) / 2, size, size,
                      source, 0, 0, size, size, blend);
           SelectObject(source, old);
           DeleteDC(source);
         }
       }
-      RECT text{r.left + Px(43), r.top, r.right - Px(12), r.bottom};
-      SelectObject(dc, Font((draw.itemState & ODS_DEFAULT) != 0 ||
-                            (item.original.fState & MFS_DEFAULT) != 0));
+      RECT text{r.left + Px(32), r.top, r.right - Px(8), r.bottom};
+      SelectObject(dc, Font((item.original.fState & MFS_DEFAULT) != 0));
       SetTextColor(dc, disabled ? palette_.muted : palette_.text);
       SetBkMode(dc, TRANSPARENT);
       DrawTextW(dc, item.text.c_str(), static_cast<int>(item.text.size()), &text,
-                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS |
-                ((draw.itemState & ODS_NOACCEL) ? DT_HIDEPREFIX : 0));
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
-
-    // An inset perimeter, inside the native popup's own frame and shadow.
-    // No undocumented hooks into the system menu window are needed.
-    const int line = Px(1);
-    Fill(dc, {r.left, r.top, r.left + line, r.bottom}, palette_.border);
-    Fill(dc, {r.right - line, r.top, r.right, r.bottom}, palette_.border);
-    if (&item == &items_.front())
-      Fill(dc, {r.left, r.top, r.right, r.top + line}, palette_.border);
-    if (&item == &items_.back())
-      Fill(dc, {r.left, r.bottom - line, r.right, r.bottom}, palette_.border);
+    // No per-row outline: only PaintMenuFrame owns the green perimeter.
     RestoreDC(dc, saved);
   }
 
-  static LRESULT CALLBACK OwnerProc(HWND hwnd, UINT message, WPARAM w, LPARAM l,
-                                    UINT_PTR id, DWORD_PTR data) {
-    auto* self = reinterpret_cast<PopupMenuPresentation*>(data);
-    if (message == WM_MEASUREITEM && l) {
-      auto& measure = *reinterpret_cast<MEASUREITEMSTRUCT*>(l);
-      if (measure.CtlType == ODT_MENU)
-        if (auto* item = self->Find(measure.itemData)) {
-          self->Measure(measure, *item);
-          return TRUE;
-        }
-    } else if (message == WM_DRAWITEM && l) {
-      const auto& draw = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
-      if (draw.CtlType == ODT_MENU)
-        if (auto* item = self->Find(draw.itemData)) {
-          self->Draw(draw, *item);
-          return TRUE;
-        }
-    } else if (message == WM_MENUCHAR && reinterpret_cast<HMENU>(l) == self->menu_) {
-      const auto key = static_cast<wchar_t>(std::towlower(LOWORD(w)));
-      if (!key) return MAKELRESULT(0, MNC_IGNORE);
-      for (UINT i = 0; i < self->items_.size(); ++i) {
-        const auto& item = self->items_[i];
-        if (!item.separator && !(item.original.fState & (MFS_GRAYED | MFS_DISABLED)) &&
-            MenuMnemonic(item.text) == key)
-          return MAKELRESULT(i, MNC_EXECUTE);
-      }
-      return MAKELRESULT(0, MNC_IGNORE);
-    } else if (message == WM_NCDESTROY) {
-      RemoveWindowSubclass(hwnd, OwnerProc, id);
-      self->subclassed_ = false;
-      self->owner_ = nullptr;
+  static LRESULT CALLBACK PopupProc(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
+    auto* self = reinterpret_cast<PopupMenuPresentation*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+      self = static_cast<PopupMenuPresentation*>(
+          reinterpret_cast<const CREATESTRUCTW*>(l)->lpCreateParams);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     }
-    return DefSubclassProc(hwnd, message, w, l);
+    if (!self) return DefWindowProcW(hwnd, message, w, l);
+    switch (message) {
+      case WM_ERASEBKGND: return TRUE;
+      case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(hwnd, &paint);
+        PaintMenuFrame(dc, self->width_, self->height_, self->diameter_, self->line_,
+                       self->palette_.background, self->palette_.border);
+        EndPaint(hwnd, &paint);
+        return 0;
+      }
+      case WM_MEASUREITEM: {
+        auto* measure = reinterpret_cast<MEASUREITEMSTRUCT*>(l);
+        if (measure && measure->CtlType == ODT_LISTBOX) {
+          measure->itemHeight = measure->itemID < self->items_.size() ?
+              self->items_[measure->itemID].height : self->Px(30);
+          return TRUE;
+        }
+        break;
+      }
+      case WM_DRAWITEM: {
+        auto* draw = reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        if (draw && draw->CtlType == ODT_LISTBOX) {
+          self->Draw(*draw);
+          return TRUE;
+        }
+        break;
+      }
+      case WM_COMMAND:
+        if (reinterpret_cast<HWND>(l) == self->list_) {
+          const int index = static_cast<int>(SendMessageW(self->list_, LB_GETCURSEL, 0, 0));
+          if (HIWORD(w) == LBN_SELCHANGE) {
+            self->selected_ = index;
+            if (index >= 0 && !self->Enabled(index)) self->Select(-1);
+          } else if (HIWORD(w) == LBN_DBLCLK) {
+            self->Choose(index);
+          }
+          return 0;
+        }
+        break;
+      case WM_ACTIVATE:
+        if (LOWORD(w) == WA_INACTIVE && self->tracking_) self->done_ = true;
+        break;
+      case WM_CAPTURECHANGED:
+        if (self->tracking_ && reinterpret_cast<HWND>(l) != hwnd) self->done_ = true;
+        return 0;
+      case WM_CANCELMODE:
+      case WM_CLOSE: self->done_ = true; return 0;
+      case WM_NCDESTROY:
+        self->popup_ = self->list_ = nullptr;
+        self->done_ = true;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        break;
+    }
+    return DefWindowProcW(hwnd, message, w, l);
   }
 
   HMENU menu_;
@@ -543,12 +794,27 @@ class PopupMenuPresentation {
   MenuPalette palette_;
   HFONT font_ = nullptr, bold_ = nullptr;
   std::vector<Item> items_;
-  bool subclassed_ = false;
+  HINSTANCE module_ = nullptr;
+  std::wstring class_name_;
+  HWND popup_ = nullptr, list_ = nullptr;
+  HWND previous_foreground_ = nullptr, previous_focus_ = nullptr;
+  int width_ = 0, height_ = 0, content_width_ = 0, content_height_ = 0;
+  int line_ = 1, inset_ = 3, diameter_ = 8, selected_ = -1, pressed_ = -1;
+  UINT command_ = 0;
+  bool registered_ = false, tracking_ = false, done_ = false, outside_press_ = false;
 };
 
 inline UINT TrackWanxiangPopupMenu(HMENU menu, HWND owner, POINT point,
                                    bool dark, UINT flags = 0) {
   if (!menu || !owner) return 0;
+  // Ignore reentrant notifications while this thread is tracking a menu.
+  static thread_local bool tracking = false;
+  if (tracking) return 0;
+  struct TrackingScope {
+    bool& flag;
+    explicit TrackingScope(bool& flag) : flag(flag) { flag = true; }
+    ~TrackingScope() { flag = false; }
+  } scope(tracking);
   try {
     PopupMenuPresentation presentation(menu, owner, point, dark);
     return presentation.Track(point, flags);

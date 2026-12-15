@@ -83,6 +83,52 @@ int main() {
     DeleteDC(dc);
     DeleteObject(bitmap);
   }
+  // One physical pixel at 100% DPI; the rounded region is the actual
+  // window outline. Verify the middle of each edge and the interior.
+  {
+    constexpr int width = 80, height = 60, diameter = 8;
+    HRGN region = weasel::MenuOutlineRegion(width, height, diameter);
+    assert(region);
+    assert(!PtInRegion(region, 0, 0));
+    assert(PtInRegion(region, width / 2, 0));
+    assert(PtInRegion(region, 0, height / 2));
+    assert(PtInRegion(region, width - 1, height / 2));
+    assert(PtInRegion(region, width / 2, height - 1));
+    assert(!PtInRegion(region, width, height / 2));
+    assert(!PtInRegion(region, width / 2, height));
+    assert(!PtInRegion(region, width - 1, 0));
+    assert(!PtInRegion(region, 0, height - 1));
+    assert(!PtInRegion(region, width - 1, height - 1));
+    assert(PtInRegion(region, width / 2, height / 2));
+    DeleteObject(region);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    assert(bitmap && bits);
+    HDC dc = CreateCompatibleDC(nullptr);
+    assert(dc);
+    auto old = SelectObject(dc, bitmap);
+    const COLORREF background = RGB(250, 252, 249);
+    weasel::PaintMenuFrame(dc, width, height, diameter, 1, background, green);
+    GdiFlush();
+    assert(GetPixel(dc, width / 2, 0) == green);
+    assert(GetPixel(dc, width / 2, 1) == background);
+    assert(GetPixel(dc, 0, height / 2) == green);
+    assert(GetPixel(dc, 1, height / 2) == background);
+    assert(GetPixel(dc, width - 1, height / 2) == green);
+    assert(GetPixel(dc, width - 2, height / 2) == background);
+    assert(GetPixel(dc, width / 2, height - 1) == green);
+    assert(GetPixel(dc, width / 2, height - 2) == background);
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(bitmap);
+  }
   assert(!weasel::CreateMenuIcon(99999, 20, green));
   assert(!weasel::CreateMenuIcon(ID_WEASELTRAY_SETTINGS, 0, green));
   assert(weasel::MenuMnemonic(L"Settings (&S)") == L's');

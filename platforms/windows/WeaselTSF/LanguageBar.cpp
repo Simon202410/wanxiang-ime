@@ -19,48 +19,6 @@ static HMENU LoadLanguageBarMenu() {
   return LoadMenuW(g_hInst, MAKEINTRESOURCEW(resource));
 }
 
-// The shell can also ask TSF to build an ITfMenu. It owns that menu's
-// presentation and outer frame; supply the same glyphs using its bitmap API.
-static void HMENU2ITfMenu(HMENU menu, ITfMenu* target,
-                          std::vector<HBITMAP>& retained_icons) {
-  const auto palette = weasel::NativeMenuPalette(IsSystemDarkMode());
-  POINT point{};
-  GetCursorPos(&point);
-  const int size = (std::min)(128, MulDiv(16, weasel::MenuDpi(point), 96));
-  const int count = GetMenuItemCount(menu);
-  for (int i = 0; i < count; ++i) {
-    MENUITEMINFOW info{sizeof(info)};
-    info.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE;
-    if (!GetMenuItemInfoW(menu, i, TRUE, &info)) continue;
-    if (info.fType & MFT_SEPARATOR) {
-      target->AddMenuItem(info.wID, TF_LBMENUF_SEPARATOR, nullptr, nullptr,
-                          nullptr, 0, nullptr);
-      continue;
-    }
-    auto label = weasel::ReadMenuLabel(menu, i);
-    DWORD flags = 0;
-    if (info.fState & (MFS_DISABLED | MFS_GRAYED)) flags |= TF_LBMENUF_GRAYED;
-    if (info.fState & MFS_CHECKED) flags |= TF_LBMENUF_CHECKED;
-    HBITMAP mask = nullptr;
-    HBITMAP icon = weasel::CreateMenuIcon(info.wID, size,
-        flags & TF_LBMENUF_GRAYED ? palette.muted : palette.icon, &mask);
-    const HRESULT result = target->AddMenuItem(info.wID, flags, icon, mask,
-        label.c_str(), static_cast<ULONG>(label.size()), nullptr);
-    // Keep input bitmaps alive for the system-owned menu, including an
-    // in-process ITfMenu. Free the previous batch on the next InitMenu.
-    if (SUCCEEDED(result) && icon) {
-      retained_icons.push_back(icon);
-      if (mask) retained_icons.push_back(mask);
-    } else {
-      if (icon) DeleteObject(icon);
-      if (mask) DeleteObject(mask);
-      if (FAILED(result))
-        target->AddMenuItem(info.wID, flags, nullptr, nullptr, label.c_str(),
-                            static_cast<ULONG>(label.size()), nullptr);
-    }
-  }
-}
-
 // Setup is a Win32 application; both TSF architectures read that registry view.
 static LONG ReadWanxiangRoot(std::wstring& dir) {
   return RegGetStringValue(HKEY_LOCAL_MACHINE, WEASEL_REG_KEY, L"WanxiangRoot",
@@ -93,7 +51,6 @@ CLangBarItemButton::CLangBarItemButton(com_ptr<WeaselTSF> pTextService,
 
 CLangBarItemButton::~CLangBarItemButton() {
   StopThemeWatch();
-  for (auto bitmap : _menu_icons) DeleteObject(bitmap);
   DllRelease();
 }
 
@@ -204,8 +161,9 @@ STDMETHODIMP_(ULONG) CLangBarItemButton::Release() {
 STDMETHODIMP CLangBarItemButton::GetInfo(TF_LANGBARITEMINFO* pInfo) {
   pInfo->clsidService = c_clsidTextService;
   pInfo->guidItem = _guid;
-  pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU |
-                   TF_LBI_STYLE_SHOWNINTRAY;
+  // One click route: left switches mode; right opens our own popup.
+  // Advertising the menu-button style as well creates a second shell menu.
+  pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
   pInfo->ulSort = 1;
   lstrcpyW(pInfo->szDescription, L"Wanxiang Pinyin");
   return S_OK;
@@ -262,47 +220,44 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
     if (_pLangBarItemSink) {
       _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
     }
-  } else if (click == TF_LBI_CLK_RIGHT) {
-    /* Open menu */
-    HWND hwnd = _pTextService->_GetFocusedContextWindow();
-    if (hwnd != NULL) {
-      HMENU menu = LoadLanguageBarMenu();
-      if (!menu) return S_OK;
-      HMENU popupMenu = GetSubMenu(menu, 0);
-      const UINT wID = weasel::TrackWanxiangPopupMenu(
-          popupMenu, hwnd, pt, IsSystemDarkMode(), TPM_HORPOSANIMATION | TPM_NONOTIFY);
-      DestroyMenu(menu);
-      if (wID) _pTextService->_HandleLangBarMenuSelect(wID);
+  } else if (click == TF_LBI_CLK_RIGHT && !_menu_open) {
+    // The focused application's HWND may belong to another thread. Use
+    // our private same-thread owner for all owner-draw menu messages.
+    HWND owner = _theme_window;
+    bool temporary_owner = false;
+    if (!owner || !IsWindow(owner) ||
+        GetWindowThreadProcessId(owner, nullptr) != GetCurrentThreadId()) {
+      owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
+                             0, 0, 0, 0, nullptr, nullptr, g_hInst, nullptr);
+      temporary_owner = owner != nullptr;
     }
+    if (!owner) return E_FAIL;
+    HMENU menu = LoadLanguageBarMenu();
+    if (!menu) {
+      if (temporary_owner) DestroyWindow(owner);
+      return E_FAIL;
+    }
+    AddRef();  // The menu pumps messages; keep this object alive.
+    _menu_open = true;
+    const UINT command = weasel::TrackWanxiangPopupMenu(
+        GetSubMenu(menu, 0), owner, pt, IsSystemDarkMode());
+    DestroyMenu(menu);
+    if (temporary_owner) DestroyWindow(owner);
+    else PostMessageW(owner, WM_NULL, 0, 0);
+    _menu_open = false;
+    if (command) _pTextService->_HandleLangBarMenuSelect(command);
+    Release();
   }
   return S_OK;
 }
 
-STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu* pMenu) {
-  if (!pMenu) return E_INVALIDARG;
-  HMENU menu = LoadLanguageBarMenu();
-  if (!menu) return E_FAIL;
-  for (auto bitmap : _menu_icons) DeleteObject(bitmap);
-  _menu_icons.clear();
-  HMENU popupMenu = GetSubMenu(menu, 0);
-  if (!popupMenu) {
-    DestroyMenu(menu);
-    return E_FAIL;
-  }
-  try {
-    _menu_icons.reserve(static_cast<size_t>((std::max)(0, GetMenuItemCount(popupMenu))) * 2);
-    HMENU2ITfMenu(popupMenu, pMenu, _menu_icons);
-  } catch (...) {
-    DestroyMenu(menu);
-    return E_OUTOFMEMORY;
-  }
-  DestroyMenu(menu);
-  return S_OK;
+// Required COM methods, but a plain button does not advertise a shell menu.
+STDMETHODIMP CLangBarItemButton::InitMenu(ITfMenu*) {
+  return E_NOTIMPL;
 }
 
-STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
-  _pTextService->_HandleLangBarMenuSelect(wID);
-  return S_OK;
+STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT) {
+  return E_NOTIMPL;
 }
 
 STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {

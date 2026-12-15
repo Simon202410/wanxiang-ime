@@ -91,6 +91,15 @@ assert "RegOpenKeyExW(key, lpSubKey, 0, KEY_QUERY_VALUE | view" in registry
 assert "RegGetValueW(subkey, nullptr" in registry
 assert "KEY_WOW64_32KEY" in language_bar
 assert "RRF_SUBKEY_WOW6432KEY" not in language_bar
+langbar_info = language_bar.split("CLangBarItemButton::GetInfo(", 1)[1].split("CLangBarItemButton::GetStatus(", 1)[0]
+assert "TF_LBI_STYLE_BTN_MENU" not in langbar_info
+assert "HMENU2ITfMenu" not in language_bar
+assert "HWND owner = _theme_window;" in language_bar
+menu = (ROOT / "include/WanxiangMenu.h").read_text(encoding="utf-8-sig")
+assert 'MenuOutlineRegion' in menu and 'PaintMenuFrame' in menu
+assert 'WS_POPUP | WS_CLIPCHILDREN' in menu and 'SetWindowRgn(popup_, shape, FALSE)' in menu
+assert 'LBS_OWNERDRAWVARIABLE' in menu and 'TrackPopupMenuEx' in menu
+assert 'MFT_OWNERDRAW;' not in menu
 resources = (ROOT / "WeaselDeployer/ResourceImports.cpp").read_text(encoding="utf-8-sig")
 assert "resource_imports/manifest.json" in resources
 assert '"originalLocal"' in resources and '"downloaded"' in resources
