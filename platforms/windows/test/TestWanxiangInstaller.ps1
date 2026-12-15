@@ -555,8 +555,32 @@ function Wait-ServiceReady([uint32]$differentFrom = 0, [int]$seconds = 90) {
     $processIds = @(Get-Process -Name WanxiangServer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ', '
     throw "Wanxiang input service did not become ready: $lastState; pipe=$servicePipeName; running server PIDs=[$processIds]"
 }
+function Check-RegularSettings([uint32]$service) {
+    # Ordinary settings must not infer a wizard from incomplete onboarding.
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $settings = Start-Process -FilePath $exe -PassThru
+    try {
+        $window = Wait-SettingsWindow $settings
+        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Button' '输入方案')
+        if ([WanxiangPathCheck]::FindControl($window, 'Static', '准备输入方案') -ne [IntPtr]::Zero) {
+            throw 'Ordinary settings unexpectedly entered onboarding'
+        }
+        Run-Silent $exe '/dict'
+        [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
+        if ((Wait-ServiceReady) -ne $service) { throw 'Settings restarted the service' }
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) { throw 'Ordinary settings did not close normally' }
+    } finally {
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
+    }
+}
+
 function Check-IncompleteGuide([uint32]$service) {
-    $settings = Start-Process -FilePath (Join-Path $root 'WanxiangDeployer.exe') -PassThru
+    Check-RegularSettings $service
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $settings = Start-Process -FilePath $exe -ArgumentList '/install' -PassThru
     try {
         $window = Wait-SettingsWindow $settings
         [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
@@ -581,6 +605,28 @@ function Check-IncompleteGuide([uint32]$service) {
         if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
         $settings.Dispose()
     }
+    Check-RegularSettings $service
+    # If the installer guide is still open, an explicit normal settings
+    # request must switch the existing window to ordinary settings.
+    $settings = Start-Process -FilePath $exe -ArgumentList '/install' -PassThru
+    try {
+        $window = Wait-SettingsWindow $settings
+        [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+        $regular = Start-Process -FilePath $exe -Wait -PassThru
+        if ($regular.ExitCode -ne 0) { throw 'Normal settings activation was refused' }
+        $regular.Dispose()
+        [void](Wait-GuideControl $settings $window 'Static' '主题')
+        [void](Wait-GuideControl $settings $window 'Button' '输入方案')
+        if ($key.GetValue('SettingsOnboardingGeneration', 0) -eq $generation) {
+            throw 'Leaving the wizard through normal settings marked onboarding complete'
+        }
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) { throw 'Switched settings did not close normally' }
+    } finally {
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
+    }
+    Write-Host 'Verified only explicit installer launch opens onboarding.'
 }
 function Check-ServiceRestartAndMenuDeploy {
     $exe = Join-Path $root 'WanxiangServer.exe'

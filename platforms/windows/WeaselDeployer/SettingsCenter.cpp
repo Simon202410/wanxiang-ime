@@ -214,8 +214,8 @@ bool WorkspaceReady() {
   return true;
 }
 
-// Deployment and onboarding have separate lifecycles. A compiled workspace
-// is not proof that the user has finished choosing a theme/input type.
+// The completion generation is a record of the installer's explicit guide,
+// not a reason to open that guide from a regular settings invocation.
 constexpr wchar_t kOnboardingKey[] = L"Software\\Wanxiang\\IME";
 constexpr wchar_t kOnboardingValue[] = L"SettingsOnboardingGeneration";
 
@@ -229,15 +229,6 @@ ULONGLONG InstallGeneration() {
   generation.LowPart = info.ftLastWriteTime.dwLowDateTime;
   generation.HighPart = info.ftLastWriteTime.dwHighDateTime;
   return generation.QuadPart;
-}
-
-bool OnboardingPending(ULONGLONG generation) {
-  if (!generation) return false;  // Manually copied/legacy installations.
-  ULONGLONG completed = 0;
-  DWORD size = sizeof(completed);
-  return RegGetValueW(HKEY_CURRENT_USER, kOnboardingKey, kOnboardingValue,
-                      RRF_RT_REG_QWORD, nullptr, &completed, &size) != ERROR_SUCCESS ||
-         size != sizeof(completed) || completed != generation;
 }
 
 bool RecordOnboarding(ULONGLONG generation) {
@@ -590,7 +581,8 @@ class SettingsCenter {
     ready_ = WorkspaceReady();
     install_generation_ = InstallGeneration();
     deployment_pending_ = !ready_ || WanxiangDeploymentPending();
-    wizard_ = installing_ || deployment_pending_ || OnboardingPending(install_generation_);
+    // Only the installer's /install entry may enter the wizard.
+    wizard_ = installing_;
     LoadSchemas();
     if (ready_) {
       LoadThemes();
@@ -601,15 +593,15 @@ class SettingsCenter {
                      L"SettingsDictionaryExpanded", RRF_RT_REG_DWORD, nullptr,
                      &expanded, &expanded_size) == ERROR_SUCCESS)
       dictionary_expanded_ = expanded != 0;
-    page_ = wizard_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
+    page_ = wizard_ ? Page::Prepare : NormalEntryPage(dictionary_page_);
     if (page_ == Page::Dictionaries) {
       SetDictionaryExpanded(true);
       dictionary_view_ = DictionaryView::UserWords;
       LoadDictionaries();
     }
-    SetStatus(deployment_pending_ ? L"请选择输入方案并开始部署" :
-              wizard_ ? L"继续完成设置引导" : L"部署完成",
-              wizard_ ? StatusKind::Info : StatusKind::Success);
+    SetStatus(deployment_pending_ ? L"方案尚未部署，请部署后使用" :
+              wizard_ ? L"请完成设置引导" : L"部署完成",
+              deployment_pending_ || wizard_ ? StatusKind::Info : StatusKind::Success);
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
     InitCommonControlsEx(&controls);
 
@@ -1445,7 +1437,7 @@ class SettingsCenter {
         buttons_[nav_[i]].page = wizard_ ? steps[i] : nav_pages_[i];
       }
       ShowWindow(nav_[i], show ? SW_SHOW : SW_HIDE);
-      EnableWindow(nav_[i], !busy_ && ready_ && !wizard_);
+      EnableWindow(nav_[i], !busy_ && !wizard_ && CanNavigate(nav_pages_[i]));
       InvalidateRect(nav_[i], nullptr, TRUE);
     }
     const bool show_children = !wizard_ && dictionary_expanded_;
@@ -1455,12 +1447,13 @@ class SettingsCenter {
       InvalidateRect(child, nullptr, TRUE);
     }
     LayoutNavigation(h);
-    const bool normal = ready_ && !wizard_ && page_ != Page::Deploy;
-    ShowWindow(deploy_, normal ? SW_SHOW : SW_HIDE);
+    const bool normal = !wizard_ && page_ != Page::Deploy;
+    const bool can_deploy = normal && (ready_ || page_ == Page::Schemas);
+    ShowWindow(deploy_, can_deploy ? SW_SHOW : SW_HIDE);
     const bool show_back = wizard_ && (page_ == Page::Theme || page_ == Page::Schemas);
     ShowWindow(back_, show_back ? SW_SHOW : SW_HIDE);
     EnableWindow(back_, show_back && !busy_);
-    EnableWindow(deploy_, normal && !busy_ &&
+    EnableWindow(deploy_, can_deploy && !busy_ &&
                              (page_ != Page::Schemas || !selected_.empty()));
     std::wstring primary = L"应用";
     bool enabled = !busy_;
@@ -1546,8 +1539,19 @@ class SettingsCenter {
       ReloadResourceCatalog(false);
   }
 
+  Page NormalEntryPage(bool dictionary) const {
+    // Missing/outdated compiled resources are repaired in the ordinary
+    // input-scheme page; there is no implicit four-step onboarding.
+    if (!ready_ || deployment_pending_) return Page::Schemas;
+    return dictionary ? Page::Dictionaries : Page::Theme;
+  }
+
+  bool CanNavigate(Page page) const {
+    return ready_ || page == Page::Schemas || page == Page::Data || page == Page::About;
+  }
+
   void Navigate(Page page) {
-    if (busy_ || !ready_ || wizard_ || page == page_)
+    if (busy_ || wizard_ || !CanNavigate(page) || page == page_)
       return;
     if (DiscardChanges())
       ChangePage(page);
@@ -1670,7 +1674,9 @@ class SettingsCenter {
                    : L"当前方案已部署。可调整启用方案，或点击「下一步」进入主题设置。")
             : wizard_
                 ? L"为已启用的方案选择输入类型（全拼、双拼等）、辅助码与模糊音。确认后点击完成。"
-                : L"勾选启用的方案，展开各方案设置输入类型、辅助码等。仅方案列表变更需要部署。",
+                : deployment_pending_
+                    ? L"当前方案需要部署。可选择启用的方案，点击「部署」恢复输入服务。"
+                    : L"勾选启用的方案，展开各方案设置输入类型、辅助码等。仅方案列表变更需要部署。",
         width, y);
     int x = kMargin;
     const bool builtin = std::any_of(schemas_.begin(), schemas_.end(),
@@ -1803,7 +1809,8 @@ class SettingsCenter {
 
   void BuildDeploy(int width, int& y) {
     Heading(busy_ ? L"正在准备输入环境" : L"部署未完成",
-            busy_ ? L"部署成功后，自动进入下一阶段。"
+            busy_ ? (wizard_ ? L"部署成功后，自动进入下一阶段。"
+                              : L"部署完成后返回设置页面。")
                   : L"请检查日志或返回方案选择，修正问题后重试。", width, y);
     y += 48;
     stage_label_ = Control(page_hwnd_, L"STATIC",
@@ -1831,7 +1838,7 @@ class SettingsCenter {
         Rime()->free_deployment_result(&result);
       }
       IconButton(Glyph::ArrowLeft, L"返回方案选择", kMargin, y, 138, 34, [this] {
-        ChangePage(wizard_ ? Page::Prepare : ready_ ? Page::Schemas : Page::Prepare);
+        ChangePage(wizard_ ? Page::Prepare : Page::Schemas);
       });
       IconButton(Glyph::File, L"查看日志", kMargin + 148, y, 100, 34, [] {
         ShellExecuteW(nullptr, L"open", WeaselLogPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1925,7 +1932,8 @@ class SettingsCenter {
       ready_ = ok && WorkspaceReady();
       deployment_pending_ = !ready_ || WanxiangDeploymentPending();
       if (deployment_pending_) {
-        wizard_ = true;
+        // Keep the entry mode on failure. Ordinary deployment never starts
+        // an installer guide; the existing retry/return actions remain.
         SetStatus(L"部署失败，请修正后重试", StatusKind::Error);
         BuildPage();
         return;
@@ -3196,6 +3204,11 @@ class SettingsCenter {
     EnableWindow(page_hwnd_, TRUE);
     auto callback = std::move(completion_);
     if (callback) callback(ok);
+    if (!busy_ && deferred_settings_action_) {
+      const auto action = *deferred_settings_action_;
+      deferred_settings_action_.reset();
+      PostMessageW(hwnd_, kActivateWanxiangSettings, action, 0);
+    }
     if (close_after_maintenance_ && !busy_) {
       close_after_maintenance_ = false;
       PostMessageW(hwnd_, WM_CLOSE, 0, 0);
@@ -3382,24 +3395,43 @@ class SettingsCenter {
       case kActivateWanxiangSettings: {
         // Old launchers may still send action 2. Never foreground for it.
         if (w == 2) return RequestBackgroundMaintenance(weasel::MaintenanceKind::Deploy) ? 1 : 0;
+        if (w == 0 || w == 1) {
+          // Reopening regular settings cancels a pending window close, not
+          // the engine work. If a guide is busy, switch modes after its job.
+          close_after_maintenance_ = false;
+          if (busy_ && wizard_) {
+            deferred_settings_action_ = w;
+            return 0;
+          }
+        }
         if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+        else if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOW);
         HWND top = GetLastActivePopup(hwnd_);
         if (!IsWindowVisible(top)) top = hwnd_;
         if (!SetForegroundWindow(top)) {
           FLASHWINFO flash{sizeof(flash), hwnd_, FLASHW_TRAY, 2, 0};
           FlashWindowEx(&flash);
         }
-        if (!busy_ && top == hwnd_ && !wizard_) {
-          if (w == 3 && DiscardChanges()) {
+        if (!busy_ && top == hwnd_) {
+          if (w == 3 && !wizard_ && DiscardChanges()) {
+            // Only /install sends action 3.
             install_generation_ = InstallGeneration();
             deployment_pending_ = !ready_ || WanxiangDeploymentPending();
             wizard_ = true;
             SetStatus(L"请完成设置引导", StatusKind::Info);
             ChangePage(Page::Prepare);
-          } else if (ready_) {
-            if (w == 1) {
-              OpenDictionaryView(DictionaryView::UserWords);
-            }
+          } else if ((w == 0 || w == 1) && wizard_ && DiscardChanges()) {
+            // An explicit normal settings request exits an active guide
+            // without recording it as completed or applying its drafts.
+            wizard_ = false;
+            deployment_pending_ = !ready_ || WanxiangDeploymentPending();
+            SetStatus(deployment_pending_ ? L"方案尚未部署，请部署后使用" : L"部署完成",
+                      deployment_pending_ ? StatusKind::Info : StatusKind::Success);
+            const auto target = NormalEntryPage(w == 1);
+            ChangePage(target, target == Page::Dictionaries
+                ? std::optional<DictionaryView>(DictionaryView::UserWords) : std::nullopt);
+          } else if (!wizard_ && w == 1 && ready_) {
+            OpenDictionaryView(DictionaryView::UserWords);
           }
         }
         return 0;
@@ -3612,6 +3644,7 @@ class SettingsCenter {
   ULONGLONG install_generation_ = 0;
   bool deploy_save_selection_ = false;
   bool background_deploy_ = false, close_after_maintenance_ = false;
+  std::optional<WPARAM> deferred_settings_action_;
   bool sizing_ = false, runtime_saving_ = false;
   bool high_contrast_ = false;
   SettingsPalette palette_;

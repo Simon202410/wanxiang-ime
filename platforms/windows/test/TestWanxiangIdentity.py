@@ -54,7 +54,13 @@ success = installer.split("Function .onInstSuccess\n", 1)[1].split("FunctionEnd"
 assert "/launch-service" in success
 assert 'L"WanxiangServer.exe", L"/start"' in setup
 center = (ROOT / "WeaselDeployer/SettingsCenter.cpp").read_text(encoding="utf-8-sig")
-assert 'OnboardingPending(install_generation_)' in center
+assert 'wizard_ = installing_;' in center
+assert 'OnboardingPending(' not in center
+assert 'NormalEntryPage(dictionary_page_)' in center
+assert center.count('wizard_ = true;') == 1  # Only installer activation (action 3).
+assert 'if (w == 3 && !wizard_ && DiscardChanges())' in center
+assert 'ChangePage(wizard_ ? Page::Prepare : Page::Schemas);' in center
+assert 'const bool can_deploy = normal && (ready_ || page_ == Page::Schemas);' in center
 finish = center.split("void FinishOnboarding()", 1)[1].split("bool ThemeDirty()", 1)[0]
 assert "RecordOnboarding(install_generation_)" in finish
 assert "DestroyWindow" not in finish
