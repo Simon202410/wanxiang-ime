@@ -501,7 +501,10 @@ function Check-ResourceManagement {
             throw 'User dictionary shortcut did not activate the existing settings window'
         }
         Click-GuideButton $settings $window '数据管理'
-        [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
+        [void](Wait-GuideControl $settings $window 'Button' '更改目录')
+        if ([WanxiangPathCheck]::FindControl($window, 'Button', '强制刷新输入法') -ne [IntPtr]::Zero) {
+            throw 'Removed manual input method refresh action remains on Data page'
+        }
         foreach ($name in @('立即同步','同步')) {
             if ([WanxiangPathCheck]::FindControl($window, 'Button', $name) -ne [IntPtr]::Zero) {
                 throw "Unexpected synchronization action on Data page: $name"
@@ -543,10 +546,12 @@ function Check-ResourceManagement {
         }
         [void][WanxiangPathCheck]::ShowWindowAsync($window, 9)
         [void](Wait-GuideControl $settings $window 'Static' '数据管理')
-        [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
+        [void](Wait-GuideControl $settings $window 'Button' '更改目录')
+        if ([WanxiangPathCheck]::FindControl($window, 'Button', '强制刷新输入法') -ne [IntPtr]::Zero) {
+            throw 'Removed manual input method refresh action remains on Data page'
+        }
         Write-Host 'Verified tray deployment retains minimized settings and the current page.'
-        # Do not change the runner's real active input profile in this test.
-        Write-Host 'Verified tree navigation, direct content, collapse, retained expansion, user dictionary activation and manual refresh entry.'
+        Write-Host 'Verified tree navigation, direct content, collapse, retained expansion, user dictionary activation and removal of manual refresh entry.'
         if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
             -not $settings.WaitForExit(5000)) { throw 'Resource manager did not close normally' }
     } finally {

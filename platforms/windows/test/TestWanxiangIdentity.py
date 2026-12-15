@@ -136,9 +136,12 @@ assert 'UpdateRuntimeSummaryButtons();' in center
 refresh = (ROOT / "include/WanxiangRefresh.h").read_text(encoding="utf-8-sig")
 assert "RegisterWindowMessageW" in refresh and "EnumWindows" in refresh
 assert "PostMessageW" in refresh and "HWND_BROADCAST" not in refresh
+# Automatic icon updates after onboarding and maintenance stay supported.
 assert "NotifyFrontendAppearance(WEASEL_IPC_WINDOW)" in center
-assert "ReleaseInputProcessor(own_service, 0)" in center
-assert "TF_IPPMF_FORSESSION" in center
+assert "NotifyFrontendAppearance(WEASEL_IPC_WINDOW)" in (ROOT / "WeaselDeployer/Configurator.cpp").read_text(encoding="utf-8-sig")
+for removed in ("ForceFrontendRefresh", "强制刷新输入法", "输入法界面刷新",
+                "ReleaseInputProcessor", "DeactivateProfile", "ActivateProfile", "TF_IPPMF_FORSESSION"):
+    assert removed not in center
 tsf = (ROOT / "WeaselTSF/WeaselTSF.cpp").read_text(encoding="utf-8-sig")
 deactivate = tsf.split("WeaselTSF::Deactivate()", 1)[1].split("WeaselTSF::ActivateEx(", 1)[0]
 assert deactivate.count("_UninitThreadMgrEventSink();") == 1
