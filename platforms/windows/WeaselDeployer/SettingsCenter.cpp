@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "SettingsCenter.h"
+#include "resource.h"
 #include "Configurator.h"
 #include "ResourceImports.h"
 #include "SettingsIcons.h"
@@ -594,6 +595,7 @@ class SettingsCenter {
   ~SettingsCenter() {
     if (worker_.joinable())
       worker_.join();
+    if (about_icon_) DestroyIcon(about_icon_);
     if (font_) DeleteObject(font_);
     if (small_) DeleteObject(small_);
     if (title_) DeleteObject(title_);
@@ -637,7 +639,7 @@ class SettingsCenter {
     window.lpfnWndProc = WindowProc;
     window.hInstance = instance;
     window.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    window.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(131));
+    window.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_DEPLOY));
     window.lpszClassName = kWanxiangSettingsWindowClass;
     RegisterClassW(&window);
     WNDCLASSW child = {};
@@ -950,6 +952,11 @@ class SettingsCenter {
     RECT rect{};
     GetClientRect(page_hwnd_, &rect);
     Fill(dc, rect, palette_.canvas);
+    if (page_ == Page::About && about_icon_) {
+      const int side = Px(80);
+      DrawIconEx(dc, Px(kMargin), Px(about_top_ - scroll_), about_icon_,
+                 side, side, 0, nullptr, DI_NORMAL);
+    }
     auto pixels = [this](const RECT& r) {
       return RECT{Px(r.left), Px(r.top - scroll_), Px(r.right), Px(r.bottom - scroll_)};
     };
@@ -3246,7 +3253,17 @@ class SettingsCenter {
   }
 
   void BuildAbout(int width, int& y) {
-    Heading(L"万象拼音", L"基于 Rime 的开放输入法平台", width, y);
+    if (!about_icon_) {
+      about_icon_ = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+          MAKEINTRESOURCEW(IDI_DEPLOY), IMAGE_ICON, 128, 128, LR_DEFAULTCOLOR));
+    }
+    about_top_ = y;
+    const int inset = about_icon_ ? 98 : 0;
+    Label(L"万象输入法", kMargin + inset, y + 14, width - inset, 32, true);
+    Label(L"WANXIANG IME", kMargin + inset, y + 47, width - inset, 24, false, true);
+    y += 96;
+    Label(L"基于 Rime 的开放输入法平台", kMargin, y, width, 30, false, true);
+    y += 34;
     Label(L"Windows · " + u8tow(WEASEL_PRODUCT_VERSION), kMargin, y, width, 28);
     y += 38;
     Label(L"librime-evo / Lua / Octagram", kMargin, y, width, 28);
@@ -3853,6 +3870,8 @@ class SettingsCenter {
   bool sizing_ = false, runtime_saving_ = false;
   bool high_contrast_ = false, dark_palette_ = false;
   SettingsPalette palette_;
+  HICON about_icon_ = nullptr;
+  int about_top_ = 0;
   HWND tooltip_ = nullptr;
   std::map<HWND, std::wstring> tips_;
   int wheel_remainder_ = 0;

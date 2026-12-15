@@ -34,10 +34,8 @@ class AboutFragment : PaddingPreferenceFragment() {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext()).apply {
             addPreference(Preference(context).apply {
                 layoutResource = R.layout.preference_about_brand
-                setTitle(R.string.direct_rime_app_name)
+                setTitle(R.string.wanxiang_brand_title)
                 setSummary(R.string.direct_rime_about_description)
-                setIcon(R.mipmap.app_icon)
-                isIconSpaceReserved = true
                 isSelectable = false
                 isPersistent = false
             })
