@@ -15,6 +15,11 @@ struct SyncOutcome {
   bool data_synced = false;
 };
 
+struct SyncIdChange {
+  bool changed = false;
+  std::wstring error;
+};
+
 class Configurator {
  public:
   explicit Configurator();
@@ -34,5 +39,8 @@ class Configurator {
   int DictManagement(const std::vector<std::wstring>& args);
   std::filesystem::path SyncDirectory() const;
   int SetSyncDirectory(const std::filesystem::path& directory);
+  std::wstring SyncId() const;
+  int RenameSyncId(const std::wstring& expected_id, const std::wstring& new_id,
+                   SyncIdChange* outcome = nullptr);
   int SyncUserData(SyncOutcome* outcome = nullptr);
 };

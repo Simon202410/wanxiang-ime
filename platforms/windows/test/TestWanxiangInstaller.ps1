@@ -64,6 +64,14 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern IntPtr ReadControlText(IntPtr window, uint message, UIntPtr size,
         StringBuilder value, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr WriteControlText(IntPtr window, uint message, UIntPtr wParam,
+        string value, uint flags, uint timeout, out UIntPtr result);
+    public static bool SetControlText(IntPtr window, string text) {
+        UIntPtr result;
+        return WriteControlText(window, 0x000C, UIntPtr.Zero, text,
+            0x0002, 2000, out result) != IntPtr.Zero && result != UIntPtr.Zero;
+    }
     [DllImport("user32.dll", EntryPoint = "PostMessageW", ExactSpelling = true)]
     public static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
     public static IntPtr FindControl(IntPtr parent, string type, string text) {
@@ -198,6 +206,78 @@ function Check-FirstRunWizard {
         $settings.Dispose()
     }
 }
+function Read-TestSyncId([string]$config) {
+    $yaml = Get-Content -LiteralPath $config -Raw
+    $match = [regex]::Match($yaml, '(?m)^installation_id:[ \t]*["'']?([A-Za-z0-9_-]+)["'']?[ \t]*\r?$')
+    if (-not $match.Success) { throw 'Cannot read the CI installation ID' }
+    return $match.Groups[1].Value
+}
+function Wait-TestSyncId([string]$config, [string]$id, [string]$markerPath) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+    do {
+        $active = $null
+        $held = [Threading.Mutex]::TryOpenExisting('WanxiangMaintenanceOperationMutex', [ref]$active)
+        if ($held) { $active.Dispose() }
+        if (-not $held -and (Read-TestSyncId $config) -eq $id -and
+            (Test-Path -LiteralPath $markerPath)) { return }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Sync ID transaction did not complete: $id"
+}
+function Check-SyncIdRename($settings, [IntPtr]$window) {
+    $config = Join-Path $env:APPDATA 'wanxiang-ime/installation.yaml'
+    $syncRoot = Join-Path $env:APPDATA 'wanxiang-ime/sync'
+    $old = Read-TestSyncId $config
+    $new = 'ci-device-' + [guid]::NewGuid().ToString('N')
+    $from = Join-Path $syncRoot $old
+    $to = Join-Path $syncRoot $new
+    $marker = 'wanxiang-ci-rename-sentinel.txt'
+    $syncLine = [regex]::Match((Get-Content -LiteralPath $config -Raw), '(?m)^sync_dir:.*$').Value
+    if (-not $syncLine) { throw 'Cannot read configured sync directory' }
+    $token = [guid]::NewGuid().ToString('N')
+    New-Item -ItemType Directory -Path $from -Force | Out-Null
+    New-Item -ItemType Directory -Path $to | Out-Null
+    Set-Content -LiteralPath (Join-Path $from $marker) -Value $token
+    Set-Content -LiteralPath (Join-Path $to $marker) -Value 'other device'
+    try {
+        $edit = Wait-GuideControl $settings $window 'Edit' $old
+        if (-not [WanxiangPathCheck]::SetControlText($edit, $new)) { throw 'Could not edit sync ID' }
+        Click-GuideButton $settings $window '修改同步 ID'
+        [void](Wait-GuideControl $settings $window 'Edit' $old)
+        if ((Read-TestSyncId $config) -ne $old -or
+            (Get-Content -LiteralPath (Join-Path $from $marker) -Raw).Trim() -ne $token -or
+            (Get-Content -LiteralPath (Join-Path $to $marker) -Raw).Trim() -ne 'other device') {
+            throw 'Sync ID collision modified existing data'
+        }
+        Remove-Item -LiteralPath (Join-Path $to $marker)
+        Remove-Item -LiteralPath $to
+        $edit = Wait-GuideControl $settings $window 'Edit' $old
+        if (-not [WanxiangPathCheck]::SetControlText($edit, $new)) { throw 'Could not edit sync ID' }
+        Click-GuideButton $settings $window '修改同步 ID'
+        Wait-TestSyncId $config $new (Join-Path $to $marker)
+        if ((Test-Path -LiteralPath $from) -or
+            (Get-Content -LiteralPath (Join-Path $to $marker) -Raw).Trim() -ne $token) {
+            throw 'Original device directory was not renamed with its contents'
+        }
+        if ([regex]::Match((Get-Content -LiteralPath $config -Raw), '(?m)^sync_dir:.*$').Value -ne $syncLine) {
+            throw 'Renaming the device ID unexpectedly changed sync_dir'
+        }
+        [void](Wait-ServiceReady)
+        $edit = Wait-GuideControl $settings $window 'Edit' $new
+        if (-not [WanxiangPathCheck]::SetControlText($edit, $old)) { throw 'Could not restore test sync ID' }
+        Click-GuideButton $settings $window '修改同步 ID'
+        Wait-TestSyncId $config $old (Join-Path $from $marker)
+        if ((Test-Path -LiteralPath $to) -or
+            (Get-Content -LiteralPath (Join-Path $from $marker) -Raw).Trim() -ne $token) {
+            throw 'Reverse sync ID rename did not retain the original contents'
+        }
+        [void](Wait-ServiceReady)
+        [void](Wait-GuideControl $settings $window 'Edit' $old)
+        Write-Host 'Verified native sync ID rename, installation.yaml update, collision refusal and input service recovery.'
+    } finally {
+        Remove-Item -LiteralPath (Join-Path $from $marker),(Join-Path $to $marker) -Force -ErrorAction SilentlyContinue
+    }
+}
 function Check-ResourceManagement {
     $exe = Join-Path $root 'WanxiangDeployer.exe'
     $settings = Start-Process -FilePath $exe -PassThru
@@ -218,6 +298,9 @@ function Check-ResourceManagement {
         [void](Wait-GuideControl $settings $window 'Static' '同步目录')
         [void](Wait-GuideControl $settings $window 'Button' '更改路径')
         [void](Wait-GuideControl $settings $window 'Button' '打开同步目录')
+        [void](Wait-GuideControl $settings $window 'Static' '同步 ID')
+        [void](Wait-GuideControl $settings $window 'Button' '修改同步 ID')
+        Check-SyncIdRename $settings $window
         if ([WanxiangPathCheck]::FindControl($window, 'Button', '打开用户文件夹') -ne [IntPtr]::Zero) {
             throw 'Duplicate user folder action remains in user dictionary management'
         }

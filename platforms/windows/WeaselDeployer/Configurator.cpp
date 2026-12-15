@@ -7,6 +7,7 @@
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangSyncResult.h>
+#include <WanxiangSyncIdentity.h>
 #include <WanxiangServiceControl.h>
 #include <WeaselIPCData.h>
 #include <WeaselUtility.h>
@@ -59,15 +60,34 @@ std::filesystem::path UserDataSyncDir(RimeApi* rime) {
   return ec ? std::filesystem::path{} : path;
 }
 
-std::optional<std::filesystem::path> ReadConfiguredSyncDirectory() {
+std::optional<std::wstring> ReadInstallationString(const char* key) {
   auto* api = rime_get_api();
   RimeConfig config{};
   if (!api->user_config_open("installation", &config)) return std::nullopt;
-  std::optional<std::filesystem::path> directory;
-  if (const char* value = api->config_get_cstring(&config, "sync_dir"); value && *value)
-    directory = std::filesystem::path(u8tow(value));
+  std::optional<std::wstring> result;
+  if (const char* value = api->config_get_cstring(&config, key); value && *value)
+    result = u8tow(value);
   api->config_close(&config);
-  return directory;
+  return result;
+}
+
+std::optional<std::filesystem::path> ReadConfiguredSyncDirectory() {
+  const auto value = ReadInstallationString("sync_dir");
+  if (!value) return std::nullopt;
+  return std::filesystem::path(*value);
+}
+
+bool WriteInstallationId(const std::wstring& expected, const std::wstring& value) {
+  auto* api = rime_get_api();
+  RimeConfig config{};
+  if (!api->user_config_open("installation", &config)) return false;
+  const char* id = api->config_get_cstring(&config, "installation_id");
+  const bool matches = id && u8tow(id) == expected;
+  const auto utf8 = wtou8(value);
+  const bool written = matches &&
+      api->config_set_string(&config, "installation_id", utf8.c_str());
+  const bool closed = api->config_close(&config);
+  return written && closed;
 }
 
 }  // namespace
@@ -430,6 +450,72 @@ int Configurator::SetSyncDirectory(const std::filesystem::path& directory) {
     // The user_config component saves on close; check the persisted value.
     const auto saved = ReadConfiguredSyncDirectory();
     return written && closed && saved && *saved == directory ? 0 : 1;
+  });
+}
+
+std::wstring Configurator::SyncId() const {
+  return ReadInstallationString("installation_id").value_or(L"");
+}
+
+int Configurator::RenameSyncId(const std::wstring& expected_id,
+                               const std::wstring& new_id, SyncIdChange* outcome) {
+  if (outcome) *outcome = {};
+  auto fail = [&](const wchar_t* message) {
+    if (outcome) outcome->error = message;
+    RecordMaintenanceEvent("Sync ID rename failed: " + wtou8(std::wstring(message)));
+    return 1;
+  };
+  if (!weasel::ValidSyncId(new_id))
+    return fail(L"同步 ID 不是合法的文件夹名称");
+  if (expected_id == new_id) return 0;
+  return WithMaintenance([&] {
+    const auto old_id = SyncId();
+    if (old_id != expected_id || !weasel::ValidSyncId(old_id))
+      return fail(L"原同步 ID 无效或已变更，请刷新后重试");
+    // Use the same device identity and root as EVO, never move any sibling
+    // device's data or alter sync_dir as part of an identity change.
+    if (!rime_get_api()->run_task("installation_update"))
+      return fail(L"无法读取当前同步配置");
+    const auto source = UserDataSyncDir(rime_get_api());
+    if (source.empty() || source.filename() != std::filesystem::path(old_id))
+      return fail(L"无法确认当前设备同步目录");
+    const auto destination = source.parent_path() / new_id;
+
+    const auto renamed = weasel::RenameSyncDeviceDirectory(source, destination);
+    switch (renamed) {
+      case weasel::SyncDirectoryRename::Conflict:
+        return fail(L"新同步 ID 已存在，请使用其他名称");
+      case weasel::SyncDirectoryRename::CaseOnly:
+        return fail(L"仅改变大小写时，请先改为其他名称");
+      case weasel::SyncDirectoryRename::Unsafe:
+        return fail(L"原同步目录不是普通文件夹，拒绝重命名");
+      case weasel::SyncDirectoryRename::Failed:
+        return fail(L"无法重命名同步文件夹，请检查权限和文件占用");
+      default: break;
+    }
+    // Missing source is normal before the first sync. Do not create an
+    // empty device directory merely to change its ID.
+    WriteInstallationId(old_id, new_id);
+    // user_config saves on close; the persisted field is authoritative.
+    const auto saved = SyncId();
+    if (saved != new_id) {
+      if (saved != old_id)
+        return fail(L"无法确认配置保存结果，请检查 installation.yaml 和同步目录");
+      if (renamed == weasel::SyncDirectoryRename::Moved &&
+          weasel::RenameSyncDeviceDirectory(destination, source) !=
+              weasel::SyncDirectoryRename::Moved)
+        return fail(L"配置未保存且目录回滚失败，请检查同步目录");
+      return fail(L"无法保存同步 ID，原目录已保留");
+    }
+
+    if (outcome) outcome->changed = true;
+    // Refresh the deployer's cached user_id; the resident service rereads
+    // installation.yaml during EndMaintenance. The next sync uses the new ID.
+    if (!rime_get_api()->run_task("installation_update") ||
+        UserDataSyncDir(rime_get_api()) != destination)
+      return fail(L"同步 ID 已修改，但引擎配置刷新失败");
+    RecordMaintenanceEvent("Sync ID and device directory renamed successfully.");
+    return 0;
   });
 }
 

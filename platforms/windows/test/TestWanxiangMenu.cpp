@@ -1,6 +1,8 @@
 #include <WanxiangMenu.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangMaintenance.h>
+#include <WanxiangSyncIdentity.h>
+#include <fstream>
 #include "../WeaselServer/MaintenanceNotice.h"
 #include "../WeaselDeployer/SettingsIcons.h"
 #include <array>
@@ -9,6 +11,47 @@
 #include <set>
 
 int main() {
+  {
+    using weasel::SyncDirectoryRename;
+    using weasel::RenameSyncDeviceDirectory;
+    using weasel::ValidSyncId;
+    for (const auto* invalid : {L"", L".", L"..", L"a/b", L"a\\b", L"C:drive",
+                                L"NUL.txt", L"COM1", L"LPT\u00b2", L"CONIN$",
+                                L"trailing.", L"trailing ", L" leading"})
+      assert(!ValidSyncId(invalid));
+    assert(ValidSyncId(L"Desktop-01"));
+    assert(ValidSyncId(L"\u5bb6\u91cc\u7535\u8111"));
+    assert(!ValidSyncId(std::wstring(256, L'x')));
+    wchar_t temp[MAX_PATH]{}, name[MAX_PATH]{};
+    const auto n = GetTempPathW(_countof(temp), temp);
+    assert(n && n < _countof(temp));
+    assert(GetTempFileNameW(temp, L"wxi", 0, name));
+    assert(DeleteFileW(name));
+    namespace fs = std::filesystem;
+    const fs::path root(name);
+    assert(fs::create_directory(root));
+    const auto old = root / L"old-device";
+    const auto next = root / L"new-device";
+    const auto conflict = root / L"another-device";
+    assert(RenameSyncDeviceDirectory(old, next) == SyncDirectoryRename::Missing);
+    assert(!fs::exists(old) && !fs::exists(next));
+    assert(fs::create_directory(old));
+    assert(fs::create_directory(conflict));
+    { std::ofstream file(old / L"snapshot.txt"); file << "original"; }
+    { std::ofstream file(conflict / L"snapshot.txt"); file << "other device"; }
+    assert(RenameSyncDeviceDirectory(old, conflict) == SyncDirectoryRename::Conflict);
+    assert(fs::is_regular_file(old / L"snapshot.txt"));
+    assert(RenameSyncDeviceDirectory(old, root / L"OLD-device") == SyncDirectoryRename::CaseOnly);
+    assert(RenameSyncDeviceDirectory(old, next) == SyncDirectoryRename::Moved);
+    assert(!fs::exists(old) && fs::is_regular_file(next / L"snapshot.txt"));
+    std::string contents;
+    { std::ifstream file(next / L"snapshot.txt"); std::getline(file, contents); }
+    assert(contents == "original");
+    assert(RenameSyncDeviceDirectory(next, old) == SyncDirectoryRename::Moved);
+    { std::ifstream file(conflict / L"snapshot.txt"); std::getline(file, contents); }
+    assert(contents == "other device");
+    fs::remove_all(root);
+  }
   // The operation gate refuses a second owner immediately, without
   // waiting for the first operation's thread or queuing its task.
   using weasel::MaintenanceKind;

@@ -157,6 +157,10 @@ assert "L\"/sync-menu\"" in notice
 configurator = (ROOT / "WeaselDeployer/Configurator.cpp").read_text(encoding="utf-8-sig")
 assert "MaintenanceMutex operation(kMaintenanceOperationMutex)" in configurator
 assert "RecordMaintenanceEvent(" in configurator
+assert 'RenameSyncId(' in configurator and 'RenameSyncDeviceDirectory(source, destination)' in configurator
+assert 'config_set_string(&config, "installation_id"' in configurator
+assert 'ReadInstallationString("installation_id")' in configurator
+assert 'L"修改同步 ID"' in center
 assert "frontend-maintenance.log" in registry
 assert 'L"WanxiangServer.exe", L"/start"' in configurator
 assert configurator.index("rime_gate.Release()") < configurator.index("client.EndMaintenance()") < configurator.index("lifecycle.Finish(")

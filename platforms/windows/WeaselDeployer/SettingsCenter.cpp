@@ -9,6 +9,7 @@
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangSyncResult.h>
+#include <WanxiangSyncIdentity.h>
 #include <msctf.h>
 #include <shlobj.h>
 #include <WeaselUtility.h>
@@ -674,6 +675,7 @@ class SettingsCenter {
         case WM_COMMAND:
         case WM_DRAWITEM:
         case WM_MEASUREITEM:
+        case WM_CTLCOLOREDIT:
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
         case WM_CTLCOLORLISTBOX:
@@ -2720,6 +2722,26 @@ class SettingsCenter {
     IconButton(Glyph::FolderOpen, L"打开同步目录", left + 128, y, 146, 34,
                [this, sync_dir] { OpenSyncDirectory(sync_dir); });
     y += 47;
+    Label(L"同步 ID", left, y, inner, 24, false, false, true);
+    y += 28;
+    const auto sync_id = configurator_.SyncId();
+    HWND id_edit = Control(page_hwnd_, L"EDIT", sync_id,
+        WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL);
+    SendMessageW(id_edit, EM_LIMITTEXT, 255, 0);
+    Add(id_edit, left, y, inner - 142, 34);
+    SetTip(id_edit, L"设备 ID 对应同步目录下的设备文件夹名称");
+    auto rename = IconButton(Glyph::Edit, L"修改同步 ID", left + inner - 132,
+        y, 132, 34, [this, id_edit, sync_id] {
+          ChangeSyncId(id_edit, sync_id);
+        });
+    EnableWindow(id_edit, !sync_id.empty());
+    EnableWindow(rename, !sync_id.empty());
+    y += 40;
+    if (sync_id.empty()) {
+      Label(L"尚未生成同步 ID，请先完成部署。", left, y, inner, 24, false, true);
+      y += 28;
+    }
+    y += 7;
     Rule(left, y, inner);
     y += 15;
     if (dictionaries_.empty()) {
@@ -2755,6 +2777,31 @@ class SettingsCenter {
     in_card_ = false;
     cards_.push_back({kMargin, top, kMargin + width, y});
     y += 16;
+  }
+
+  void ChangeSyncId(HWND edit, const std::wstring& original) {
+    if (busy_ || weasel::MaintenanceOperationActive() || !edit) return;
+    const int length = GetWindowTextLengthW(edit);
+    std::wstring id(static_cast<size_t>(length) + 1, L'\0');
+    GetWindowTextW(edit, id.data(), length + 1);
+    id.resize(length);
+    if (id == original) return;
+    if (!weasel::ValidSyncId(id)) {
+      SetStatus(L"请输入合法的同步 ID（文件夹名称）", StatusKind::Error);
+      UpdateChrome();
+      return;
+    }
+    auto outcome = std::make_shared<SyncIdChange>();
+    RunJob(L"正在重命名同步设备目录…", [this, original, id, outcome] {
+      return configurator_.RenameSyncId(original, id, outcome.get());
+    }, [this, outcome](bool ok) {
+      SetStatus(ok ? L"同步 ID 已更新" :
+          !outcome->error.empty() ? outcome->error :
+          outcome->changed ? L"同步 ID 已更新，但输入服务恢复失败" :
+                            L"无法更新同步 ID，请查看日志",
+          ok ? StatusKind::Success : StatusKind::Error);
+      BuildPage();
+    });
   }
 
   void ChangeSyncDirectory(const fs::path& current) {
@@ -3522,6 +3569,7 @@ class SettingsCenter {
         return 0;
       }
       case WM_ERASEBKGND: return 1;
+      case WM_CTLCOLOREDIT:
       case WM_CTLCOLORSTATIC:
       case WM_CTLCOLORBTN:
       case WM_CTLCOLORLISTBOX: {
@@ -3530,7 +3578,7 @@ class SettingsCenter {
         const bool canvas = message != WM_CTLCOLORLISTBOX &&
                             GetParent(control) == page_hwnd_ && !card_controls_.count(control);
         SetBkColor(dc, canvas ? palette_.canvas : palette_.surface);
-        SetBkMode(dc, TRANSPARENT);
+        SetBkMode(dc, message == WM_CTLCOLOREDIT ? OPAQUE : TRANSPARENT);
         SetTextColor(dc, IsWindowEnabled(control) ? palette_.ink : palette_.muted);
         return reinterpret_cast<LRESULT>(canvas ? canvas_brush_ : surface_brush_);
       }
