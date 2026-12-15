@@ -453,12 +453,12 @@ function Check-UserDictionarySnapshots {
 # native service resumption), rather than mistaking a transient absence for
 # a test failure or successful compilation for completed activation.
 function Test-DeploymentCompleteAfter([string]$stamp, [DateTime]$before) {
-    try {
-        $current = Get-Item -LiteralPath $stamp -ErrorAction Stop
-    } catch [System.Management.Automation.ItemNotFoundException] {
-        return $false
-    }
-    if ($current.LastWriteTimeUtc -le $before) { return $false }
+    # FileInfo.Exists loads and caches the file metadata in one snapshot.
+    # Get-Item can raise a different provider exception when deployment
+    # removes the stamp between the provider's lookup and metadata read.
+    # A missing (or not yet readable) stamp means "still pending".
+    $current = [IO.FileInfo]::new($stamp)
+    if (-not $current.Exists -or $current.LastWriteTimeUtc -le $before) { return $false }
     $active = $null
     if ([Threading.Mutex]::TryOpenExisting('WanxiangMaintenanceOperationMutex', [ref]$active)) {
         $active.Dispose()
@@ -478,9 +478,16 @@ function Check-DeploymentCompletionPolling {
         if (Test-DeploymentCompleteAfter $fixture $before) {
             throw 'Old deployment stamp was treated as completion'
         }
-        [IO.File]::SetLastWriteTimeUtc($fixture, $before.AddSeconds(1))
         $gate = [Threading.Mutex]::new($true, 'WanxiangMaintenanceOperationMutex')
         try {
+            # Model an actual redeployment: the existing stamp is removed
+            # during compilation, then replaced before the gate is released.
+            Remove-Item -LiteralPath $fixture -Force
+            if (Test-DeploymentCompleteAfter $fixture $before) {
+                throw 'Invalidated deployment stamp was treated as completion'
+            }
+            Set-Content -LiteralPath $fixture -Value 'CI rebuilt fixture'
+            [IO.File]::SetLastWriteTimeUtc($fixture, $before.AddSeconds(1))
             if (Test-DeploymentCompleteAfter $fixture $before) {
                 throw 'Fresh stamp was treated as completion before service resumption'
             }
@@ -491,7 +498,12 @@ function Check-DeploymentCompletionPolling {
         if (-not (Test-DeploymentCompleteAfter $fixture $before)) {
             throw 'Fresh deployment stamp was not recognized after maintenance'
         }
-        Write-Host 'Verified deployment polling: missing, old, in-progress and complete stamps.'
+        # Subsequent invalidation must not reuse cached metadata.
+        Remove-Item -LiteralPath $fixture -Force
+        if (Test-DeploymentCompleteAfter $fixture $before) {
+            throw 'Removed deployment stamp was treated as completion'
+        }
+        Write-Host 'Verified deployment polling: missing, old, invalidated, rebuilt and complete stamps.'
     } finally {
         Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
     }
