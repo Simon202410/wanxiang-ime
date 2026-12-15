@@ -6,13 +6,16 @@
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
+#include <WanxiangSyncResult.h>
 #include <WeaselIPCData.h>
 #include <WeaselUtility.h>
 #pragma warning(disable : 4005)
 #include <rime_api.h>
 #include <rime_levers_api.h>
 #pragma warning(default : 4005)
+#include <algorithm>
 #include <atomic>
+#include <optional>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -45,9 +48,25 @@ void PrintDictCliUsage() {
 }
 
 std::filesystem::path UserDataSyncDir(RimeApi* rime) {
-  char dir[MAX_PATH] = {0};
-  rime->get_user_data_sync_dir(dir, _countof(dir));
-  return std::filesystem::path(u8tow(dir));
+  // The EVO API returns the actual device directory (sync_dir/user_id).
+  std::vector<char> dir(32768 * 4 + 1, '\0');
+  rime->get_user_data_sync_dir(dir.data(), dir.size());
+  if (dir.front() == '\0' || std::find(dir.begin(), dir.end(), '\0') == dir.end())
+    return {};
+  std::error_code ec;
+  auto path = std::filesystem::absolute(std::filesystem::path(u8tow(dir.data())), ec);
+  return ec ? std::filesystem::path{} : path;
+}
+
+std::optional<std::filesystem::path> ReadConfiguredSyncDirectory() {
+  auto* api = rime_get_api();
+  RimeConfig config{};
+  if (!api->user_config_open("installation", &config)) return std::nullopt;
+  std::optional<std::filesystem::path> directory;
+  if (const char* value = api->config_get_cstring(&config, "sync_dir"); value && *value)
+    directory = std::filesystem::path(u8tow(value));
+  api->config_close(&config);
+  return directory;
 }
 
 }  // namespace
@@ -360,8 +379,35 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
   });
 }
 
-int Configurator::SyncUserData() {
-  return WithMaintenance([] {
+std::filesystem::path Configurator::SyncDirectory() const {
+  auto configured = ReadConfiguredSyncDirectory();
+  return configured ? *configured : WeaselUserDataPath() / L"sync";
+}
+
+int Configurator::SetSyncDirectory(const std::filesystem::path& directory) {
+  std::error_code ec;
+  if (!directory.is_absolute() || !std::filesystem::is_directory(directory, ec) || ec)
+    return 1;
+  // Use the native user-config API, not a text replacement of installation.yaml.
+  // Serialize against sync/deploy; keep the installation ID and all other fields.
+  return WithMaintenance([&] {
+    auto* api = rime_get_api();
+    RimeConfig config{};
+    if (!api->user_config_open("installation", &config)) return 1;
+    const char* id = api->config_get_cstring(&config, "installation_id");
+    const auto utf8 = wtou8(directory.wstring());
+    const bool written = id && *id &&
+        api->config_set_string(&config, "sync_dir", utf8.c_str());
+    const bool closed = api->config_close(&config);
+    // The user_config component saves on close; check the persisted value.
+    const auto saved = ReadConfiguredSyncDirectory();
+    return written && closed && saved && *saved == directory ? 0 : 1;
+  });
+}
+
+int Configurator::SyncUserData(SyncOutcome* outcome) {
+  if (outcome) *outcome = {};
+  const int result = WithMaintenance([&] {
     RimeApi* rime = rime_get_api();
     // EVO uses the deploy notification channel for synchronization too.
     // Its start/terminal events are not a deployment of schemes.
@@ -375,6 +421,12 @@ int Configurator::SyncUserData() {
     ScopedNotifications notifications(rime, &state);
     if (!rime->sync_user_data()) return 1;
     rime->join_maintenance_thread();
-    return state.result == 1 ? 0 : 1;
+    if (state.result != 1) return 1;
+    if (outcome) outcome->directory = UserDataSyncDir(rime);
+    return 0;
   }, false, weasel::MaintenanceKind::Sync);
+  // Only report a completed sync after the service has acknowledged resumption.
+  if (result == 0 && outcome)
+    outcome->notice_delivered = weasel::SendSyncCompletion(outcome->directory);
+  return result;
 }

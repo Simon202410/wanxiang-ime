@@ -1,12 +1,18 @@
 #pragma once
 
 #include <WanxiangMaintenance.h>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
 
 enum class DeploymentStage { Preparing, Compiling, Frontend, Resuming };
 using DeploymentProgress = std::function<void(DeploymentStage)>;
+
+struct SyncOutcome {
+  std::filesystem::path directory;
+  bool notice_delivered = false;
+};
 
 class Configurator {
  public:
@@ -25,5 +31,7 @@ class Configurator {
                       weasel::MaintenanceKind kind = weasel::MaintenanceKind::None);
   int DictManagement();
   int DictManagement(const std::vector<std::wstring>& args);
-  int SyncUserData();
+  std::filesystem::path SyncDirectory() const;
+  int SetSyncDirectory(const std::filesystem::path& directory);
+  int SyncUserData(SyncOutcome* outcome = nullptr);
 };

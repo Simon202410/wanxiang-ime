@@ -2,6 +2,7 @@
 
 #include <WanxiangMaintenance.h>
 #include <WanxiangMenu.h>
+#include <WanxiangSyncResult.h>
 #include <string>
 #pragma comment(lib, "advapi32.lib")
 
@@ -43,13 +44,14 @@ class MaintenanceNotice {
     if (registered_) UnregisterClassW(kMaintenanceNoticeClass, GetModuleHandleW(nullptr));
     registered_ = false;
     ReleaseVisuals();
+    sync_result_.Destroy();
     active_ = awaiting_ = false;
     owner_ = 0;
   }
 
   bool Busy() const {
     return active_ || awaiting_ || MaintenanceOperationActive() ||
-           (launch_ && WaitForSingleObject(launch_, 0) == WAIT_TIMEOUT);
+           (launch_ && !launch_terminal_ && WaitForSingleObject(launch_, 0) == WAIT_TIMEOUT);
   }
 
   // Called only on the server's message thread. A pending launch is also
@@ -70,6 +72,7 @@ class MaintenanceNotice {
     CloseHandle(info.hThread);
     if (launch_) CloseHandle(launch_);
     launch_ = info.hProcess;
+    launch_terminal_ = false;
     awaiting_ = can_notify;
     launch_finished_ = 0;
     if (can_notify) Show(kind, MaintenancePhase::Preparing);
@@ -97,7 +100,17 @@ class MaintenanceNotice {
     }
     if (TerminalMaintenancePhase(phase)) {
       active_ = awaiting_ = false;
+      launch_terminal_ = true;
       owner_ = 0;
+    }
+    // A sent result may arrive before the queued maintenance transitions.
+    // Never hide the independent result on a Preparing edge.
+    if (kind == MaintenanceKind::Sync && phase == MaintenancePhase::Success &&
+        sync_result_.Visible()) {
+      phase_ = phase;
+      shown_ = GetTickCount64();
+      ShowWindow(window_, SW_HIDE);
+      return;
     }
     Show(kind, phase);
   }
@@ -106,7 +119,8 @@ class MaintenanceNotice {
   static constexpr UINT_PTR kTimer = 1;
   HWND window_ = nullptr;
   HANDLE launch_ = nullptr;
-  bool registered_ = false, active_ = false, awaiting_ = false;
+  bool registered_ = false, active_ = false, awaiting_ = false, launch_terminal_ = false;
+  SyncResultNotice sync_result_;
   DWORD owner_ = 0;
   MaintenanceKind kind_ = MaintenanceKind::None;
   MaintenancePhase phase_ = MaintenancePhase::Preparing;
@@ -312,6 +326,14 @@ class MaintenanceNotice {
     }
     if (!self) return DefWindowProcW(window, message, w, l);
     switch (message) {
+      case WM_COPYDATA: {
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(l);
+        auto path = DecodeSyncCompletion(data);
+        if (!path || !self->sync_result_.Show(*path)) return FALSE;
+        if (self->kind_ == MaintenanceKind::Sync)
+          ShowWindow(window, SW_HIDE);
+        return TRUE;
+      }
       case kMaintenanceNoticeMessage: {
         MaintenanceKind kind;
         MaintenancePhase phase;

@@ -212,6 +212,13 @@ function Check-ResourceManagement {
         Click-GuideButton $settings $window '用户词管理'
         [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
         [void](Wait-GuideControl $settings $window 'Button' '恢复')
+        [void](Wait-GuideControl $settings $window 'Button' '同步')
+        [void](Wait-GuideControl $settings $window 'Static' '同步目录')
+        [void](Wait-GuideControl $settings $window 'Button' '更改路径')
+        [void](Wait-GuideControl $settings $window 'Button' '打开同步目录')
+        if ([WanxiangPathCheck]::FindControl($window, 'Button', '打开用户文件夹') -ne [IntPtr]::Zero) {
+            throw 'Duplicate user folder action remains in user dictionary management'
+        }
         Click-GuideButton $settings $window '词库管理'
         $deadline = [DateTime]::UtcNow.AddSeconds(10)
         while ([WanxiangPathCheck]::FindControl($window, 'Button', '词库导入') -ne [IntPtr]::Zero -and
@@ -236,6 +243,11 @@ function Check-ResourceManagement {
         }
         Click-GuideButton $settings $window '数据管理'
         [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
+        foreach ($name in @('立即同步','同步')) {
+            if ([WanxiangPathCheck]::FindControl($window, 'Button', $name) -ne [IntPtr]::Zero) {
+                throw "Unexpected synchronization action on Data page: $name"
+            }
+        }
         # The tray deployment command must neither restore this window nor
         # navigate away from the current page. It may reuse the idle owner.
         $stamp = Join-Path $build '.wanxiang-deployed'

@@ -68,6 +68,36 @@ int main() {
     notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Working, process);
     notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Failure, process);
     assert(IsWindowVisible(window));
+    // A successful sync uses a separate, interactive result window, not
+    // the click-through progress notice. It has no auto-dismiss timer.
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Preparing, process);
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Success, process);
+    const std::wstring sync_path = L"C:\\Wanxiang CI\\\u540c\u6b65\\device";
+    COPYDATASTRUCT data{weasel::kSyncResultCopyData,
+        static_cast<DWORD>((sync_path.size() + 1) * sizeof(wchar_t)),
+        const_cast<wchar_t*>(sync_path.c_str())};
+    assert(SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)));
+    const HWND result = FindWindowW(weasel::kSyncResultNoticeClass, nullptr);
+    assert(result && IsWindowVisible(result));
+    assert(!IsWindowVisible(window));
+    assert(!(GetWindowLongPtrW(result, GWL_EXSTYLE) & WS_EX_TRANSPARENT));
+    assert(GetWindowLongPtrW(result, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+    wchar_t displayed[256]{};
+    GetWindowTextW(GetDlgItem(result, weasel::kSyncResultPathId), displayed, _countof(displayed));
+    assert(sync_path == displayed);
+    assert(IsWindowEnabled(GetDlgItem(result, weasel::kSyncResultOpenId)));
+    Sleep(3100);
+    SendMessageW(window, WM_TIMER, 1, 0);
+    assert(IsWindowVisible(result));
+    SendMessageW(result, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED),
+                 reinterpret_cast<LPARAM>(GetDlgItem(result, IDOK)));
+    assert(!IsWindowVisible(result));
+    // Cross-thread sent data can overtake posted Preparing/Success messages.
+    // A later progress edge must never discard the completed result.
+    assert(SendMessageW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)));
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Preparing, process);
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Success, process);
+    assert(IsWindowVisible(result) && !IsWindowVisible(window));
     notice.Destroy();
     assert(!IsWindow(window));
   }

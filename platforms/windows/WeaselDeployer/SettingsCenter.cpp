@@ -8,6 +8,7 @@
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
+#include <WanxiangSyncResult.h>
 #include <msctf.h>
 #include <shlobj.h>
 #include <WeaselUtility.h>
@@ -263,7 +264,9 @@ bool SaveSchemaSelection(const std::vector<std::string>& selection) {
 
 std::wstring PickPath(HWND owner, bool folder, bool save = false,
                       const std::wstring& name = L"",
-                      const std::wstring& resource_filter = L"") {
+                      const std::wstring& resource_filter = L"",
+                      const std::wstring& folder_title = L"",
+                      const fs::path& initial_folder = {}) {
   CComPtr<IFileDialog> dialog;
   HRESULT hr = save
       ? dialog.CoCreateInstance(CLSID_FileSaveDialog)
@@ -279,7 +282,13 @@ std::wstring PickPath(HWND owner, bool folder, bool save = false,
     flags |= FOS_FILEMUSTEXIST;
   dialog->SetOptions(flags);
   if (folder) {
-    dialog->SetTitle(L"选择包含输入方案及配套资源的文件夹");
+    dialog->SetTitle(folder_title.empty() ? L"选择包含输入方案及配套资源的文件夹" : folder_title.c_str());
+    if (!initial_folder.empty()) {
+      CComPtr<IShellItem> initial;
+      if (SUCCEEDED(SHCreateItemFromParsingName(initial_folder.c_str(), nullptr,
+                                                IID_PPV_ARGS(&initial))))
+        dialog->SetFolder(initial);
+    }
   } else {
     const COMDLG_FILTERSPEC filters[] = {
         {resource_filter.empty() ? L"文本文件" : L"构建资源文件",
@@ -796,7 +805,7 @@ class SettingsCenter {
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (HWND child : dictionary_nav_)
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
-    for (HWND child : {sync_, deploy_, primary_, back_, cancel_})
+    for (HWND child : {deploy_, primary_, back_, cancel_})
       if (child) SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
     for (HFONT old : {old_font, old_small, old_title, old_section})
       if (old) DeleteObject(old);
@@ -1234,8 +1243,6 @@ class SettingsCenter {
             Page::Dictionaries, 0, Glyph::Database);
       }
     }
-    sync_ = Button(hwnd_, L"同步", ButtonKind::Normal, [this] { Sync(); },
-                   Page::Theme, 0, Glyph::Refresh);
     deploy_ = Button(hwnd_, L"部署", ButtonKind::Primary, [this] {
       if (page_ == Page::Schemas)
         SaveRuntime([this] { StartDeploy(Page::Schemas, SchemaDirty()); });
@@ -1261,7 +1268,6 @@ class SettingsCenter {
     const int w = Logical(area.right), h = Logical(area.bottom);
     Place(page_hwnd_, kNav, kHeader, w - kNav, (std::max)(1, h - kHeader - kFooter));
     Place(deploy_, w - 216, h - 49, 82, 34);
-    Place(sync_, w - 306, h - 49, 82, 34);
     Place(cancel_, w - 126, h - 49, 108, 34);
     // Height changes only require scrolling; defer rebuilding during a resize
     // gesture or a core operation, then restore the focused control.
@@ -1450,12 +1456,10 @@ class SettingsCenter {
     }
     LayoutNavigation(h);
     const bool normal = ready_ && !wizard_ && page_ != Page::Deploy;
-    ShowWindow(sync_, normal ? SW_SHOW : SW_HIDE);
     ShowWindow(deploy_, normal ? SW_SHOW : SW_HIDE);
     const bool show_back = wizard_ && (page_ == Page::Theme || page_ == Page::Schemas);
     ShowWindow(back_, show_back ? SW_SHOW : SW_HIDE);
     EnableWindow(back_, show_back && !busy_);
-    EnableWindow(sync_, normal && !busy_);
     EnableWindow(deploy_, normal && !busy_ &&
                              (page_ != Page::Schemas || !selected_.empty()));
     std::wstring primary = L"应用";
@@ -1491,7 +1495,7 @@ class SettingsCenter {
     EnableWindow(cancel_, show_cancel && phase == ModelPhase::Downloading);
     SetWindowTextW(cancel_, phase == ModelPhase::Cancelling ? L"正在取消…" : L"取消下载");
     if (normal) {
-      // Reserve the same three footer slots on every page.
+      // Keep the deployment action in the same footer slot on every page.
       buttons_[deploy_].kind = CurrentDirty() ? ButtonKind::Normal : ButtonKind::Primary;
       InvalidateRect(deploy_, nullptr, TRUE);
     }
@@ -2664,8 +2668,22 @@ class SettingsCenter {
     const int top = y, left = kMargin + 16, inner = width - 32;
     in_card_ = true;
     y += 16;
-    IconLabel(Glyph::Database, L"用户词典", left, y, inner, 26);
-    y += 34;
+    IconLabel(Glyph::Database, L"用户词典", left, y, inner - 94, 26);
+    IconButton(Glyph::Refresh, L"同步", left + inner - 84, y - 3, 84, 32,
+               [this] { Sync(); });
+    y += 40;
+    Label(L"同步目录", left, y, inner, 24, false, false, true);
+    y += 28;
+    const auto sync_dir = configurator_.SyncDirectory();
+    Label(sync_dir.wstring(), left, y, inner, 42, false, true, false, true);
+    y += 46;
+    IconButton(Glyph::Folder, L"更改路径", left, y, 118, 34,
+               [this, sync_dir] { ChangeSyncDirectory(sync_dir); });
+    IconButton(Glyph::FolderOpen, L"打开同步目录", left + 128, y, 146, 34,
+               [this, sync_dir] { OpenSyncDirectory(sync_dir); });
+    y += 47;
+    Rule(left, y, inner);
+    y += 15;
     if (dictionaries_.empty()) {
       Label(L"暂无用户词典。可以先恢复已有的词典快照。", left, y, inner, 38, false, true);
       y += 46;
@@ -2699,10 +2717,32 @@ class SettingsCenter {
     in_card_ = false;
     cards_.push_back({kMargin, top, kMargin + width, y});
     y += 16;
-    IconButton(Glyph::FolderOpen, L"打开用户文件夹", kMargin, y, 150, 34, [] {
-      ShellExecuteW(nullptr, L"open", WeaselUserDataPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  }
+
+  void ChangeSyncDirectory(const fs::path& current) {
+    if (busy_ || weasel::MaintenanceOperationActive()) return;
+    const auto selected = PickPath(hwnd_, true, false, L"", L"", L"选择用户词同步目录", current);
+    if (selected.empty() || fs::path(selected) == current) return;
+    RunJob(L"正在保存同步目录…", [this, selected] {
+      return configurator_.SetSyncDirectory(fs::path(selected));
+    }, [this](bool ok) {
+      SetStatus(ok ? L"同步目录已更新" : L"无法更新同步目录，请查看日志",
+                ok ? StatusKind::Success : StatusKind::Error);
+      BuildPage();
     });
-    y += 48;
+  }
+
+  void OpenSyncDirectory(const fs::path& directory) {
+    // Opening a not-yet-used default sync directory is useful before the
+    // first sync; create only the selected root, never any user-data backup.
+    std::error_code ec;
+    const auto path = fs::absolute(directory, ec);
+    if (!ec) fs::create_directories(path, ec);
+    if (ec || reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(),
+                                                      nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+      SetStatus(L"无法打开同步目录，请检查路径和权限", StatusKind::Error);
+      UpdateChrome();
+    }
   }
 
   void DictOperation(const std::wstring& op) {
@@ -3001,10 +3041,6 @@ class SettingsCenter {
       });
     }
     y += 62;
-    IconLabel(Glyph::Refresh, L"用户数据同步", kMargin, y, width, 26);
-    y += 32;
-    IconButton(Glyph::Refresh, L"立即同步", kMargin, y, 118, 34, [this] { Sync(); });
-    y += 50;
     IconLabel(Glyph::Refresh, L"输入法界面刷新", kMargin, y, width, 26);
     y += 32;
     Label(L"升级后若仍显示旧图标或菜单，可尝试重新激活输入法，不必再次部署词库。",
@@ -3034,8 +3070,10 @@ class SettingsCenter {
 
   bool Sync() {
     if (busy_ || weasel::MaintenanceOperationActive()) return false;
-    RunJob(L"正在同步用户数据…", [this] { return configurator_.SyncUserData(); },
-           [this](bool ok) {
+    auto outcome = std::make_shared<SyncOutcome>();
+    RunJob(L"正在同步用户数据…", [this, outcome] { return configurator_.SyncUserData(outcome.get()); },
+           [this, outcome](bool ok) {
+             if (ok && !outcome->notice_delivered) sync_result_.Show(outcome->directory);
              SetStatus(ok ? L"同步完成" : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
              resource_loaded_ = false;
              if (page_ == Page::Dictionaries) {
@@ -3550,7 +3588,8 @@ class SettingsCenter {
   DWORD model_written_ = 0, model_total_ = 0;
   ULONGLONG model_started_ = 0;
   HWND model_label_ = nullptr, model_progress_ = nullptr, cancel_ = nullptr;
-  HWND hwnd_ = nullptr, page_hwnd_ = nullptr, sync_ = nullptr, deploy_ = nullptr,
+  weasel::SyncResultNotice sync_result_;
+  HWND hwnd_ = nullptr, page_hwnd_ = nullptr, deploy_ = nullptr,
        primary_ = nullptr, back_ = nullptr, progress_ = nullptr, stage_label_ = nullptr;
   std::array<HWND, 6> nav_{};
   std::array<HWND, 2> dictionary_nav_{};

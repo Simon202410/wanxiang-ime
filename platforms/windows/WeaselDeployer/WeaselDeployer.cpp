@@ -3,6 +3,7 @@
 #include "stdafx.h"
 #include <WeaselUtility.h>
 #include <WanxiangMaintenance.h>
+#include <WanxiangSyncResult.h>
 #include <WanxiangServiceControl.h>
 #include <fstream>
 #include <vector>
@@ -20,7 +21,7 @@
 
 CAppModule _Module;
 
-static int Run(int argc, wchar_t* argv[]);
+static int Run(int argc, wchar_t* argv[], std::optional<fs::path>& sync_result);
 
 static bool IsOption(const std::wstring& value, const wchar_t* option) {
   return _wcsicmp(value.c_str(), option) == 0;
@@ -209,6 +210,7 @@ static int RunApplication(int argc, wchar_t* argv[]) {
   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
 
   int ret = 0;
+  std::optional<fs::path> sync_result;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerExclusiveMutex");
   if (!hMutex) {
     ret = 1;
@@ -218,11 +220,17 @@ static int RunApplication(int argc, wchar_t* argv[]) {
     else
       ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
   } else {
-    ret = Run(argc, argv);
+    ret = Run(argc, argv, sync_result);
   }
 
   if (hMutex) {
     CloseHandle(hMutex);
+  }
+  // An offline result must not keep the exclusive settings/deployer owner
+  // alive. All engine work and locks have finished before waiting for a click.
+  if (ret == 0 && sync_result) {
+    weasel::SyncResultNotice notice;
+    if (notice.Show(*sync_result)) notice.WaitUntilDismissed();
   }
   _Module.Term();
   ::CoUninitialize();
@@ -244,7 +252,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   return result;
 }
 
-static int Run(int argc, wchar_t* argv[]) {
+static int Run(int argc, wchar_t* argv[], std::optional<fs::path>& sync_result) {
   std::vector<std::wstring> args;
   for (int i = 1; i < argc; ++i) {
     args.emplace_back(argv[i]);
@@ -265,8 +273,9 @@ static int Run(int argc, wchar_t* argv[]) {
   const auto menu_kind = MenuMaintenanceKind(argc, argv);
   if (weasel::ValidMaintenanceKind(menu_kind)) {
     const bool offline = !FindWindowW(WEASEL_IPC_WINDOW, nullptr);
+    SyncOutcome sync_outcome;
     const int result = menu_kind == weasel::MaintenanceKind::Deploy
-        ? configurator.UpdateWorkspace() : configurator.SyncUserData();
+        ? configurator.UpdateWorkspace() : configurator.SyncUserData(&sync_outcome);
     if (offline && !FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
       if (result == 0) {
         // Recover a missing input service after a successful offline task.
@@ -280,6 +289,12 @@ static int Run(int argc, wchar_t* argv[]) {
         MessageBoxW(nullptr, L"维护未完成，请查看日志并重试。",
                     L"万象拼音", MB_OK | MB_ICONWARNING);
       }
+    }
+    if (result == 0 && menu_kind == weasel::MaintenanceKind::Sync &&
+        !sync_outcome.notice_delivered) {
+      // The service may have been absent when the sync was invoked.
+      // Keep an interactive result at the lower right without opening settings.
+      sync_result = std::move(sync_outcome.directory);
     }
     return result;
   }
