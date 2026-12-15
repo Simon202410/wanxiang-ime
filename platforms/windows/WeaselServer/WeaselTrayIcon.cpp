@@ -62,7 +62,7 @@ void WeaselTrayIcon::RequestRefresh() {
   }
 }
 
-void WeaselTrayIcon::ApplyRefresh(bool check_theme) {
+void WeaselTrayIcon::ApplyRefresh(bool check_theme, bool force) {
   bool theme_changed = false;
   if (check_theme) {
     const bool dark = IsSystemDarkMode();
@@ -72,7 +72,7 @@ void WeaselTrayIcon::ApplyRefresh(bool check_theme) {
   WeaselTrayIconState state;
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
-    if ((!m_refresh_pending && !theme_changed) || !m_refresh_enabled ||
+    if ((!m_refresh_pending && !theme_changed && !force) || !m_refresh_enabled ||
         !m_pending_state.valid) {
       return;
     }
@@ -80,7 +80,7 @@ void WeaselTrayIcon::ApplyRefresh(bool check_theme) {
     m_refresh_pending = false;
     m_refresh_in_progress = true;
   }
-  Refresh(state, theme_changed);
+  Refresh(state, theme_changed || force);
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
     m_refresh_in_progress = false;

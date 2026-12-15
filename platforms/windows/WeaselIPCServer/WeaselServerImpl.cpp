@@ -145,7 +145,8 @@ LRESULT ServerImpl::OnServiceNotifyMessage(UINT uMsg,
   // without holding g_api_mutex, so that Shell_NotifyIcon inside the tray
   // update can never deadlock against the taskbar UI thread.
   if (m_trayRefreshCallback) {
-    m_trayRefreshCallback(wParam != 0);
+    const bool force = uMsg == AppearanceRefreshMessage();
+    m_trayRefreshCallback(force || wParam != 0, force);
   }
   return 0;
 }
@@ -507,7 +508,7 @@ void Server::AddMenuHandler(UINT uID, CommandHandler handler) {
   m_pImpl->AddMenuHandler(uID, handler);
 }
 
-void Server::SetTrayRefreshCallback(std::function<void(bool)> callback) {
+void Server::SetTrayRefreshCallback(std::function<void(bool, bool)> callback) {
   m_pImpl->SetTrayRefreshCallback(callback);
 }
 

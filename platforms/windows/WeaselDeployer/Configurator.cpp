@@ -5,6 +5,7 @@
 #include "SettingsCenter.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
+#include <WanxiangRefresh.h>
 #include <WeaselIPCData.h>
 #include <WeaselUtility.h>
 #pragma warning(disable : 4005)
@@ -131,6 +132,9 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
   // Always release the deployment guard before allowing service initialization.
   if (connected || client.Connect())
     client.EndMaintenance();
+  // The server has resumed. Existing TSF windows and the tray must refresh
+  // even when the icon's pathname did not change.
+  if (result == 0) weasel::NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
   return result;
 }
 

@@ -178,7 +178,7 @@ class Server {
 
   // Callback on the server message thread. The bool requests a theme check
   // after a system settings broadcast, independently of a pipe worker update.
-  void SetTrayRefreshCallback(std::function<void(bool)> callback);
+  void SetTrayRefreshCallback(std::function<void(bool, bool)> callback);
 
  private:
   ServerImpl* m_pImpl;

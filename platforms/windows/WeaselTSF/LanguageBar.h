@@ -39,7 +39,7 @@ class CLangBarItemButton : public ITfLangBarItemButton, public ITfSource {
  private:
   void StartThemeWatch();
   void StopThemeWatch();
-  void RefreshIconTheme();
+  void RefreshIconTheme(bool force = false);
   static LRESULT CALLBACK ThemeWindowProc(HWND hwnd, UINT msg,
                                           WPARAM wparam, LPARAM lparam);
 

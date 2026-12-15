@@ -75,7 +75,7 @@ class WeaselTrayIcon : public CSystemTray {
   void DisableRefresh();
 
   // Runs on the server message thread (no g_api_mutex held).
-  void ApplyRefresh(bool check_theme = false);
+  void ApplyRefresh(bool check_theme = false, bool force = false);
 
  protected:
   UINT TrackContextMenu(HMENU menu, HWND owner, POINT point) override;

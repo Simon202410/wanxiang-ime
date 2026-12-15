@@ -97,6 +97,9 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 }
 
 STDMETHODIMP WeaselTSF::Deactivate() {
+  // The focus sink must be released before tearing down the thread manager.
+  // Previously this callback was left advised across profile changes.
+  _UninitThreadFocusSink();
   m_client.EndSession();
 
   _InitTextEditSink(com_ptr<ITfDocumentMgr>());
@@ -109,8 +112,6 @@ STDMETHODIMP WeaselTSF::Deactivate() {
   _UninitLanguageBar();
 
   _UninitCompartment();
-
-  _UninitThreadMgrEventSink();
 
   _pThreadMgr = NULL;
 
@@ -172,11 +173,20 @@ ExitError:
 }
 
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
+  if (!_pThreadMgr) return S_OK;
   std::wstring _ToggleImeOnOpenClose{};
   RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
   _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
-  if (m_client.Echo()) {
+  // Maintenance invalidates server session IDs. Reconnect when the user
+  // returns to an idle window, instead of waiting for its first keystroke.
+  // Do not start the server or interrupt a live composition from a focus event.
+  if (!m_client.Echo()) {
+    if (!_IsComposing() && FindWindowW(WEASEL_IPC_WINDOW, nullptr))
+      _Reconnect();
+    return S_OK;
+  }
+  {
     m_client.ProcessKeyEvent(0);
     weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
     bool ok = m_client.GetResponseData(std::ref(parser));
@@ -200,11 +210,13 @@ BOOL WeaselTSF::_InitThreadFocusSink() {
   return TRUE;
 }
 void WeaselTSF::_UninitThreadFocusSink() {
+  if (!_pThreadMgr || _dwThreadFocusSinkCookie == TF_INVALID_COOKIE)
+    return;
+  const DWORD cookie = _dwThreadFocusSinkCookie;
+  _dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
   com_ptr<ITfSource> pSource;
-  if (FAILED(_pThreadMgr->QueryInterface(&pSource)))
-    return;
-  if (FAILED(pSource->UnadviseSink(_dwThreadFocusSinkCookie)))
-    return;
+  if (SUCCEEDED(_pThreadMgr->QueryInterface(&pSource)))
+    pSource->UnadviseSink(cookie);
 }
 
 STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
@@ -226,7 +238,7 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
 
 void WeaselTSF::_Reconnect() {
   m_client.Disconnect();
-  m_client.Connect(NULL);
+  if (!m_client.Connect(NULL)) return;
   m_client.StartSession();
   weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
   bool ok = m_client.GetResponseData(std::ref(parser));

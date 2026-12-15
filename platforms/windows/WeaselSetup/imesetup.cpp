@@ -1,6 +1,8 @@
 ﻿#include "stdafx.h"
 #include <string>
 #include <msctf.h>
+#include <shlobj.h>
+#pragma comment(lib, "shell32.lib")
 #include <strsafe.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
@@ -524,6 +526,9 @@ int install(const std::wstring& profile, bool silent) {
   if (retval)
     return 1;
 
+  // TSF registration updates icon resources, but Explorer may retain the
+  // old shell image cache. No deployment or input-profile switch here.
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
   MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_INSTALL_SUCCESS_INFO,
                         IDS_STR_INSTALL_SUCCESS_CAP,
                         MB_ICONINFORMATION | MB_OK);

@@ -110,4 +110,14 @@ assert center.index('dictionary_nav_[0] = Button(hwnd_, L"词库导入"') < cent
 assert 'SettingsDictionaryExpanded' in center and 'dictionary_branch_' in center
 assert 'ToggleDictionaryMenu()' in center
 assert 'SettingsIcons.h' in center and 'IconButton(Glyph::FileIn' in center
+refresh = (ROOT / "include/WanxiangRefresh.h").read_text(encoding="utf-8-sig")
+assert "RegisterWindowMessageW" in refresh and "EnumWindows" in refresh
+assert "PostMessageW" in refresh and "HWND_BROADCAST" not in refresh
+assert "NotifyFrontendAppearance(WEASEL_IPC_WINDOW)" in center
+assert "ReleaseInputProcessor(own_service, 0)" in center
+assert "TF_IPPMF_FORSESSION" in center
+tsf = (ROOT / "WeaselTSF/WeaselTSF.cpp").read_text(encoding="utf-8-sig")
+deactivate = tsf.split("WeaselTSF::Deactivate()", 1)[1].split("WeaselTSF::ActivateEx(", 1)[0]
+assert deactivate.count("_UninitThreadMgrEventSink();") == 1
+assert "_UninitThreadFocusSink();" in deactivate
 print("Windows product identity, resource encoding and installer isolation verified.")

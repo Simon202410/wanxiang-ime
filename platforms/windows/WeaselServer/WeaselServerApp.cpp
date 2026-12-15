@@ -40,7 +40,7 @@ int WeaselServerApp::Run() {
   else
     LOG(INFO) << "tray icon created";
   m_server.SetTrayRefreshCallback(
-      [this](bool check_theme) { tray_icon.ApplyRefresh(check_theme); });
+      [this](bool check_theme, bool force) { tray_icon.ApplyRefresh(check_theme, force); });
   tray_icon.RequestRefresh();
 
   LOG(INFO) << "entering IPC message loop";

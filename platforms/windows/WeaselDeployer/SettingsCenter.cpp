@@ -7,6 +7,9 @@
 #include "UIStyleSettingsDialog.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
+#include <WanxiangRefresh.h>
+#include <msctf.h>
+#include <shlobj.h>
 #include <WeaselUtility.h>
 #include <rime_api.h>
 #include <rime_levers_api.h>
@@ -36,6 +39,9 @@
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
+#pragma comment(lib, "uuid.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
 
 namespace {
 namespace fs = std::filesystem;
@@ -1571,6 +1577,10 @@ class SettingsCenter {
       return;
     }
     wizard_ = false;
+    // Invalidate shell icon caches in the actual desktop user's session.
+    // This does not claim to unload any resident text-service binary.
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    weasel::NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
     SetStatus(L"设置引导已完成", StatusKind::Success);
     // Retain the same window and the user's current input scheme page.
     BuildPage();
@@ -2892,6 +2902,55 @@ class SettingsCenter {
     });
   }
 
+  void ForceFrontendRefresh() {
+    if (busy_ || wizard_ || !ready_ || WanxiangDeploymentPending()) return;
+    if (MessageBoxW(hwnd_,
+        L"请先结束其他窗口中尚未上屏的输入。此操作刷新图标，并在当前选中万象拼音时请求重新激活当前桌面的万象输入法；可能暂时中断输入。不会关闭其他程序或结束系统进程。是否继续？",
+        L"强制刷新输入法", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+      return;
+    // The settings UI thread already has a COM apartment. Ask TSF to
+    // release only our own profile, without the FREEUNUSEDLIBRARIES flag
+    // (which can affect unrelated COM components).
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    constexpr CLSID own_service = WANXIANG_CLSID_TEXT_SERVICE;
+    constexpr GUID own_profile = WANXIANG_GUID_PROFILE;
+    CComPtr<ITfInputProcessorProfileMgr> manager;
+    HRESULT hr = manager.CoCreateInstance(CLSID_TF_InputProcessorProfiles);
+    TF_INPUTPROCESSORPROFILE active{};
+    if (SUCCEEDED(hr)) hr = manager->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
+    bool attempted = false, activated = false;
+    if (hr == S_OK && active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR &&
+        IsEqualCLSID(active.clsid, own_service) && IsEqualGUID(active.guidProfile, own_profile)) {
+      attempted = true;
+      hr = manager->DeactivateProfile(active.dwProfileType, active.langid,
+                                      own_service, own_profile, nullptr,
+                                      TF_IPPMF_FORSESSION);
+      if (hr == S_OK) {
+        // ReleaseInputProcessor may free the instance, but the OS/host
+        // still controls the DLL's lifetime. Always restore the profile
+        // even if releasing the instance fails.
+        manager->ReleaseInputProcessor(own_service, 0);
+        activated = manager->ActivateProfile(active.dwProfileType, active.langid,
+                                            own_service, own_profile, nullptr,
+                                            TF_IPPMF_FORSESSION) == S_OK;
+      }
+    }
+    weasel::NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
+    SetStatus(attempted && !activated ? L"界面刷新已请求，重新激活未完成" :
+                                       L"已发送输入法界面刷新请求",
+              attempted && !activated ? StatusKind::Error : StatusKind::Success);
+    UpdateChrome();
+    const wchar_t* message = attempted
+        ? activated
+            ? L"已请求重新激活万象拼音。若个别应用仍显示旧菜单或内置图标，请保存并重新打开该应用；仍未刷新时请注销后重新登录。"
+            : L"已刷新图标缓存，但未能完成重新激活。请使用 Win+空格切回万象拼音；若仍显示旧菜单，请重新打开对应应用。"
+        : FAILED(hr)
+            ? L"已发送界面刷新请求，但无法查询当前输入法。请使用 Win+空格重新选择万象拼音。"
+            : L"已发送界面刷新请求。当前未选中万象拼音，未切换其他输入法；请切回万象后检查。";
+    MessageBoxW(hwnd_, message, L"强制刷新输入法",
+                MB_OK | (attempted && !activated ? MB_ICONWARNING : MB_ICONINFORMATION));
+  }
+
   void BuildData(int width, int& y) {
     Heading(L"数据管理", L"管理方案、语言模型与用户数据。", width, y);
     IconLabel(Glyph::Folder, L"用户数据目录", kMargin, y, width, 26);
@@ -2917,6 +2976,14 @@ class SettingsCenter {
     IconLabel(Glyph::Refresh, L"用户数据同步", kMargin, y, width, 26);
     y += 32;
     IconButton(Glyph::Refresh, L"立即同步", kMargin, y, 118, 34, [this] { Sync(); });
+    y += 50;
+    IconLabel(Glyph::Refresh, L"输入法界面刷新", kMargin, y, width, 26);
+    y += 32;
+    Label(L"升级后若仍显示旧图标或菜单，可尝试重新激活输入法，不必再次部署词库。",
+          kMargin, y, width, 42, false, true);
+    y += 46;
+    IconButton(Glyph::Refresh, L"强制刷新输入法", kMargin, y, 154, 34,
+               [this] { ForceFrontendRefresh(); });
     y += 50;
   }
 

@@ -1,4 +1,5 @@
 #include <WanxiangMenu.h>
+#include <WanxiangRefresh.h>
 #include "../WeaselDeployer/SettingsIcons.h"
 #include <array>
 #include <cassert>
@@ -6,6 +7,13 @@
 #include <set>
 
 int main() {
+  assert(weasel::AppearanceRefreshMessage() >= 0xC000);
+  assert(weasel::IsAppearanceWindowClass(L"WanxiangLangBarTheme_test",
+                                          L"WanxiangIPCWindow_1.0"));
+  assert(weasel::IsAppearanceWindowClass(L"WanxiangIPCWindow_1.0",
+                                          L"WanxiangIPCWindow_1.0"));
+  assert(!weasel::IsAppearanceWindowClass(L"OtherInputMethod",
+                                           L"WanxiangIPCWindow_1.0"));
   const std::array<UINT, 13> commands = {
       ID_WEASELTRAY_SETTINGS, ID_WEASELTRAY_DICT_MANAGEMENT,
       ID_WEASELTRAY_SYNC, ID_WEASELTRAY_USERCONFIG, ID_WEASELTRAY_INSTALLDIR,

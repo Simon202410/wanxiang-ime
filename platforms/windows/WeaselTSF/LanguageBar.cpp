@@ -2,6 +2,7 @@
 #include <resource.h>
 #include <InputModeIcon.h>
 #include <WanxiangMenu.h>
+#include <WanxiangRefresh.h>
 #include <thread>
 #include <shellapi.h>
 #include "WeaselTSF.h"
@@ -61,7 +62,7 @@ constexpr UINT WM_WANXIANG_THEME_REFRESH = WM_APP + 1;
 void CLangBarItemButton::StartThemeWatch() {
   // A hidden top-level window receives WM_SETTINGCHANGE broadcasts even
   // when no candidate window is open. Message-only windows do not.
-  _theme_window_class = L"WanxiangLangBarTheme_" +
+  _theme_window_class = weasel::kLangBarThemeClassPrefix +
       std::to_wstring(reinterpret_cast<ULONG_PTR>(this));
   WNDCLASSW wc = {};
   wc.lpfnWndProc = ThemeWindowProc;
@@ -98,6 +99,12 @@ LRESULT CALLBACK CLangBarItemButton::ThemeWindowProc(
   }
   auto* self = reinterpret_cast<CLangBarItemButton*>(
       GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == weasel::AppearanceRefreshMessage()) {
+    // No IPC or composition changes in the cross-process notification.
+    // Refresh even when the icon path and the system theme are unchanged.
+    PostMessageW(hwnd, WM_WANXIANG_THEME_REFRESH, 1, 0);
+    return 0;
+  }
   switch (msg) {
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
@@ -108,7 +115,7 @@ LRESULT CALLBACK CLangBarItemButton::ThemeWindowProc(
     case WM_WANXIANG_THEME_REFRESH:
       if (self) {
         self->AddRef();
-        self->RefreshIconTheme();
+        self->RefreshIconTheme(wparam != 0);
         self->Release();
       }
       return 0;
@@ -119,9 +126,9 @@ LRESULT CALLBACK CLangBarItemButton::ThemeWindowProc(
   return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-void CLangBarItemButton::RefreshIconTheme() {
+void CLangBarItemButton::RefreshIconTheme(bool force) {
   const bool dark = IsSystemDarkMode();
-  if (dark == _dark_taskbar)
+  if (!force && dark == _dark_taskbar)
     return;
   _dark_taskbar = dark;
   if (_pLangBarItemSink)

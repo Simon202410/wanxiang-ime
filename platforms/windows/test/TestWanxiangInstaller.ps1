@@ -225,7 +225,10 @@ function Check-ResourceManagement {
         if ($settings.HasExited -or $window -ne [WanxiangPathCheck]::FindSettingsWindow()) {
             throw 'User dictionary shortcut did not activate the existing settings window'
         }
-        Write-Host 'Verified tree navigation, direct content, collapse, retained expansion and user dictionary activation.'
+        Click-GuideButton $settings $window '数据管理'
+        [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
+        # Do not change the runner's real active input profile in this test.
+        Write-Host 'Verified tree navigation, direct content, collapse, retained expansion, user dictionary activation and manual refresh entry.'
         if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
             -not $settings.WaitForExit(5000)) { throw 'Resource manager did not close normally' }
     } finally {
