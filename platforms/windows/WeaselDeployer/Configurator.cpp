@@ -92,45 +92,74 @@ int Configurator::Run(bool installing) {
 }
 
 int Configurator::WithMaintenance(const std::function<int()>& work,
-                                  bool report_errors) {
-  HANDLE mutex = CreateMutexW(nullptr, TRUE, L"WanxiangDeployerMutex");
-  if (!mutex)
-    return 1;
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    CloseHandle(mutex);
+                                  bool report_errors, weasel::MaintenanceKind kind) {
+  using namespace weasel;
+  // This gate is not the Rime ownership mutex: it remains held through
+  // EndMaintenance, so another deploy/sync cannot start during activation.
+  MaintenanceMutex operation(kMaintenanceOperationMutex);
+  if (!operation) return 1;
+  MaintenanceMutex rime_gate(kRimeMaintenanceMutex);
+  if (!rime_gate) {
     if (report_errors) {
       MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
                  MB_OK | MB_ICONINFORMATION);
     }
     return 1;
   }
+  struct Lifecycle {
+    MaintenanceKind kind;
+    bool finished = false;
+    explicit Lifecycle(MaintenanceKind value) : kind(value) {
+      PostMaintenanceNotice(kind, MaintenancePhase::Preparing);
+    }
+    ~Lifecycle() {
+      if (!finished) PostMaintenanceNotice(kind, MaintenancePhase::Failure);
+    }
+    void Finish(bool ok) {
+      finished = true;
+      PostMaintenanceNotice(kind, ok ? MaintenancePhase::Success : MaintenancePhase::Failure);
+    }
+  } lifecycle(kind);
+
   weasel::Client client;
-  const bool connected = client.Connect();
-  if ((connected && !client.StartMaintenance()) ||
-      (!connected && FindWindowW(WEASEL_IPC_WINDOW, nullptr))) {
-    // A reachable server must acknowledge that its user data is closed.
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-    if (connected)
-      client.EndMaintenance();
-    return 1;
-  }
+  bool connected = false;
+  bool server_expected = FindWindowW(WEASEL_IPC_WINDOW, nullptr) != nullptr;
   int result = 1;
   try {
-    result = work();
+    connected = client.Connect();
+    server_expected = server_expected || connected;
+    // The server must acknowledge that the user's databases are closed.
+    if ((!connected && FindWindowW(WEASEL_IPC_WINDOW, nullptr)) ||
+        (connected && !client.StartMaintenance())) {
+      LOG(ERROR) << "Cannot enter input service maintenance.";
+    } else {
+      result = work();
+    }
   } catch (const std::exception& e) {
     LOG(ERROR) << "Settings operation failed: " << e.what();
   } catch (...) {
     LOG(ERROR) << "Settings operation failed.";
   }
-  ReleaseMutex(mutex);
-  CloseHandle(mutex);
-  // Always release the deployment guard before allowing service initialization.
-  if (connected || client.Connect())
-    client.EndMaintenance();
-  // The server has resumed. Existing TSF windows and the tray must refresh
-  // even when the icon's pathname did not change.
-  if (result == 0) weasel::NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
+  PostMaintenanceNotice(kind, MaintenancePhase::Resuming);
+  rime_gate.Release();
+  try {
+    // Rime's existing gate is gone, but the operation gate is still owned.
+    // Do not announce success until the service acknowledges activation.
+    if (connected || client.Connect()) {
+      if (!client.EndMaintenance()) {
+        LOG(ERROR) << "Input service did not resume after maintenance.";
+        result = 1;
+      }
+    } else if (server_expected || FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
+      LOG(ERROR) << "Input service disconnected during maintenance.";
+      result = 1;
+    }
+  } catch (...) {
+    LOG(ERROR) << "Cannot resume input service.";
+    result = 1;
+  }
+  if (result == 0) NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
+  lifecycle.Finish(result == 0);
   return result;
 }
 
@@ -171,14 +200,21 @@ class ScopedNotifications {
 int Configurator::UpdateWorkspace(bool report_errors,
                                   const DeploymentProgress& progress,
                                   const std::function<bool()>& prepare) {
+  const DeploymentProgress lifecycle_progress = [&](DeploymentStage stage) {
+    using namespace weasel;
+    if (stage == DeploymentStage::Compiling)
+      PostMaintenanceNotice(MaintenanceKind::Deploy, MaintenancePhase::Working);
+    else if (stage == DeploymentStage::Frontend)
+      PostMaintenanceNotice(MaintenanceKind::Deploy, MaintenancePhase::Frontend);
+    // WithMaintenance owns the authoritative Preparing/Resuming/terminal edges.
+    if (progress) progress(stage);
+  };
   return WithMaintenance([&] {
+    if (progress) progress(DeploymentStage::Preparing);
     if (!resource_imports::RecoverPending(*this)) return 1;
-    if (progress)
-      progress(DeploymentStage::Preparing);
-    if (prepare && !prepare())
-      return 1;
-    return DeployWorkspaceInMaintenance(progress);
-  }, report_errors);
+    if (prepare && !prepare()) return 1;
+    return DeployWorkspaceInMaintenance(lifecycle_progress);
+  }, report_errors, weasel::MaintenanceKind::Deploy);
 }
 
 // Caller holds the server maintenance guard. Resource transactions need
@@ -327,11 +363,18 @@ int Configurator::DictManagement(const std::vector<std::wstring>& args) {
 int Configurator::SyncUserData() {
   return WithMaintenance([] {
     RimeApi* rime = rime_get_api();
+    // EVO uses the deploy notification channel for synchronization too.
+    // Its start/terminal events are not a deployment of schemes.
+    const DeploymentProgress progress = [](DeploymentStage stage) {
+      if (stage == DeploymentStage::Compiling)
+        weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
+                                      weasel::MaintenancePhase::Working);
+    };
     MaintenanceNotifications state;
+    state.progress = &progress;
     ScopedNotifications notifications(rime, &state);
-    if (!rime->sync_user_data())
-      return 1;
+    if (!rime->sync_user_data()) return 1;
     rime->join_maintenance_thread();
     return state.result == 1 ? 0 : 1;
-  });
+  }, false, weasel::MaintenanceKind::Sync);
 }

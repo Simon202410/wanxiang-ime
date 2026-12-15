@@ -419,7 +419,32 @@ function Check-GuiSubsystemAndHeadlessDeployment {
         if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
         $p.Dispose()
     }
-    Write-Host 'Verified GUI PE subsystem, CLI output redirection and independent deployment.'
+    # Exercise the cross-process maintenance gate independently of how
+    # quickly Rime finishes on a particular runner. Repeated requests must
+    # exit rather than queue or start a second engine operation.
+    $mutex = [Threading.Mutex]::new($true, 'WanxiangMaintenanceOperationMutex')
+    try {
+        $stampBefore = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
+        foreach ($command in @('/deploy-menu', '/sync-menu')) {
+            $blocked = Start-Process -FilePath $exe -ArgumentList $command -PassThru
+            try {
+                if (-not $blocked.WaitForExit(5000) -or $blocked.ExitCode -eq 0) {
+                    throw "Duplicate maintenance was not immediately refused: $command"
+                }
+            } finally {
+                if (-not $blocked.HasExited) { Stop-Process -Id $blocked.Id -Force }
+                $blocked.Dispose()
+            }
+        }
+        if ((Get-Item -LiteralPath $stamp).LastWriteTimeUtc -ne $stampBefore -or
+            [WanxiangPathCheck]::FindSettingsWindow() -ne [IntPtr]::Zero) {
+            throw 'Refused maintenance changed deployment or opened settings'
+        }
+    } finally {
+        $mutex.ReleaseMutex()
+        $mutex.Dispose()
+    }
+    Write-Host 'Verified GUI PE subsystem, CLI output redirection, independent deployment and nonblocking shared maintenance gate.'
 }
 
 function Run-Silent([string]$exe, [string]$arguments = '/S') {

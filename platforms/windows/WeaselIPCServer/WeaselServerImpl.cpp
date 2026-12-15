@@ -195,6 +195,14 @@ int ServerImpl::Run() {
   // auto listener = boost::bind(&PipeServer::Listen, channel.get(), handler);
   //
   auto listener = [this](PipeMessage msg, PipeServer::Respond resp) -> void {
+    // Menu maintenance is an asynchronous UI request, not an engine call.
+    // Older resident TSF clients must not wait behind a compiling/resuming
+    // engine. Only the server message thread decides whether to launch.
+    if (msg.Msg == WEASEL_IPC_TRAY_COMMAND &&
+        (msg.wParam == ID_WEASELTRAY_DEPLOY || msg.wParam == ID_WEASELTRAY_SYNC)) {
+      resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0) ? 1 : 0);
+      return;
+    }
     std::lock_guard guard(g_api_mutex);
     HandlePipeMessage(msg, resp);
   };
@@ -327,9 +335,7 @@ DWORD ServerImpl::OnStartMaintenance(WEASEL_IPC_COMMAND uMsg,
 DWORD ServerImpl::OnEndMaintenance(WEASEL_IPC_COMMAND uMsg,
                                    DWORD wParam,
                                    DWORD lParam) {
-  if (m_pRequestHandler)
-    m_pRequestHandler->EndMaintenance();
-  return 0;
+  return m_pRequestHandler && m_pRequestHandler->EndMaintenance() ? 1 : 0;
 }
 
 DWORD ServerImpl::OnCommitComposition(WEASEL_IPC_COMMAND uMsg,

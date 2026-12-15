@@ -21,6 +21,11 @@ int WeaselServerApp::Run() {
   }
   LOG(INFO) << "IPC server window started";
 
+  // The notice has its own nonactivating window, independent of the
+  // candidate window, before any client can start a maintenance operation.
+  if (!maintenance_notice_.Create())
+    LOG(ERROR) << "Cannot create maintenance notification window.";
+
   // Automatic updating is deliberately disabled until the unified release feed exists.
   LOG(INFO) << "creating candidate UI";
   if (!m_ui.Create(m_server.GetHWnd())) {
@@ -47,6 +52,7 @@ int WeaselServerApp::Run() {
   int ret = m_server.Run();
   LOG(INFO) << "IPC message loop returned: " << ret;
 
+  maintenance_notice_.Destroy();
   tray_icon.DisableRefresh();
   m_handler->Finalize();
   m_ui.Destroy();
@@ -59,18 +65,20 @@ void WeaselServerApp::SetupMenuHandlers() {
   std::filesystem::path dir = install_dir();
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });
-  m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
-                          std::bind(execute, dir / L"WanxiangDeployer.exe",
-                                    std::wstring(L"/deploy-menu")));
+  m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY, [this, dir] {
+    return maintenance_notice_.Launch((dir / L"WanxiangDeployer.exe").wstring(),
+                                       weasel::MaintenanceKind::Deploy);
+  });
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SETTINGS,
       std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring()));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_DICT_MANAGEMENT,
       std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring(L"/dict")));
-  m_server.AddMenuHandler(
-      ID_WEASELTRAY_SYNC,
-      std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring(L"/sync")));
+  m_server.AddMenuHandler(ID_WEASELTRAY_SYNC, [this, dir] {
+    return maintenance_notice_.Launch((dir / L"WanxiangDeployer.exe").wstring(),
+                                       weasel::MaintenanceKind::Sync);
+  });
   m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
                           std::bind(open, L"https://github.com/amzxyz/wanxiang-ime"));
   m_server.AddMenuHandler(ID_WEASELTRAY_HOMEPAGE,

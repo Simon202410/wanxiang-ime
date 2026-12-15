@@ -87,7 +87,7 @@ struct RequestHandler {
   virtual void FocusOut(DWORD param, DWORD session_id) {}
   virtual void UpdateInputPosition(RECT const& rc, DWORD session_id) {}
   virtual void StartMaintenance() {}
-  virtual void EndMaintenance() {}
+  virtual bool EndMaintenance() { return false; }
   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
   virtual bool SelectRuntimeSetting(const std::string&, const std::string&,
                                     const std::vector<std::string>&) { return false; }
@@ -128,7 +128,7 @@ class Client {
   // 進入維護模式
   bool StartMaintenance();
   // 退出維護模式
-  void EndMaintenance();
+  bool EndMaintenance();
   bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
                             const std::vector<std::string>& values);
   // 测试连接

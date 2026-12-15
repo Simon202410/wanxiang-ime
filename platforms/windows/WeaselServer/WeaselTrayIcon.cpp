@@ -6,6 +6,7 @@
 #include <resource.h>
 #include <InputModeIcon.h>
 #include <WanxiangMenu.h>
+#include <WanxiangMaintenance.h>
 #include <WeaselUtility.h>
 
 // Select the icon's native small-size frame. Shared resource handles remain
@@ -25,6 +26,10 @@ WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
       m_disabled(false) {}
 
 UINT WeaselTrayIcon::TrackContextMenu(HMENU menu, HWND owner, POINT point) {
+  if (weasel::MaintenanceOperationActive()) {
+    EnableMenuItem(menu, ID_WEASELTRAY_DEPLOY, MF_BYCOMMAND | MF_GRAYED);
+    EnableMenuItem(menu, ID_WEASELTRAY_SYNC, MF_BYCOMMAND | MF_GRAYED);
+  }
   return weasel::TrackWanxiangPopupMenu(menu, owner, point, IsSystemDarkMode());
 }
 
@@ -128,14 +133,9 @@ void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state,
         !SetIcon(custom.c_str()))
       SetIcon(LoadSmallModeIcon(id));
 
-    if (mode == DISABLED && !m_disabled) {
-      CString info;
-      info.LoadStringW(IDS_STR_UNDER_MAINTENANCE);
-      ShowBalloon(info, get_weasel_ime_name().c_str());
-      m_disabled = true;
-    }
-    if (m_mode != DISABLED)
-      m_disabled = false;
+    // A disabled tray icon is still useful, but the lifecycle notice owns
+    // deployment/sync feedback; do not emit a one-shot shell balloon.
+    m_disabled = mode == DISABLED;
   } else if (!Visible()) {
     ShowIcon();
   }

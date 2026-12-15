@@ -2,6 +2,7 @@
 #include <resource.h>
 #include <InputModeIcon.h>
 #include <WanxiangMenu.h>
+#include <WanxiangMaintenance.h>
 #include <WanxiangRefresh.h>
 #include <thread>
 #include <shellapi.h>
@@ -246,8 +247,13 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
     }
     AddRef();  // The menu pumps messages; keep this object alive.
     _menu_open = true;
+    HMENU popup = GetSubMenu(menu, 0);
+    if (weasel::MaintenanceOperationActive()) {
+      EnableMenuItem(popup, ID_WEASELTRAY_DEPLOY, MF_BYCOMMAND | MF_GRAYED);
+      EnableMenuItem(popup, ID_WEASELTRAY_SYNC, MF_BYCOMMAND | MF_GRAYED);
+    }
     const UINT command = weasel::TrackWanxiangPopupMenu(
-        GetSubMenu(menu, 0), owner, pt, IsSystemDarkMode());
+        popup, owner, pt, IsSystemDarkMode());
     DestroyMenu(menu);
     if (temporary_owner) DestroyWindow(owner);
     else PostMessageW(owner, WM_NULL, 0, 0);
@@ -380,6 +386,14 @@ std::wstring WeaselTSF::_GetRootDir() {
 void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
   std::wstring dir{};
   switch (wID) {
+    case ID_WEASELTRAY_DEPLOY:
+    case ID_WEASELTRAY_SYNC:
+      // Do not make the language-bar UI thread wait on the Rime IPC lock.
+      if (!weasel::MaintenanceOperationActive()) {
+        HWND server = FindWindowW(WEASEL_IPC_WINDOW, nullptr);
+        if (server) PostMessageW(server, WM_COMMAND, wID, 0);
+      }
+      break;
     case ID_WEASELTRAY_RERUN_SERVICE:
     case ID_WEASELTRAY_INSTALLDIR:
       if (ReadWanxiangRoot(dir) == ERROR_SUCCESS) {

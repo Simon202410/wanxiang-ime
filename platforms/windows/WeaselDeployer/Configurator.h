@@ -1,5 +1,6 @@
 #pragma once
 
+#include <WanxiangMaintenance.h>
 #include <functional>
 #include <string>
 #include <vector>
@@ -20,7 +21,8 @@ class Configurator {
   int DeployWorkspaceInMaintenance(const DeploymentProgress& progress = {});
   // Share the existing server-maintenance boundary for short settings writes.
   int WithMaintenance(const std::function<int()>& work,
-                      bool report_errors = false);
+                      bool report_errors = false,
+                      weasel::MaintenanceKind kind = weasel::MaintenanceKind::None);
   int DictManagement();
   int DictManagement(const std::vector<std::wstring>& args);
   int SyncUserData();

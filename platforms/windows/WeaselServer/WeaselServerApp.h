@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "WeaselTrayIcon.h"
+#include "MaintenanceNotice.h"
 
 namespace fs = std::filesystem;
 
@@ -20,7 +21,8 @@ class WeaselServerApp {
     // Settings entry points are interactive; ordinary deployment and sync
     // are background commands, not an invitation to open settings.
     const bool background = cmd.filename().wstring() == L"WanxiangDeployer.exe" &&
-                            (args == L"/sync" || args == L"/deploy" || args == L"/deploy-menu");
+                            (args == L"/sync" || args == L"/deploy" || args == L"/deploy-menu" ||
+                             args == L"/sync-menu");
     const int show = background ? SW_HIDE : SW_SHOWNORMAL;
     return (uintptr_t)ShellExecuteW(NULL, NULL, cmd.c_str(), args.c_str(), NULL,
                                     show) > 32;
@@ -58,5 +60,6 @@ class WeaselServerApp {
   weasel::Server m_server;
   weasel::UI m_ui;
   WeaselTrayIcon tray_icon;
+  weasel::MaintenanceNotice maintenance_notice_;
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
 };

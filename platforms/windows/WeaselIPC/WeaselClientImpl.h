@@ -15,7 +15,7 @@ class ClientImpl {
   void StartSession();
   void EndSession();
   bool StartMaintenance();
-  void EndMaintenance();
+  bool EndMaintenance();
   bool SelectRuntimeSetting(const std::string& schema, const std::string& group,
                             const std::vector<std::string>& values);
   bool Echo();

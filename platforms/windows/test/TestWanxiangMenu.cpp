@@ -1,5 +1,7 @@
 #include <WanxiangMenu.h>
 #include <WanxiangRefresh.h>
+#include <WanxiangMaintenance.h>
+#include "../WeaselServer/MaintenanceNotice.h"
 #include "../WeaselDeployer/SettingsIcons.h"
 #include <array>
 #include <cassert>
@@ -7,6 +9,68 @@
 #include <set>
 
 int main() {
+  // The operation gate refuses a second owner immediately, without
+  // waiting for the first operation's thread or queuing its task.
+  using weasel::MaintenanceKind;
+  using weasel::MaintenancePhase;
+  constexpr wchar_t gate[] = L"WanxiangCITestMaintenanceGate";
+  {
+    weasel::MaintenanceMutex first(gate);
+    assert(first && weasel::MaintenanceMutexExists(gate));
+    weasel::MaintenanceMutex duplicate(gate);
+    assert(!duplicate);
+    first.Release();
+    weasel::MaintenanceMutex next(gate);
+    assert(next);
+  }
+  assert(!weasel::MaintenanceMutexExists(gate));
+  for (auto kind : {MaintenanceKind::Deploy, MaintenanceKind::Sync}) {
+    for (auto phase : {MaintenancePhase::Preparing, MaintenancePhase::Working,
+                       MaintenancePhase::Frontend, MaintenancePhase::Resuming,
+                       MaintenancePhase::Success, MaintenancePhase::Failure,
+                       MaintenancePhase::Rejected}) {
+      MaintenanceKind decoded_kind;
+      MaintenancePhase decoded_phase;
+      assert(weasel::DecodeMaintenanceNotice(
+          weasel::EncodeMaintenanceNotice(kind, phase), decoded_kind, decoded_phase));
+      assert(decoded_kind == kind && decoded_phase == phase);
+    }
+  }
+  MaintenanceKind invalid_kind;
+  MaintenancePhase invalid_phase;
+  assert(!weasel::DecodeMaintenanceNotice(0, invalid_kind, invalid_phase));
+  assert(!weasel::DecodeMaintenanceNotice(MAKEWPARAM(1, 99), invalid_kind, invalid_phase));
+  // Exercise the real nonactivating notification window and state machine.
+  // No Rime instance or external application is launched by this test.
+  {
+    weasel::MaintenanceNotice notice;
+    assert(notice.Create());
+    const HWND window = FindWindowW(weasel::kMaintenanceNoticeClass, nullptr);
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    assert(window && process == GetCurrentProcessId());
+    assert(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+    assert(!IsWindowVisible(window));
+    notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Preparing, process);
+    assert(notice.Busy() && IsWindowVisible(window));
+    notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Working, process);
+    assert(notice.Busy() && IsWindowVisible(window));
+    assert(!notice.Launch(L"invalid-test-executable.exe", MaintenanceKind::Sync));
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Rejected, process);
+    assert(notice.Busy());
+    notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Success, process + 1);
+    assert(notice.Busy());  // A stale owner's result must not end this task.
+    notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Resuming, process);
+    assert(notice.Busy() && IsWindowVisible(window));
+    notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Success, process);
+    assert(IsWindowVisible(window));  // The completed notice remains briefly.
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Preparing, process);
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Working, process);
+    notice.Accept(MaintenanceKind::Sync, MaintenancePhase::Failure, process);
+    assert(IsWindowVisible(window));
+    notice.Destroy();
+    assert(!IsWindow(window));
+  }
   assert(weasel::AppearanceRefreshMessage() >= 0xC000);
   assert(weasel::IsAppearanceWindowClass(L"WanxiangLangBarTheme_test",
                                           L"WanxiangIPCWindow_1.0"));

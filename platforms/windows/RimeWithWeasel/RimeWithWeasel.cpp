@@ -5,6 +5,7 @@
 #include <WeaselConstants.h>
 #include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
+#include <WanxiangMaintenance.h>
 
 #include <filesystem>
 #include <map>
@@ -415,6 +416,11 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
       reinterpret_cast<RimeWithWeaselHandler*>(context_object);
   if (!self || !message_type || !message_value)
     return;
+  // The deployer publishes the full operation lifecycle, including service
+  // activation. Its reinitialization must not also show an old candidate tip.
+  if (!strcmp(message_type, "deploy") &&
+      weasel::MaintenanceMutexExists(weasel::kMaintenanceOperationMutex))
+    return;
   std::lock_guard<std::mutex> lock(m_notifier_mutex);
   m_message_type = message_type;
   m_message_value = message_value;
@@ -508,11 +514,12 @@ void RimeWithWeaselHandler::StartMaintenance() {
   _UpdateUI(0);
 }
 
-void RimeWithWeaselHandler::EndMaintenance() {
+bool RimeWithWeaselHandler::EndMaintenance() {
   if (m_disabled) {
     Initialize();
     _UpdateUI(0);
   }
+  return m_initialized && !m_disabled;
 }
 
 bool RimeWithWeaselHandler::SelectRuntimeSetting(

@@ -126,8 +126,22 @@ assert project.count("<SubSystem>Windows</SubSystem>") == 4
 assert "<SubSystem>Console</SubSystem>" not in project
 assert "wWinMain(" in deployer and "DetachGuiConsole" not in deployer
 assert "RunDeploymentPanel" not in deployer and "deploy_now_" not in center
-assert "RequestExistingDeployment()" in deployer
-assert "case kRequestBackgroundDeploy:" in center
+assert "RequestExistingMaintenance(" in deployer
+assert "case kRequestBackgroundMaintenance:" in center
 tray = (ROOT / "WeaselServer/WeaselServerApp.cpp").read_text(encoding="utf-8-sig")
-assert 'std::wstring(L"/deploy-menu")' in tray and 'L"/deploy-ui"' not in tray
+assert 'MaintenanceKind::Deploy' in tray and 'MaintenanceKind::Sync' in tray
+assert 'L"/deploy-ui"' not in tray
+notice = (ROOT / "WeaselServer/MaintenanceNotice.h").read_text(encoding="utf-8-sig")
+assert "WS_EX_NOACTIVATE" in notice and "SWP_NOACTIVATE" in notice
+assert 'if (Busy()) return false;' in notice
+assert "MaintenanceOperationActive()" in notice
+assert 'WaitForSingleObject(launch_, 0)' in notice
+assert "L\"/sync-menu\"" in notice
+configurator = (ROOT / "WeaselDeployer/Configurator.cpp").read_text(encoding="utf-8-sig")
+assert "MaintenanceMutex operation(kMaintenanceOperationMutex)" in configurator
+assert configurator.index("rime_gate.Release()") < configurator.index("client.EndMaintenance()") < configurator.index("lifecycle.Finish(")
+ipc = (ROOT / "WeaselIPCServer/WeaselServerImpl.cpp").read_text(encoding="utf-8-sig")
+assert ipc.index("resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0)") < ipc.index("std::lock_guard guard(g_api_mutex)")
+tray_icon = (ROOT / "WeaselServer/WeaselTrayIcon.cpp").read_text(encoding="utf-8-sig")
+assert "ShowBalloon(" not in tray_icon
 print("Windows product identity, resource encoding and installer isolation verified.")

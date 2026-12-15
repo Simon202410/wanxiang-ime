@@ -173,9 +173,10 @@ bool ClientImpl::StartMaintenance() {
   return acknowledged;
 }
 
-void ClientImpl::EndMaintenance() {
-  _SendMessage(WEASEL_IPC_END_MAINTENANCE, 0, 0);
+bool ClientImpl::EndMaintenance() {
+  const bool resumed = _SendMessage(WEASEL_IPC_END_MAINTENANCE, 0, 0) != 0;
   session_id = 0;
+  return resumed;
 }
 
 bool ClientImpl::SelectRuntimeSetting(const std::string& schema,
@@ -299,8 +300,8 @@ bool Client::StartMaintenance() {
   return m_pImpl->StartMaintenance();
 }
 
-void Client::EndMaintenance() {
-  m_pImpl->EndMaintenance();
+bool Client::EndMaintenance() {
+  return m_pImpl->EndMaintenance();
 }
 
 bool Client::SelectRuntimeSetting(const std::string& schema,

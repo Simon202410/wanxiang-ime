@@ -64,7 +64,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void FocusOut(DWORD param, WeaselSessionId ipc_id);
   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
   virtual void StartMaintenance();
-  virtual void EndMaintenance();
+  bool EndMaintenance() override;
   virtual void SetOption(WeaselSessionId ipc_id,
                          const std::string& opt,
                          bool val);

@@ -2,6 +2,7 @@
 //
 #include "stdafx.h"
 #include <WeaselUtility.h>
+#include <WanxiangMaintenance.h>
 #include <fstream>
 #include <vector>
 #include "WeaselDeployer.h"
@@ -36,7 +37,8 @@ static int ShowHelp() {
         L"/dict export <dict> <file> - Export a user dictionary\n"
         L"/dict import <dict> <file> - Import a user dictionary\n"
         L"/resource <action> <schema> <kind> <symbol> <file> - Manage build resources\n"
-        L"/deploy-menu - Redeploy without opening settings");
+        L"/deploy-menu - Redeploy without opening settings\n"
+        L"/sync-menu - Synchronize without opening settings");
     MessageBox(NULL, help.c_str(), L"Wanxiang Deployer",
                MB_ICONINFORMATION | MB_OK);
   } else {
@@ -64,23 +66,30 @@ static bool IsDictionaryCli(int argc, wchar_t* argv[]) {
 // The tray uses a notification-style request. /deploy remains a synchronous
 // scripting entry point; keep the old /deploy-ui spelling as a background
 // alias for TSF/server binaries that are still resident during an upgrade.
-static bool IsMenuDeploy(int argc, wchar_t* argv[]) {
-  return argc == 2 && (IsOption(argv[1], L"/deploy-menu") ||
-                       IsOption(argv[1], L"/deploy-ui"));
+static weasel::MaintenanceKind MenuMaintenanceKind(int argc, wchar_t* argv[]) {
+  using weasel::MaintenanceKind;
+  if (argc != 2) return MaintenanceKind::None;
+  if (IsOption(argv[1], L"/deploy-menu") || IsOption(argv[1], L"/deploy-ui"))
+    return MaintenanceKind::Deploy;
+  if (IsOption(argv[1], L"/sync-menu"))
+    return MaintenanceKind::Sync;
+  return MaintenanceKind::None;
 }
 
-static bool RequestExistingDeployment() {
+static bool RequestExistingMaintenance(weasel::MaintenanceKind kind) {
+  if (weasel::MaintenanceOperationActive()) return false;
   HWND window = FindWindowW(kWanxiangSettingsWindowClass, nullptr);
   DWORD_PTR accepted = 0;
-  // No SW_RESTORE, SetForegroundWindow or navigation command on this path.
-  return window && SendMessageTimeoutW(window, kRequestBackgroundDeploy, 0, 0,
-      SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &accepted) && accepted == 1;
+  // Only this short-lived launcher waits for acceptance. Never raise the
+  // settings window, wait for the engine, or enqueue a second task.
+  return window && SendMessageTimeoutW(window, kRequestBackgroundMaintenance,
+      static_cast<WPARAM>(kind), 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000,
+      &accepted) && accepted == 1;
 }
 
-static int ReportMenuDeploymentFailure() {
-  MessageBoxW(nullptr,
-      L"无法完成重新部署。若设置中心有未保存的修改或其他任务正在运行，请先保存或完成操作，再重试。详细错误见日志。",
-      L"万象拼音 · 重新部署", MB_OK | MB_ICONWARNING);
+static int RejectMenuMaintenance(weasel::MaintenanceKind kind) {
+  if (!weasel::MaintenanceOperationActive())
+    weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected);
   return 1;
 }
 
@@ -160,6 +169,9 @@ static void AttachCliOutput() {
 }
 
 static int RunApplication(int argc, wchar_t* argv[]) {
+  const auto menu_kind = MenuMaintenanceKind(argc, argv);
+  if (weasel::ValidMaintenanceKind(menu_kind) && weasel::MaintenanceOperationActive())
+    return 1;
   if (IsDictionaryCli(argc, argv)) AttachCliOutput();
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
@@ -198,8 +210,8 @@ static int RunApplication(int argc, wchar_t* argv[]) {
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    if (IsMenuDeploy(argc, argv))
-      ret = RequestExistingDeployment() ? 0 : ReportMenuDeploymentFailure();
+    if (weasel::ValidMaintenanceKind(menu_kind))
+      ret = RequestExistingMaintenance(menu_kind) ? 0 : RejectMenuMaintenance(menu_kind);
     else
       ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
   } else {
@@ -247,10 +259,11 @@ static int Run(int argc, wchar_t* argv[]) {
     return configurator.Run(false);
   }
 
-  if (IsMenuDeploy(argc, argv)) {
-    const int result = configurator.UpdateWorkspace();
-    return result == 0 ? 0 : ReportMenuDeploymentFailure();
-  }
+  const auto menu_kind = MenuMaintenanceKind(argc, argv);
+  if (menu_kind == weasel::MaintenanceKind::Deploy)
+    return configurator.UpdateWorkspace();
+  if (menu_kind == weasel::MaintenanceKind::Sync)
+    return configurator.SyncUserData();
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
   }

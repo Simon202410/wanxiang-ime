@@ -1836,14 +1836,16 @@ class SettingsCenter {
     }
   }
 
-  bool RequestBackgroundDeployment() {
+  bool RequestBackgroundMaintenance(weasel::MaintenanceKind kind) {
     // Keep the exclusive configuration owner and reuse its worker, but
     // never apply an unsaved draft, change the page or raise the window.
     const HWND popup = GetLastActivePopup(hwnd_);
-    if (busy_ || wizard_ || !ready_ || DeploymentRequired() ||
+    if (!weasel::ValidMaintenanceKind(kind) || weasel::MaintenanceOperationActive() ||
+        busy_ || wizard_ || !ready_ || DeploymentRequired() ||
         ThemeDirty() || RuntimeDirty() || page_ == Page::Deploy ||
         !IsWindowEnabled(hwnd_) || (popup && popup != hwnd_ && IsWindowVisible(popup)))
       return false;
+    if (kind == weasel::MaintenanceKind::Sync) return Sync();
     RunJob(L"正在重新部署…", [this] {
       return configurator_.UpdateWorkspace();
     }, [this](bool ok) {
@@ -1867,7 +1869,8 @@ class SettingsCenter {
   }
 
   void StartDeploy(Page target, bool save_selection) {
-    if (busy_ || (save_selection && selected_.empty()))
+    if (busy_ || weasel::MaintenanceOperationActive() ||
+        (save_selection && selected_.empty()))
       return;
     deploy_target_ = target;
     deploy_save_selection_ = save_selection;
@@ -3029,8 +3032,8 @@ class SettingsCenter {
     y += 50;
   }
 
-  void Sync() {
-    if (busy_) return;
+  bool Sync() {
+    if (busy_ || weasel::MaintenanceOperationActive()) return false;
     RunJob(L"正在同步用户数据…", [this] { return configurator_.SyncUserData(); },
            [this](bool ok) {
              SetStatus(ok ? L"同步完成" : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
@@ -3051,6 +3054,7 @@ class SettingsCenter {
                UpdateChrome();
              }
            });
+    return true;
   }
 
   void Primary() {
@@ -3297,11 +3301,13 @@ class SettingsCenter {
       case WM_DISPLAYCHANGE:
         KeepWindowVisible();
         return 0;
-      case kRequestBackgroundDeploy:
-        return RequestBackgroundDeployment() ? 1 : 0;
+      case kRequestBackgroundMaintenance:
+        // w == 0 is the previous deploy-only request.
+        return RequestBackgroundMaintenance(w == 0 ? weasel::MaintenanceKind::Deploy :
+            static_cast<weasel::MaintenanceKind>(w)) ? 1 : 0;
       case kActivateWanxiangSettings: {
         // Old launchers may still send action 2. Never foreground for it.
-        if (w == 2) return RequestBackgroundDeployment() ? 1 : 0;
+        if (w == 2) return RequestBackgroundMaintenance(weasel::MaintenanceKind::Deploy) ? 1 : 0;
         if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
         HWND top = GetLastActivePopup(hwnd_);
         if (!IsWindowVisible(top)) top = hwnd_;
