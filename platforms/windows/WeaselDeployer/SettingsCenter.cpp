@@ -340,9 +340,11 @@ class ModelStage {
   fs::path path;
 };
 
-ModelResult DownloadEvoModel(const fs::path& output,
-                             const std::function<bool()>& cancelled,
-                             const std::function<void(DWORD, DWORD)>& progress) {
+ModelResult DownloadEvoModelFrom(const fs::path& output,
+                                 const wchar_t* host,
+                                 const wchar_t* resource,
+                                 const std::function<bool()>& cancelled,
+                                 const std::function<void(DWORD, DWORD)>& progress) {
   if (cancelled()) return ModelResult::Cancelled;
   HttpHandle session(WinHttpOpen(L"WanxiangIME/Windows", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
@@ -350,13 +352,12 @@ ModelResult DownloadEvoModel(const fs::path& output,
   // from another thread. Bound individual network waits instead.
   if (!session || !WinHttpSetTimeouts(session.handle, 15000, 15000, 15000, 15000))
     return ModelResult::Network;
-  HttpHandle connection(WinHttpConnect(session.handle, L"github.com",
+  HttpHandle connection(WinHttpConnect(session.handle, host,
                                        INTERNET_DEFAULT_HTTPS_PORT, 0));
   if (!connection) return ModelResult::Network;
   if (cancelled()) return ModelResult::Cancelled;
   HttpHandle request(WinHttpOpenRequest(connection.handle, L"GET",
-      L"/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm",
-      nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+      resource, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
   if (!request) return ModelResult::Network;
   DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
   if (!WinHttpSetOption(request.handle, WINHTTP_OPTION_REDIRECT_POLICY,
@@ -417,6 +418,35 @@ ModelResult DownloadEvoModel(const fs::path& output,
       std::memcmp(magic, kEvoModelMagic, sizeof(magic)) != 0)
     return ModelResult::Format;
   return cancelled() ? ModelResult::Cancelled : ModelResult::Success;
+}
+
+ModelResult DownloadEvoModel(const fs::path& output,
+                             const std::function<bool()>& cancelled,
+                             const std::function<void(DWORD, DWORD)>& progress) {
+  const auto result = DownloadEvoModelFrom(output, L"cnb.cool",
+      L"/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm",
+      cancelled, progress);
+  if (cancelled()) return ModelResult::Cancelled;
+  // Only server/transfer/format failures warrant a mirror retry. Do not
+  // retry a cancelled download or a local storage failure.
+  switch (result) {
+    case ModelResult::Network:
+    case ModelResult::Http:
+    case ModelResult::Length:
+    case ModelResult::Format:
+      progress(0, 0);
+      // Release rejected bytes before checking free space on the backup.
+      {
+        std::error_code ec;
+        fs::resize_file(output, 0, ec);
+        if (ec) return ModelResult::File;
+      }
+      return DownloadEvoModelFrom(output, L"github.com",
+          L"/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm",
+          cancelled, progress);
+    default:
+      return result;
+  }
 }
 
 bool IsWithin(const fs::path& parent, const fs::path& child) {

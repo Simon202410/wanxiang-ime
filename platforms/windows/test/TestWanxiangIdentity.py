@@ -56,6 +56,14 @@ success = installer.split("Function .onInstSuccess\n", 1)[1].split("FunctionEnd"
 assert "/launch-service" in success
 assert 'L"WanxiangServer.exe", L"/start"' in setup
 center = (ROOT / "WeaselDeployer/SettingsCenter.cpp").read_text(encoding="utf-8-sig")
+model_download = center.split("ModelResult DownloadEvoModel(const", 1)[1].split("bool IsWithin(", 1)[0]
+assert model_download.index('L"cnb.cool"') < model_download.index('L"github.com"')
+assert "/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm" in model_download
+assert "/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm" in model_download
+assert model_download.index("if (cancelled())") < model_download.index('L"github.com"')
+assert all("case ModelResult::" + reason + ":" in model_download for reason in ("Network", "Http", "Length", "Format"))
+assert all("case ModelResult::" + reason + ":" not in model_download for reason in ("Success", "Cancelled", "Space", "File"))
+
 assert 'wizard_ = installing_;' in center
 assert 'OnboardingPending(' not in center
 assert 'NormalEntryPage(dictionary_page_)' in center

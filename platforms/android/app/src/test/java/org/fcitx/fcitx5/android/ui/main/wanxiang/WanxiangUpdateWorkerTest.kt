@@ -61,7 +61,11 @@ class WanxiangUpdateWorkerTest {
 
     private val host = object : WanxiangUpdateHost {
         override fun client() = OkHttpClient()
-        override fun url(asset: WanxiangPackage) = server.url("/${asset.name}").toString()
+        override fun url(asset: WanxiangPackage) = server.url(when (asset.url) {
+            WanxiangSelection.EVO_MODEL_URL -> "/cnb/${asset.name}"
+            WanxiangSelection.EVO_MODEL_FALLBACK_URL -> "/github/${asset.name}"
+            else -> "/${asset.name}"
+        }).toString()
         override fun resolvedUrl(client: OkHttpClient, asset: WanxiangPackage): String {
             beforeResolve?.invoke(asset)
             return url(asset)
@@ -111,6 +115,47 @@ class WanxiangUpdateWorkerTest {
         UUID.nameUUIDFromBytes(WanxiangPackage.Kind.MODEL.name.toByteArray(Charsets.UTF_8)))
 
     private fun modelBytes() = "Rime::Grammar/1.0\u0000".toByteArray() + ByteArray(32 * 1024) { 65 }
+
+    private fun evoModelBytes() = "Rime::EvoGrammar/2\u0000".toByteArray() + ByteArray(32 * 1024) { 65 }
+
+    private fun evoModelSelection() = WanxiangSelection(components = listOf(WanxiangPackage.Kind.MODEL))
+
+    @Test fun evoModelUsesCnbWithoutContactingGithubWhenSuccessful() = runBlocking {
+        val bytes = evoModelBytes()
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertTrue(worker(evoModelSelection()).doWork() is ListenableWorker.Result.Success)
+        assertEquals(1, server.requestCount)
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+    }
+
+    @Test fun evoModelFallsBackToGithubWhenCnbReturnsAnHttpError() = runBlocking {
+        val bytes = evoModelBytes()
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertTrue(worker(evoModelSelection()).doWork() is ListenableWorker.Result.Success)
+        assertEquals(2, server.requestCount)
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        val fallback = server.takeRequest()
+        assertEquals("/github/${WanxiangSelection.EVO_MODEL_NAME}", fallback.path)
+        assertNull(fallback.getHeader("Range"))
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+        assertEquals(1, installs)
+    }
+
+    @Test fun evoModelRejectsCnbErrorPageAndDownloadsBackupFromScratch() = runBlocking {
+        val bytes = evoModelBytes()
+        server.enqueue(MockResponse().setHeader("ETag", "\"cnb-v1\"").setBody("<html>unavailable</html>"))
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertTrue(worker(evoModelSelection()).doWork() is ListenableWorker.Result.Success)
+        assertEquals(2, server.requestCount)
+        assertEquals("/cnb/${WanxiangSelection.EVO_MODEL_NAME}", server.takeRequest().path)
+        val fallback = server.takeRequest()
+        assertEquals("/github/${WanxiangSelection.EVO_MODEL_NAME}", fallback.path)
+        assertNull(fallback.getHeader("Range"))
+        assertNull(fallback.getHeader("If-Range"))
+        assertArrayEquals(bytes, File(user, WanxiangSelection.EVO_MODEL_NAME).readBytes())
+    }
 
     private suspend fun awaitPartial(files: DownloadFiles) = withTimeout(5000) {
         while (files.part.length() < 1024) delay(10)

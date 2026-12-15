@@ -41,7 +41,7 @@ internal data class WanxiangSelection(
         val packages = listOf(WanxiangPackage.Kind.SCHEME, WanxiangPackage.Kind.DICTIONARY, WanxiangPackage.Kind.MODEL)
             .filter { it in selected }.map { kind ->
                 when (kind) {
-                    WanxiangPackage.Kind.MODEL -> WanxiangPackage(kind, EVO_MODEL_NAME, EVO_MODEL_URL)
+                    WanxiangPackage.Kind.MODEL -> WanxiangPackage(kind, EVO_MODEL_NAME, EVO_MODEL_URL, EVO_MODEL_FALLBACK_URL)
                     else -> WanxiangPackage(kind, EVO_ARCHIVE_NAME, EVO_ARCHIVE_URL)
                 }
             }
@@ -102,11 +102,24 @@ internal data class WanxiangSelection(
         const val EVO_MODEL_NAME = "wanxiang-lts-zh-hans.dlm"
         // Release contract: the EVO model must be published at this exact name.
         // Never fall back to the incompatible .gram asset.
-        const val EVO_MODEL_URL = "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/$EVO_MODEL_NAME"
+        const val EVO_MODEL_URL = "https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/model/$EVO_MODEL_NAME"
+        const val EVO_MODEL_FALLBACK_URL = "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/$EVO_MODEL_NAME"
         val auxiliaryCodes = listOf("zrm", "wx", "flypy", "moqi", "hanxin", "shouyou", "shyplus", "tiger", "wubi")
     }
 }
 
-internal data class WanxiangPackage(val kind: Kind, val name: String, val url: String) {
+internal data class WanxiangPackage(val kind: Kind, val name: String, val url: String, val fallbackUrl: String? = null) {
+    fun downloadSources(): List<WanxiangPackage> =
+        listOf(copy(fallbackUrl = null)) + listOfNotNull(fallbackUrl?.let { copy(url = it, fallbackUrl = null) })
+
+    // Preserve existing GitHub checkpoints, but never use their ETags or
+    // partial bytes against a different origin.
+    fun downloadKey(): String = when {
+        url == WanxiangSelection.EVO_ARCHIVE_URL -> "evo-branch"
+        url == WanxiangSelection.EVO_MODEL_URL -> "MODEL:CNB"
+        kind == Kind.EXTRA -> "${kind}:${name}"
+        else -> kind.name
+    }
+
     enum class Kind { SCHEME, DICTIONARY, MODEL, EXTRA }
 }

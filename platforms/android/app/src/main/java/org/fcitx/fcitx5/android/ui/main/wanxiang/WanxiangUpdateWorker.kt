@@ -117,44 +117,70 @@ class WanxiangUpdateWorker internal constructor(context: Context, parameters: Wo
             val protection = WanxiangProtection(selection.protection)
             for ((index, asset) in packages.withIndex()) {
                 ensureActive()
-                val downloadKey = if (asset.url == WanxiangSelection.EVO_ARCHIVE_URL) "evo-branch"
-                    else if (asset.kind == WanxiangPackage.Kind.EXTRA) "${asset.kind}:${asset.name}" else asset.kind.name
-                val downloadId = UUID.nameUUIDFromBytes(downloadKey.toByteArray(Charsets.UTF_8))
-                val files = DownloadFiles(File(directory, "downloads"), downloadId)
-                try {
-                    files.locked {
-                        val title = applicationContext.getString(R.string.wanxiang_downloading,
-                            applicationContext.getString(kindLabel(asset.kind)), index + 1, packages.size)
-                        // Publish the new file before resolving metadata or waiting for HTTP headers.
-                        phase("download", title, asset.name)
-                        var pendingProgress: ListenableFuture<Void>? = null
-                        try {
-                            ResumableAssetDownload.run(client, runtime.resolvedUrl(client, asset), ReleaseAsset(asset.name, asset.url, 0, null), files) { progress ->
-                                pendingProgress = setProgressAsync(workDataOf(PHASE to "download", TITLE to title, NAME to asset.name,
-                                    BYTES to progress.bytes, TOTAL to progress.total, SPEED to progress.speed, TARGET to inputData.getString(TARGET)))
-                                runCatching { manager.notify(notificationId, notification(title, progress.bytes, progress.total, false, asset.name)) }
+                val sources = asset.downloadSources()
+                for ((sourceIndex, source) in sources.withIndex()) {
+                    ensureActive()
+                    val downloadId = UUID.nameUUIDFromBytes(source.downloadKey().toByteArray(Charsets.UTF_8))
+                    val files = DownloadFiles(File(directory, "downloads"), downloadId)
+                    try {
+                        val complete = files.locked {
+                            val title = applicationContext.getString(R.string.wanxiang_downloading,
+                                applicationContext.getString(kindLabel(asset.kind)), index + 1, packages.size)
+                            // Publish the new file before resolving metadata or waiting for HTTP headers.
+                            phase("download", title, asset.name)
+                            var pendingProgress: ListenableFuture<Void>? = null
+                            try {
+                                try {
+                                    ResumableAssetDownload.run(client, runtime.resolvedUrl(client, source),
+                                        ReleaseAsset(source.name, source.url, 0, null), files) { progress ->
+                                        pendingProgress = setProgressAsync(workDataOf(PHASE to "download", TITLE to title, NAME to asset.name,
+                                            BYTES to progress.bytes, TOTAL to progress.total, SPEED to progress.speed, TARGET to inputData.getString(TARGET)))
+                                        runCatching { manager.notify(notificationId, notification(title, progress.bytes, progress.total, false, asset.name)) }
+                                    }
+                                } finally {
+                                    // Wait for all callbacks to close and the last progress update to finish
+                                    // before changing phases or attempting another origin.
+                                    withContext(NonCancellable) { pendingProgress?.get() }
+                                }
+                                if (asset.kind == WanxiangPackage.Kind.MODEL && selection.components != null) {
+                                    try {
+                                        WanxiangPayload.validateEvoModel(files.part)
+                                    } catch (invalid: IOException) {
+                                        // A verified transport checksum is not a valid DLM header.
+                                        // Do not reuse an incompatible file on the next worker retry.
+                                        files.removePrivateContent()
+                                        throw invalid
+                                    }
+                                }
+                            } catch (error: IOException) {
+                                if (sourceIndex == sources.lastIndex) throw error
+                                ensureActive()
+                                // Separate source-specific checkpoints forbid cross-origin resume.
+                                // Free failed primary bytes before attempting the backup.
+                                files.removePrivateContent()
+                                return@locked false
                             }
-                        } finally {
-                            // The HTTP callback has finished; wait on IO for its last queued DB update
-                            // before a following phase can replace the download progress.
-                            withContext(NonCancellable) { pendingProgress?.get() }
+                            phase("extract", applicationContext.getString(R.string.wanxiang_extracting), asset.name)
+                            when (asset.kind) {
+                                WanxiangPackage.Kind.MODEL -> if (selection.components != null)
+                                    WanxiangPayload.evoModel(files.part, payload) else WanxiangPayload.model(files.part, payload)
+                                WanxiangPackage.Kind.EXTRA ->
+                                    WanxiangExtraDictionaries.stage(files.part, payload, asset) { ensureActive() }
+                                else -> if (selection.components != null)
+                                    WanxiangPayload.extractEvo(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY) { ensureActive() }
+                                else WanxiangPayload.extract(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY, allowOverrides = true) { ensureActive() }
+                            }
+                            true
                         }
-                        phase("extract", applicationContext.getString(R.string.wanxiang_extracting), asset.name)
-                        when (asset.kind) {
-                            WanxiangPackage.Kind.MODEL -> if (selection.components != null)
-                                WanxiangPayload.evoModel(files.part, payload) else WanxiangPayload.model(files.part, payload)
-                            WanxiangPackage.Kind.EXTRA ->
-                                WanxiangExtraDictionaries.stage(files.part, payload, asset) { ensureActive() }
-                            else -> if (selection.components != null)
-                                WanxiangPayload.extractEvo(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY) { ensureActive() }
-                            else WanxiangPayload.extract(files.part, payload, asset.kind == WanxiangPackage.Kind.DICTIONARY, allowOverrides = true) { ensureActive() }
-                        }
+                        if (complete) break
+                    } catch (missing: MissingAssetDownload) {
+                        skipped += WanxiangSkippedAsset(asset.kind, asset.name,
+                            if (asset.kind == WanxiangPackage.Kind.EXTRA || source.url == WanxiangSelection.EVO_MODEL_FALLBACK_URL)
+                                WanxiangSelection.Source.GITHUB else selection.source,
+                            missing.message.orEmpty())
+                        runCatching { files.locked { files.removePrivateContent() } }
+                        break
                     }
-                } catch (missing: MissingAssetDownload) {
-                    skipped += WanxiangSkippedAsset(asset.kind, asset.name,
-                        if (asset.kind == WanxiangPackage.Kind.EXTRA) WanxiangSelection.Source.GITHUB else selection.source,
-                        missing.message.orEmpty())
-                    runCatching { files.locked { files.removePrivateContent() } }
                 }
             }
             ensureActive()

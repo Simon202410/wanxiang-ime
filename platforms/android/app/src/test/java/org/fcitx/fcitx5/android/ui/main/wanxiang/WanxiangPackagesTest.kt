@@ -15,8 +15,12 @@ class WanxiangPackagesTest {
         assertEquals(WanxiangSelection.EVO_ARCHIVE_URL, assets[0].url)
         assertEquals(assets[0].url, assets[1].url)
         assertEquals("wanxiang-lts-zh-hans.dlm", assets[2].name)
-        assertTrue(assets[2].url.endsWith(".dlm"))
-        assertTrue(assets.none { "cnb.cool" in it.url || "dict-nightly" in it.url })
+        assertEquals("https://cnb.cool/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm", assets[2].url)
+        assertEquals(listOf(WanxiangSelection.EVO_MODEL_URL, WanxiangSelection.EVO_MODEL_FALLBACK_URL),
+            assets[2].downloadSources().map { it.url })
+        assertEquals(listOf("MODEL:CNB", "MODEL"), assets[2].downloadSources().map { it.downloadKey() })
+        assertTrue(assets.filter { it.kind != WanxiangPackage.Kind.MODEL }.none { "cnb.cool" in it.url || "dict-nightly" in it.url })
+        assertTrue(assets.filter { it.kind != WanxiangPackage.Kind.MODEL }.all { it.fallbackUrl == null })
         assertEquals(listOf(WanxiangPackage.Kind.EXTRA),
             selection.copy(components = emptyList()).packages().map { it.kind })
     }

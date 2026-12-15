@@ -156,13 +156,17 @@ internal object WanxiangPayload {
         }
     }
 
-    fun evoModel(download: File, payload: File) {
+    fun validateEvoModel(download: File) {
         val header = "Rime::EvoGrammar/2\u0000".toByteArray(Charsets.US_ASCII)
-        require(download.length() >= 88 && download.length() <= MAX_BYTES) { "Invalid EVO model size" }
+        if (download.length() !in 88L..MAX_BYTES) throw IOException("Invalid EVO model size")
         val actual = download.inputStream().use { input ->
             ByteArray(header.size).also { java.io.DataInputStream(input).readFully(it) }
         }
         if (!actual.contentEquals(header)) throw IOException("Invalid EVO DLM model")
+    }
+
+    fun evoModel(download: File, payload: File) {
+        validateEvoModel(download)
         check(payload.isDirectory || payload.mkdirs())
         download.copyTo(child(payload, "wanxiang-lts-zh-hans.dlm"), overwrite = true)
     }
