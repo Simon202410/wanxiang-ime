@@ -1,11 +1,13 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$Installer,
-    [Parameter(Mandatory=$true)][string]$ShortcutVerifier
+    [Parameter(Mandatory=$true)][string]$ShortcutVerifier,
+    [Parameter(Mandatory=$true)][string]$CandidateVerifier
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This integration test is for a disposable CI runner only.' }
 $Installer = (Resolve-Path -LiteralPath $Installer).Path
 $ShortcutVerifier = (Resolve-Path -LiteralPath $ShortcutVerifier).Path
+$CandidateVerifier = (Resolve-Path -LiteralPath $CandidateVerifier).Path
 $root = Join-Path $env:ProgramFiles 'Wanxiang CI Custom'
 $build = Join-Path $env:APPDATA 'wanxiang-ime/build'
 $reg = 'HKLM:\SOFTWARE\WOW6432Node\Wanxiang\IME'
@@ -660,6 +662,74 @@ function Test-InputSession {
         }
     } finally { $pipe.Dispose() }
 }
+function Assert-LiveCandidatePage($response, [int]$size, [int]$page) {
+    if ($response.Body -notmatch '(?m)^status\.composing=1\r?$') {
+        throw 'Runtime page size change lost the active composition'
+    }
+    $archive = [regex]::Match($response.Body, '(?m)^ctx\.cand=([^\r\n]+)')
+    if (-not $archive.Success) { throw 'Missing native candidate archive' }
+    $temp = Join-Path $env:RUNNER_TEMP 'wanxiang-live-candidates.bin'
+    [IO.File]::WriteAllBytes($temp, [Text.Encoding]::Unicode.GetBytes($archive.Groups[1].Value))
+    & $CandidateVerifier $temp $size $page
+    if ($LASTEXITCODE -ne 0) { throw "Incorrect live candidate page: expected $size candidates, page $page" }
+}
+function Set-LiveCandidatePageSize($pipe, [int]$size) {
+    $text = [string]::Join([string][char]0, @('wanxiang', 'page_size', [string]$size, ''))
+    $result = Invoke-InputRequest $pipe 0x8011 $text.Length 1 ([Text.Encoding]::Unicode.GetBytes($text))
+    if ($result.Value -ne 1) { throw "Native runtime page size selection rejected: $size" }
+}
+function Check-LiveCandidatePageSize {
+    $owner = Wait-ServiceReady
+    $stamp = (Get-Item -LiteralPath (Join-Path $build '.wanxiang-deployed')).LastWriteTimeUtc
+    $user = Split-Path $build -Parent
+    $customBefore = @(Get-ChildItem -LiteralPath $user -File -Filter '*.custom.yaml' |
+        Sort-Object Name | ForEach-Object { "$($_.Name):$((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join ','
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName,
+        [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+    try {
+        $pipe.Connect(1000)
+        $pipe.ReadMode = [IO.Pipes.PipeTransmissionMode]::Message
+        $text = [string]::Join([string][char]10, @('action=session',
+            'session.client_app=wanxiang-page-size-ci.exe', 'session.client_type=tsf',
+            'session.caps_lock=0', '.', '')) + [char]0
+        $started = Invoke-InputRequest $pipe 0x8002 0 0 ([Text.Encoding]::Unicode.GetBytes($text))
+        if ($started.Value -eq 0 -or $started.Body -notmatch '(?m)^status\.schema_id=wanxiang\r?$') {
+            throw 'Could not create Wanxiang input session for page-size test'
+        }
+        $session = $started.Value
+        try {
+            Set-LiveCandidatePageSize $pipe 6
+            [void](Invoke-InputRequest $pipe 0x8004 110 $session)
+            $initial = Invoke-InputRequest $pipe 0x8004 105 $session
+            Assert-LiveCandidatePage $initial 6 0
+            # No new input, session recreation, or deployment: read the same
+            # composition from the native candidate response after each change.
+            Set-LiveCandidatePageSize $pipe 10
+            Assert-LiveCandidatePage (Invoke-InputRequest $pipe 0x800f 0 $session) 10 0
+            Set-LiveCandidatePageSize $pipe 1
+            Assert-LiveCandidatePage (Invoke-InputRequest $pipe 0x800f 0 $session) 1 0
+            Assert-LiveCandidatePage (Invoke-InputRequest $pipe 0x8010 0 $session) 1 1
+            Set-LiveCandidatePageSize $pipe 6
+            Assert-LiveCandidatePage (Invoke-InputRequest $pipe 0x800f 0 $session) 6 0
+            if ((Invoke-InputRequest $pipe 0x8001 0 $session).Value -ne $session) {
+                throw 'Runtime page size change replaced the input session'
+            }
+        } finally {
+            try { Set-LiveCandidatePageSize $pipe 6 } finally {
+                [void](Invoke-InputRequest $pipe 0x8003 0 $session)
+            }
+        }
+    } finally { $pipe.Dispose() }
+    if ((Wait-ServiceReady) -ne $owner -or
+        (Get-Item -LiteralPath (Join-Path $build '.wanxiang-deployed')).LastWriteTimeUtc -ne $stamp) {
+        throw 'Runtime candidate page size triggered redeployment or service restart'
+    }
+    $customAfter = @(Get-ChildItem -LiteralPath $user -File -Filter '*.custom.yaml' |
+        Sort-Object Name | ForEach-Object { "$($_.Name):$((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join ','
+    if ($customBefore -cne $customAfter) { throw 'Runtime candidate page size modified custom.yaml' }
+    Write-Host 'Verified live native candidate pages 6 -> 10 -> 1 -> 6 and pagination, without a restart or custom patch.'
+}
+
 function Wait-ServiceReady([uint32]$differentFrom = 0, [int]$seconds = 90) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     $lastState = 'Service window not found'
@@ -865,6 +935,7 @@ try {
     Write-Host 'Verified fresh installation starts the input service without onboarding.'
     Check-IncompleteGuide $initialService
     Check-FirstRunWizard
+    Check-LiveCandidatePageSize
     Check-ServiceRestartAndMenuDeploy
     Check-GuiSubsystemAndHeadlessDeployment
     Check-ResourceManagement

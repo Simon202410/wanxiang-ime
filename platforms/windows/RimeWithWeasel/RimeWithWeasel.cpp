@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <map>
 #include <array>
+#include <cstring>
 #include <vector>
 #include <regex>
 #include <rime_api.h>
@@ -492,6 +493,7 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.candies.resize(ctx.menu.num_candidates);
   cinfo.comments.resize(ctx.menu.num_candidates);
   cinfo.labels.resize(ctx.menu.num_candidates);
+  const size_t select_key_count = ctx.menu.select_keys ? std::strlen(ctx.menu.select_keys) : 0;
   for (int i = 0; i < ctx.menu.num_candidates; ++i) {
     cinfo.candies[i].str = escape_string(u8tow(ctx.menu.candidates[i].text));
     if (ctx.menu.candidates[i].comment) {
@@ -500,7 +502,7 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
     }
     if (RIME_STRUCT_HAS_MEMBER(ctx, ctx.select_labels) && ctx.select_labels) {
       cinfo.labels[i].str = escape_string(u8tow(ctx.select_labels[i]));
-    } else if (ctx.menu.select_keys) {
+    } else if (static_cast<size_t>(i) < select_key_count) {
       cinfo.labels[i].str =
           escape_string(std::wstring(1, ctx.menu.select_keys[i]));
     } else {

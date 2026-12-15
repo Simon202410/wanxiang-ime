@@ -89,6 +89,7 @@ class DirectRimeFrontendTest {
                 instrumentation.context.assets.open("smoke/$name").use { input -> File(directory, name).outputStream().use { input.copyTo(it) } }
             }
             if (testName.methodName == "schemaCommentsAndSwitchGroupsMatchRime") writeCommentFixture(directory)
+            if (testName.methodName == "candidatePageSizeChangesWithoutRedeployment") writePageSizeFixture(directory)
             if (testName.methodName == "replayPerformanceWorkload" && longStringFixture) writeLongStringFixture(directory)
             if (testName.methodName == "replayPerformanceWorkload" && heavyAlgebraFixture) writeHeavyAlgebraFixture(directory)
             if (testName.methodName == "schemaSwitchPreferencesSurviveNewSessionsAndRestart") writeSavedOptionsFixture(directory)
@@ -165,6 +166,62 @@ class DirectRimeFrontendTest {
             daemonConnected = false
         }
     }
+    private fun writePageSizeFixture(directory: File) {
+        File(directory, "direct_smoke.schema.yaml").appendText(buildString {
+            append("\nmenu:\n  page_size: ${'$'}{page_size}\n")
+            append("runtime_settings:\n  page_size:\n    label: 候选数量\n")
+            append("    mode: single\n    default: '6'\n    values:\n")
+            (1..10).forEach { append("      - {value: '$it', label: '$it 个'}\n") }
+        })
+        File(directory, "direct_smoke.dict.yaml").appendText(
+            "\n" + (listOf("妮", "尼", "倪", "霓", "腻", "匿", "溺", "昵")
+                .mapIndexed { i, word -> "$word\tni\t${600 - i}" }.joinToString("\n")) + "\n"
+        )
+    }
+
+    @Test fun candidatePageSizeChangesWithoutRedeployment(): Unit = runBlocking {
+        org.junit.Assume.assumeTrue("Uses the disposable smoke fixture", fixtureArchive == null)
+        val candidates = Channel<FcitxEvent.PagedCandidateEvent.Data>(Channel.UNLIMITED)
+        val flow = connection.runImmediately { eventFlow }
+        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            flow.collect {
+                if (it is FcitxEvent.PagedCandidateEvent && FcitxDaemon.isCurrentInputSession(it.inputSession))
+                    candidates.send(it.data)
+            }
+        }
+        suspend fun expectSize(size: Int) {
+            withTimeout(10_000) {
+                while (candidates.receive().candidates.size != size) { }
+            }
+        }
+        try {
+            val generation = connection.runOnReady {
+                setCandidatePagingMode(1)
+                sendKey('n', KeyState.Virtual.state); sendKey('i', KeyState.Virtual.state)
+                inputSession
+            }
+            expectSize(6)
+            val revision = connection.runOnReady { schemeConfigurationRevision.value }
+            for (size in listOf(10, 1, 6)) {
+                connection.runOnReady {
+                    val setting = readRimeRuntimeSettings("direct_smoke").single { it.group == "page_size" }
+                    assertEquals((1..10).map(Int::toString), setting.values.map { it.value })
+                    assertEquals(listOf(size.toString()), saveRimeRuntimeSetting(setting.target,
+                        listOf(size.toString())).selected)
+                    assertEquals("ni", inputPanelCached.preedit.toString())
+                    assertEquals(generation, inputSession)
+                    assertEquals(revision, schemeConfigurationRevision.value)
+                }
+                expectSize(size)
+            }
+            val directory = File(context.getExternalFilesDir(null), "data/$profile")
+            assertFalse(File(directory, "direct_smoke.custom.yaml").exists())
+        } finally {
+            collector.cancelAndJoin()
+            candidates.close()
+        }
+    }
+
     private fun writeCursorFixture(directory: File) {
         val schema = File(directory, "direct_smoke.schema.yaml")
         val text = schema.readText().replace("\r\n", "\n")
