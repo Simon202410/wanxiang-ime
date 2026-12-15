@@ -560,37 +560,6 @@ int Configurator::RenameSyncId(const std::wstring& expected_id,
     const auto destination = source.parent_path() / new_id;
     const auto new_owner = wtou8(new_id);
 
-    // The live list does not open LevelDB. Here the service is suspended:
-    // enumerate only actual EVO UserDBs using the native metadata checks.
-    const auto local = weasel::DiscoverLocalUserDictionaries(WeaselUserDataPath());
-    if (!local) return fail(L"无法读取本地用户词典");
-    auto* levers = GetLeversApi();
-    std::vector<std::wstring> dicts;
-    if (!local->empty()) {
-      if (!RIME_PROVIDED(levers, user_dict_iterator_init) ||
-          !RIME_PROVIDED(levers, next_user_dict) ||
-          !RIME_PROVIDED(levers, user_dict_iterator_destroy) ||
-          !RIME_PROVIDED(levers, backup_user_dict))
-        return fail(L"引擎缺少用户词典归属更新接口");
-      RimeUserDictIterator iter{};
-      if (!levers->user_dict_iterator_init(&iter))
-        return fail(L"无法验证本地用户词典，请检查数据库状态");
-      {
-        struct IteratorGuard {
-          RimeLeversApi* api;
-          RimeUserDictIterator* iter;
-          ~IteratorGuard() { api->user_dict_iterator_destroy(iter); }
-        } guard{levers, &iter};
-        while (const char* name = levers->next_user_dict(&iter)) {
-          const auto wide = u8tow(name);
-          if (!weasel::ValidSyncId(wide) ||
-              !std::binary_search(local->begin(), local->end(), wide))
-            return fail(L"发现无效的本地用户词典名称");
-          dicts.push_back(wide);
-        }
-      }
-    }
-
     const auto renamed = weasel::RenameSyncDeviceDirectory(source, destination);
     switch (renamed) {
       case weasel::SyncDirectoryRename::Conflict:
@@ -603,19 +572,8 @@ int Configurator::RenameSyncId(const std::wstring& expected_id,
         return fail(L"无法重命名同步文件夹，请检查权限和文件占用");
       default: break;
     }
-    // A device that has never synchronized still may have local UserDBs.
-    // Create a temporary destination only if the native owner update needs it.
-    const bool existed = renamed == weasel::SyncDirectoryRename::Moved;
-    bool have_directory = existed;
-    if (!existed && !dicts.empty()) {
-      std::error_code ec;
-      std::filesystem::create_directories(destination.parent_path(), ec);
-      if (ec || !CreateDirectoryW(destination.c_str(), nullptr))
-        return fail(L"无法准备同步设备目录");
-      have_directory = true;
-    }
+    const bool have_directory = renamed == weasel::SyncDirectoryRename::Moved;
     weasel::SyncSnapshotOwnerChange snapshots(destination);
-    std::vector<std::wstring> attempted;
     auto reload_id = [&](const std::filesystem::path& path) {
       return rime_get_api()->run_task("installation_update") &&
              UserDataSyncDir(rime_get_api()) == path;
@@ -631,49 +589,30 @@ int Configurator::RenameSyncId(const std::wstring& expected_id,
           return fail(L"同步目录回滚失败，原始快照已保留，请检查同步目录");
         snapshots.Relocate(source);
       }
-      bool db_restored = true;
-      // Backup can update /user_id before the TSV write fails, so include
-      // even the failing database when restoring the old native owner.
-      for (const auto& dict : attempted)
-        if (!levers->backup_user_dict(wtou8(dict).c_str())) db_restored = false;
       const bool restored = snapshots.Restore();
       const bool cleaned = restored && snapshots.Cleanup();
-      if (!restored || !cleaned || !db_restored ||
-          (!existed && have_directory && !RemoveDirectoryW(source.c_str())))
+      if (!restored || !cleaned)
         return fail(L"同步 ID 部分回滚失败，请检查日志及目录中的原始快照");
       return fail(reason);
     };
 
-    // Preserve complete TSVs byte-for-byte except their owner header. Native
-    // Backup would otherwise replace an older snapshot with current DB rows.
+    // Existing snapshots keep their rows and record metadata. Only change the
+    // owner header; local databases are updated by EVO on the next backup
+    // or sync. In particular, Lua statistics databases are not dictionaries.
     if (have_directory && !snapshots.Prepare(new_owner))
       return rollback(L"无法准备用户词快照归属修改，原同步 ID 已保留");
-    for (const auto& dict : dicts)
-      if (!snapshots.CanBackup(dict))
-        return rollback(L"存在未完成的用户词快照，请检查后重试");
 
     WriteInstallationId(old_id, new_id);
     if (SyncId() != new_id || !reload_id(destination))
       return rollback(L"无法保存或刷新同步 ID，原同步 ID 已保留");
 
-    // EVO Backup updates the actual LevelDB /user_id before export. Run it
-    // under the existing maintenance lock; no direct LevelDB access and no
-    // synchronization/merge with other devices.
-    for (const auto& dict : dicts) {
-      attempted.push_back(dict);
-      snapshots.TrackBackup(dict);
-      if (!levers->backup_user_dict(wtou8(dict).c_str()))
-        return rollback(L"无法更新本地用户词典归属，原同步 ID 已保留");
-    }
     if (!snapshots.Publish())
       return rollback(L"无法更新已有用户词快照归属，原同步 ID 已保留");
     if (outcome) outcome->changed = true;
     if (!snapshots.Cleanup())
       RecordMaintenanceEvent("Sync ID changed; temporary original snapshots could not be removed.");
-    if (!existed && have_directory && !RemoveDirectoryW(destination.c_str()))
-      RecordMaintenanceEvent("Sync ID changed; could not remove temporary device directory.");
     // EndMaintenance reloads installation.yaml in the resident service.
-    RecordMaintenanceEvent("Sync ID, device directory, native UserDB and snapshot owners updated successfully.");
+    RecordMaintenanceEvent("Sync ID, device directory and existing snapshot owners updated successfully.");
     return 0;
   });
 }

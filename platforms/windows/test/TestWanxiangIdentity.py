@@ -208,10 +208,11 @@ discovery = center.split("bool LoadDictionaries()", 1)[1].split("void BuildUserW
 assert "DiscoverLocalUserDictionaries(WeaselUserDataPath())" in discovery
 assert "user_dict_iterator_init" not in discovery and "WithMaintenance(" not in discovery
 rename_id = configurator.split("int Configurator::RenameSyncId(", 1)[1].split("int Configurator::SyncUserData(", 1)[0]
-assert "user_dict_iterator_init" in rename_id and "WithMaintenance(" in rename_id
-assert "user_dict_iterator_init" not in configurator.replace(rename_id, "")
+assert "WithMaintenance(" in rename_id
+for native_db_access in ("user_dict_iterator", "next_user_dict", "backup_user_dict",
+                         "DiscoverLocalUserDictionaries", "GetLeversApi"):
+    assert native_db_access not in rename_id
 assert 'snapshots.Prepare(new_owner)' in rename_id
-assert 'levers->backup_user_dict(wtou8(dict).c_str())' in rename_id
 assert 'snapshots.Publish()' in rename_id and 'snapshots.Restore()' in rename_id
 listing = configurator.split("int Configurator::ListDictionaries()", 1)[1].split("int Configurator::DictManagement(", 1)[0]
 assert "DiscoverLocalUserDictionaries" in listing and "WithMaintenance" not in listing

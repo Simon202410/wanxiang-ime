@@ -176,7 +176,7 @@ int main() {
     }
     const auto snapshot = old / L"active.userdb.tsv";
     const auto orphan = old / L"orphan.userdb.tsv";
-    const auto unsynced = old / L"unsynced.userdb.tsv";
+    const auto pending = old / L"stats.pending.userdb.tsv";
     const auto write = [](const fs::path& path, const std::string& bytes) {
       std::ofstream file(path, std::ios::binary);
       file << bytes;
@@ -189,21 +189,18 @@ int main() {
     };
     write(snapshot, original);
     write(orphan, original);
+    write(pending, "incomplete statistics snapshot");
     {
       weasel::SyncSnapshotOwnerChange transaction(old);
       assert(transaction.Prepare("new-id"));
-      transaction.TrackBackup(L"active");
-      // Simulate native backup changing the DB owner and publishing newer rows.
-      write(snapshot, "native fresh export");
-      transaction.TrackBackup(L"unsynced");
-      write(unsynced, "native fresh export");
       assert(transaction.Publish());
       assert(read(snapshot) == updated && read(orphan) == updated);
-      assert(!fs::exists(unsynced));
+      assert(read(pending) == "incomplete statistics snapshot");
       // A later error must restore the exact original snapshots.
       assert(transaction.Restore());
       assert(transaction.Cleanup());
       assert(read(snapshot) == original && read(orphan) == original);
+      assert(read(pending) == "incomplete statistics snapshot");
     }
     {
       write(old / L"bad.userdb.tsv", "not an EVO snapshot");

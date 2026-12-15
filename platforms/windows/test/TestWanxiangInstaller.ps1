@@ -259,6 +259,13 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
     $from = Join-Path $syncRoot $old
     $to = Join-Path $syncRoot $new
     $marker = 'wanxiang-ci-rename-sentinel.txt'
+    $stats = Join-Path (Split-Path $config -Parent) 'stats.userdb'
+    if (-not (Test-Path -LiteralPath $stats -PathType Container)) {
+        throw 'Missing statistics database after real input'
+    }
+    if (Test-Path -LiteralPath (Join-Path $from 'stats.userdb.tsv')) {
+        throw 'Statistics database unexpectedly included in native dictionary sync'
+    }
     $snapshots = @{}
     foreach ($file in @(Get-ChildItem -LiteralPath $from -File -Filter '*.userdb.tsv')) {
         $contents = [IO.File]::ReadAllText($file.FullName)
@@ -311,15 +318,31 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
             }
         }
         [void](Wait-ServiceReady)
-        # Export again from the actual DB without syncing or backing it up:
-        # export reads its stored /user_id, rather than installation.yaml.
+        # Only ordinary native synchronization updates the local DB owner.
+        # The rename itself must not try to back up the raw statistics DB.
         if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
             -not $settings.WaitForExit(5000)) { throw 'Settings did not close for native DB verification' }
         $exported = Join-Path $scratch $exportName
         $exe = Join-Path $root 'WanxiangDeployer.exe'
         Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
-        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($new) + '?$')) {
-            throw 'Actual local UserDB still has the old owner after ID change'
+        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id\t' + [regex]::Escape($old) + '\r?$')) {
+            throw 'Renaming the device ID unexpectedly updated the actual local UserDB'
+        }
+        Run-Silent $exe '/sync'
+        Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
+        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id\t' + [regex]::Escape($new) + '\r?$')) {
+            throw 'Native sync did not update the actual local UserDB owner'
+        }
+        if (-not (Test-Path -LiteralPath $stats -PathType Container) -or
+            (Test-Path -LiteralPath (Join-Path $to 'stats.userdb.tsv'))) {
+            throw 'Statistics database was removed or exported during ID change'
+        }
+        # Ordinary sync may refresh records. The reverse rename must preserve
+        # these newly synchronized contents except for the owner.
+        $syncedSnapshots = @{}
+        foreach ($file in @(Get-ChildItem -LiteralPath $to -File -Filter '*.userdb.tsv')) {
+            $syncedSnapshots[$file.Name] = [regex]::Replace([IO.File]::ReadAllText($file.FullName),
+                '(?m)^#@/user_id\t[^\r\n]+', ("#@/user_id" + [char]9 + $old))
         }
         $replacement = Start-Process -FilePath $exe -ArgumentList '/dict' -PassThru
         $settingsRef.Value = $replacement
@@ -337,12 +360,12 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
         }
         [void](Wait-ServiceReady)
         [void](Wait-GuideControl $settings $window 'Edit' $old)
-        foreach ($name in $snapshots.Keys) {
-            if ([IO.File]::ReadAllText((Join-Path $from $name)) -cne $snapshots[$name]) {
-                throw "Reversing the ID failed to restore the original snapshot: $name"
+        foreach ($name in $syncedSnapshots.Keys) {
+            if ([IO.File]::ReadAllText((Join-Path $from $name)) -cne $syncedSnapshots[$name]) {
+                throw "Reversing the ID changed more than the synchronized snapshot owner: $name"
             }
         }
-        Write-Host 'Verified sync ID, existing TSV owners, actual native UserDB owner, collision refusal and input service recovery.'
+        Write-Host 'Verified sync ID, TSV headers, deferred native owner update, statistics isolation, collision refusal and input recovery.'
     } finally {
         Remove-Item -LiteralPath (Join-Path $from $marker),(Join-Path $to $marker) -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
@@ -817,7 +840,7 @@ function Invoke-InputRequest($pipe, [uint32]$command, [uint32]$parameter = 0,
         Body = [Text.Encoding]::Unicode.GetString($buffer, 4, $read.Result - 4)
     }
 }
-function Test-InputSession {
+function Test-InputSession([switch]$CommitWord) {
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName,
         [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
     try {
@@ -839,6 +862,14 @@ function Test-InputSession {
             $key = Invoke-InputRequest $pipe 0x8004 110 $session
             if ($key.Body -notmatch '(?m)^status\.disabled=0\r?$') {
                 throw 'Rime did not process the key with an enabled session'
+            }
+            if ($CommitWord) {
+                [void](Invoke-InputRequest $pipe 0x8004 105 $session)
+                $commit = Invoke-InputRequest $pipe 0x8004 32 $session
+                if ($commit.Body -notmatch '(?m)^commit=.+') {
+                    throw 'Rime did not commit a candidate for the statistics regression'
+                }
+                Write-Host 'Committed a real candidate for the statistics regression.'
             }
         } finally {
             [void](Invoke-InputRequest $pipe 0x8003 0 $session)
@@ -1126,6 +1157,7 @@ try {
         }
     }
     Check-LiveCandidatePageSize
+    Test-InputSession -CommitWord
     Check-UserDictionarySnapshots
     Check-ServiceRestartAndMenuDeploy
     Check-GuiSubsystemAndHeadlessDeployment
