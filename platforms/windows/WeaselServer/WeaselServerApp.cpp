@@ -61,7 +61,7 @@ void WeaselServerApp::SetupMenuHandlers() {
                           [this] { return m_server.Stop() == 0; });
   m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
                           std::bind(execute, dir / L"WanxiangDeployer.exe",
-                                    std::wstring(L"/deploy-ui")));
+                                    std::wstring(L"/deploy-menu")));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SETTINGS,
       std::bind(execute, dir / L"WanxiangDeployer.exe", std::wstring()));

@@ -91,10 +91,6 @@ int Configurator::Run(bool installing) {
   return RunSettingsCenter(*this, installing);
 }
 
-int Configurator::RunDeploymentPanel() {
-  return RunSettingsCenter(*this, false, false, true);
-}
-
 int Configurator::WithMaintenance(const std::function<int()>& work,
                                   bool report_errors) {
   HANDLE mutex = CreateMutexW(nullptr, TRUE, L"WanxiangDeployerMutex");

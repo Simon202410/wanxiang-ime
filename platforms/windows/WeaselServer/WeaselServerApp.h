@@ -17,9 +17,10 @@ namespace fs = std::filesystem;
 class WeaselServerApp {
  public:
   static bool execute(const fs::path& cmd, const std::wstring& args) {
-    // Interactive settings and deployment panels must not start hidden.
+    // Settings entry points are interactive; ordinary deployment and sync
+    // are background commands, not an invitation to open settings.
     const bool background = cmd.filename().wstring() == L"WanxiangDeployer.exe" &&
-                            (args == L"/sync" || args == L"/deploy");
+                            (args == L"/sync" || args == L"/deploy" || args == L"/deploy-menu");
     const int show = background ? SW_HIDE : SW_SHOWNORMAL;
     return (uintptr_t)ShellExecuteW(NULL, NULL, cmd.c_str(), args.c_str(), NULL,
                                     show) > 32;

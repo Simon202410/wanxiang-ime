@@ -9,6 +9,12 @@
 #include "ResourceImports.h"
 #include "SettingsCenter.h"
 #include <ShellScalingApi.h>
+#include <shellapi.h>
+#include <cstdio>
+#include <io.h>
+#include <fcntl.h>
+#include <iostream>
+#pragma comment(lib, "shell32.lib")
 
 CAppModule _Module;
 
@@ -29,7 +35,8 @@ static int ShowHelp() {
         L"/dict restore <file> - Restore a user dictionary snapshot\n"
         L"/dict export <dict> <file> - Export a user dictionary\n"
         L"/dict import <dict> <file> - Import a user dictionary\n"
-        L"/resource <action> <schema> <kind> <symbol> <file> - Manage build resources");
+        L"/resource <action> <schema> <kind> <symbol> <file> - Manage build resources\n"
+        L"/deploy-menu - Redeploy without opening settings");
     MessageBox(NULL, help.c_str(), L"Wanxiang Deployer",
                MB_ICONINFORMATION | MB_OK);
   } else {
@@ -54,14 +61,35 @@ static bool IsDictionaryCli(int argc, wchar_t* argv[]) {
   return argc > 2 && (IsOption(argv[1], L"/dict") || IsOption(argv[1], L"/resource"));
 }
 
+// The tray uses a notification-style request. /deploy remains a synchronous
+// scripting entry point; keep the old /deploy-ui spelling as a background
+// alias for TSF/server binaries that are still resident during an upgrade.
+static bool IsMenuDeploy(int argc, wchar_t* argv[]) {
+  return argc == 2 && (IsOption(argv[1], L"/deploy-menu") ||
+                       IsOption(argv[1], L"/deploy-ui"));
+}
+
+static bool RequestExistingDeployment() {
+  HWND window = FindWindowW(kWanxiangSettingsWindowClass, nullptr);
+  DWORD_PTR accepted = 0;
+  // No SW_RESTORE, SetForegroundWindow or navigation command on this path.
+  return window && SendMessageTimeoutW(window, kRequestBackgroundDeploy, 0, 0,
+      SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &accepted) && accepted == 1;
+}
+
+static int ReportMenuDeploymentFailure() {
+  MessageBoxW(nullptr,
+      L"无法完成重新部署。若设置中心有未保存的修改或其他任务正在运行，请先保存或完成操作，再重试。详细错误见日志。",
+      L"万象拼音 · 重新部署", MB_OK | MB_ICONWARNING);
+  return 1;
+}
+
 // A second interactive invocation must focus the existing settings center.
 // CLI operations still report contention rather than pretending to succeed.
 static bool ActivateExistingSettings(int argc, wchar_t* argv[]) {
   WPARAM action = 0;
   if (argc == 2 && IsOption(argv[1], L"/dict"))
     action = 1;
-  else if (argc == 2 && IsOption(argv[1], L"/deploy-ui"))
-    action = 2;
   else if (argc == 2 && IsOption(argv[1], L"/install"))
     action = 3;
   else if (argc != 1)
@@ -83,24 +111,56 @@ static bool ActivateExistingSettings(int argc, wchar_t* argv[]) {
   return PostMessageW(window, kActivateWanxiangSettings, action, 0) != FALSE;
 }
 
-static void DetachGuiConsole() {
-  HWND console = GetConsoleWindow();
-  if (console) {
-    DWORD processes[64] = {0};
-    const DWORD count = GetConsoleProcessList(processes, _countof(processes));
-    if (count == 1 && processes[0] == GetCurrentProcessId()) {
-      ShowWindow(console, SW_HIDE);
-    }
+// A GUI-subsystem executable never allocates a console when Explorer or
+// the tray starts it. Explicit dictionary/resource CLI invocations may
+// attach to an existing parent console, or use inherited redirected output.
+static void BindCliStream(FILE* stream, DWORD standard_handle) {
+  HANDLE handle = GetStdHandle(standard_handle);
+  if (!handle || handle == INVALID_HANDLE_VALUE) return;
+  HANDLE duplicate = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(),
+                       &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS))
+    return;
+  FILE* reopened = nullptr;
+  if (freopen_s(&reopened, "NUL", "w", stream) != 0) {
+    CloseHandle(duplicate);
+    return;
   }
-  FreeConsole();
+  const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(duplicate), _O_TEXT | _O_WRONLY);
+  if (fd < 0) {
+    CloseHandle(duplicate);
+    return;
+  }
+  if (fd != _fileno(stream)) {
+    _dup2(fd, _fileno(stream));
+    _close(fd);
+  }
 }
 
-int wmain(int argc, wchar_t* argv[]) {
-  if (!IsDictionaryCli(argc, argv)) {
-    // The GUI entry points are launched from the tray or Explorer. Detach
-    // from the inherited or newly created console so those paths stay silent.
-    DetachGuiConsole();
+static void AttachCliOutput() {
+  // Preserve explicit pipe/file redirection across AttachConsole, which
+  // can replace the process's standard handles.
+  HANDLE redirected[2]{};
+  const DWORD ids[] = {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+  for (size_t i = 0; i < 2; ++i) {
+    HANDLE h = GetStdHandle(ids[i]);
+    if (h && h != INVALID_HANDLE_VALUE &&
+        (GetFileType(h) == FILE_TYPE_PIPE || GetFileType(h) == FILE_TYPE_DISK))
+      DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(),
+                      &redirected[i], 0, FALSE, DUPLICATE_SAME_ACCESS);
   }
+  AttachConsole(ATTACH_PARENT_PROCESS);  // Never AllocConsole.
+  for (size_t i = 0; i < 2; ++i)
+    if (redirected[i]) SetStdHandle(ids[i], redirected[i]);
+  BindCliStream(stdout, STD_OUTPUT_HANDLE);
+  BindCliStream(stderr, STD_ERROR_HANDLE);
+  std::wcout.clear();
+  std::wcerr.clear();
+  std::cerr.clear();
+}
+
+static int RunApplication(int argc, wchar_t* argv[]) {
+  if (IsDictionaryCli(argc, argv)) AttachCliOutput();
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
   LoadWeaselLogLevelFromRegistry();
@@ -138,7 +198,10 @@ int wmain(int argc, wchar_t* argv[]) {
   if (!hMutex) {
     ret = 1;
   } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
+    if (IsMenuDeploy(argc, argv))
+      ret = RequestExistingDeployment() ? 0 : ReportMenuDeploymentFailure();
+    else
+      ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
   } else {
     ret = Run(argc, argv);
   }
@@ -150,6 +213,20 @@ int wmain(int argc, wchar_t* argv[]) {
   ::CoUninitialize();
 
   return ret;
+}
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  int argc = 0;
+  wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (!argv) return 1;
+  int result = 1;
+  try {
+    result = RunApplication(argc, argv);
+  } catch (...) {
+    result = 1;
+  }
+  LocalFree(argv);
+  return result;
 }
 
 static int Run(int argc, wchar_t* argv[]) {
@@ -170,8 +247,9 @@ static int Run(int argc, wchar_t* argv[]) {
     return configurator.Run(false);
   }
 
-  if (IsOption(args.front(), L"/deploy-ui") && args.size() == 1) {
-    return configurator.RunDeploymentPanel();
+  if (IsMenuDeploy(argc, argv)) {
+    const int result = configurator.UpdateWorkspace();
+    return result == 0 ? 0 : ReportMenuDeploymentFailure();
   }
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();

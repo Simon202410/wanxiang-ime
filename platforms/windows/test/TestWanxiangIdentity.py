@@ -120,4 +120,14 @@ tsf = (ROOT / "WeaselTSF/WeaselTSF.cpp").read_text(encoding="utf-8-sig")
 deactivate = tsf.split("WeaselTSF::Deactivate()", 1)[1].split("WeaselTSF::ActivateEx(", 1)[0]
 assert deactivate.count("_UninitThreadMgrEventSink();") == 1
 assert "_UninitThreadFocusSink();" in deactivate
+deployer = (ROOT / "WeaselDeployer/WeaselDeployer.cpp").read_text(encoding="utf-8-sig")
+project = (ROOT / "WeaselDeployer/WeaselDeployer.vcxproj").read_text(encoding="utf-8-sig")
+assert project.count("<SubSystem>Windows</SubSystem>") == 4
+assert "<SubSystem>Console</SubSystem>" not in project
+assert "wWinMain(" in deployer and "DetachGuiConsole" not in deployer
+assert "RunDeploymentPanel" not in deployer and "deploy_now_" not in center
+assert "RequestExistingDeployment()" in deployer
+assert "case kRequestBackgroundDeploy:" in center
+tray = (ROOT / "WeaselServer/WeaselServerApp.cpp").read_text(encoding="utf-8-sig")
+assert 'std::wstring(L"/deploy-menu")' in tray and 'L"/deploy-ui"' not in tray
 print("Windows product identity, resource encoding and installer isolation verified.")

@@ -105,7 +105,6 @@ constexpr int kMinWidth = 760, kMinHeight = 520;
 constexpr int kMaxWidth = 1000, kMaxHeight = 800;
 constexpr UINT kJobDone = WM_APP + 51;
 constexpr UINT kDeployStage = WM_APP + 52;
-constexpr UINT kStartUpgrade = WM_APP + 53;
 constexpr UINT kModelProgress = WM_APP + 55;
 constexpr UINT kModelPhaseChanged = WM_APP + 56;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
@@ -562,11 +561,9 @@ Glyph PageGlyph(Page page) {
 
 class SettingsCenter {
  public:
-  SettingsCenter(Configurator& configurator, bool installing, bool dictionary_page,
-                 bool deploy_now)
+  SettingsCenter(Configurator& configurator, bool installing, bool dictionary_page)
       : configurator_(configurator), installing_(installing),
-        dictionary_page_(dictionary_page), dark_theme_(IsUserDarkMode() != FALSE),
-        deploy_now_(deploy_now) {}
+        dictionary_page_(dictionary_page), dark_theme_(IsUserDarkMode() != FALSE) {}
   ~SettingsCenter() {
     if (worker_.joinable())
       worker_.join();
@@ -632,8 +629,6 @@ class SettingsCenter {
       return 1;
     ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
-    if (deploy_now_ && ready_)
-      PostMessageW(hwnd_, kStartUpgrade, 0, 0);
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
       HWND previous_focus = GetFocus();
@@ -1839,6 +1834,36 @@ class SettingsCenter {
       });
       y += 50;
     }
+  }
+
+  bool RequestBackgroundDeployment() {
+    // Keep the exclusive configuration owner and reuse its worker, but
+    // never apply an unsaved draft, change the page or raise the window.
+    const HWND popup = GetLastActivePopup(hwnd_);
+    if (busy_ || wizard_ || !ready_ || DeploymentRequired() ||
+        ThemeDirty() || RuntimeDirty() || page_ == Page::Deploy ||
+        !IsWindowEnabled(hwnd_) || (popup && popup != hwnd_ && IsWindowVisible(popup)))
+      return false;
+    RunJob(L"正在重新部署…", [this] {
+      return configurator_.UpdateWorkspace();
+    }, [this](bool ok) {
+      if (ok) {
+        LoadSchemas();
+        RefreshRuntime();
+        LoadThemes();
+        resource_loaded_ = false;
+        SetStatus(L"部署完成", StatusKind::Success);
+        if (page_ == Page::Dictionaries && dictionary_view_ != DictionaryView::UserWords) {
+          ReloadResourceCatalog(false);
+          return;
+        }
+        if (page_ == Page::Dictionaries) LoadDictionaries();
+      } else {
+        SetStatus(L"部署失败，请查看日志后重试", StatusKind::Error);
+      }
+      BuildPage();
+    });
+    return true;
   }
 
   void StartDeploy(Page target, bool save_selection) {
@@ -3272,7 +3297,11 @@ class SettingsCenter {
       case WM_DISPLAYCHANGE:
         KeepWindowVisible();
         return 0;
+      case kRequestBackgroundDeploy:
+        return RequestBackgroundDeployment() ? 1 : 0;
       case kActivateWanxiangSettings: {
+        // Old launchers may still send action 2. Never foreground for it.
+        if (w == 2) return RequestBackgroundDeployment() ? 1 : 0;
         if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
         HWND top = GetLastActivePopup(hwnd_);
         if (!IsWindowVisible(top)) top = hwnd_;
@@ -3290,7 +3319,7 @@ class SettingsCenter {
           } else if (ready_) {
             if (w == 1) {
               OpenDictionaryView(DictionaryView::UserWords);
-            } else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
+            }
           }
         }
         return 0;
@@ -3448,9 +3477,6 @@ class SettingsCenter {
         stage_ = static_cast<DeploymentStage>(w);
         if (stage_label_) SetWindowTextW(stage_label_, StageLabel(stage_));
         return 0;
-      case kStartUpgrade:
-        if (!busy_ && ready_) StartDeploy(Page::Theme, false);
-        return 0;
       case kModelProgress:
         if (model_phase_.load() != ModelPhase::Idle) {
           if (!model_total_) model_started_ = GetTickCount64();
@@ -3494,7 +3520,7 @@ class SettingsCenter {
   }
 
   Configurator& configurator_;
-  bool installing_, dictionary_page_, dark_theme_, deploy_now_;
+  bool installing_, dictionary_page_, dark_theme_;
   bool ready_ = false, wizard_ = false, deployment_pending_ = false, busy_ = false;
   ULONGLONG install_generation_ = 0;
   bool deploy_save_selection_ = false;
@@ -3555,8 +3581,7 @@ class SettingsCenter {
 };
 }  // namespace
 
-int RunSettingsCenter(Configurator& configurator, bool installing, bool dictionary_page,
-                      bool deploy_now) {
-  SettingsCenter center(configurator, installing, dictionary_page, deploy_now);
+int RunSettingsCenter(Configurator& configurator, bool installing, bool dictionary_page) {
+  SettingsCenter center(configurator, installing, dictionary_page);
   return center.Run();
 }

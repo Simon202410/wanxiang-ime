@@ -45,6 +45,12 @@ public static class WanxiangPathCheck {
     }
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(IntPtr window);
     private delegate bool EnumChildProc(IntPtr window, IntPtr data);
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc callback, IntPtr data);
@@ -227,6 +233,39 @@ function Check-ResourceManagement {
         }
         Click-GuideButton $settings $window '数据管理'
         [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
+        # The tray deployment command must neither restore this window nor
+        # navigate away from the current page. It may reuse the idle owner.
+        $stamp = Join-Path $build '.wanxiang-deployed'
+        $before = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
+        [void][WanxiangPathCheck]::ShowWindowAsync($window, 6)
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (-not [WanxiangPathCheck]::IsIconic($window) -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 50
+        }
+        if (-not [WanxiangPathCheck]::IsIconic($window)) { throw 'Settings did not minimize' }
+        $request = Start-Process -FilePath $exe -ArgumentList '/deploy-menu' -PassThru
+        try {
+            if (-not $request.WaitForExit(15000) -or $request.ExitCode -ne 0) {
+                throw 'Background deployment request was not accepted'
+            }
+        } finally {
+            if (-not $request.HasExited) { Stop-Process -Id $request.Id -Force }
+            $request.Dispose()
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(300)
+        do {
+            if ($settings.HasExited -or -not [WanxiangPathCheck]::IsIconic($window)) {
+                throw 'Tray deployment restored or closed the settings window'
+            }
+            $complete = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -gt $before
+            if ($complete -and [WanxiangPathCheck]::FindControl($window, 'Button', '数据管理') -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (-not $complete) { throw 'Background deployment did not finish' }
+        [void][WanxiangPathCheck]::ShowWindowAsync($window, 9)
+        [void](Wait-GuideControl $settings $window 'Static' '数据管理')
+        [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
+        Write-Host 'Verified tray deployment retains minimized settings and the current page.'
         # Do not change the runner's real active input profile in this test.
         Write-Host 'Verified tree navigation, direct content, collapse, retained expansion, user dictionary activation and manual refresh entry.'
         if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
@@ -344,6 +383,45 @@ $installErrors = @{
     28 = 'Settings, deployment, or another program still holds an installed file'
     29 = 'Upgrade preflight could not verify or inspect the installed programs'
 }
+function Check-GuiSubsystemAndHeadlessDeployment {
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($exe))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $pe = $reader.ReadInt32()
+        $reader.BaseStream.Position = $pe
+        if ($reader.ReadUInt32() -ne 0x4550) { throw 'Invalid PE signature' }
+        $reader.BaseStream.Position = $pe + 24 + 68
+        if ($reader.ReadUInt16() -ne 2) { throw 'Settings executable is not a Windows GUI subsystem executable' }
+    } finally { $reader.Dispose() }
+    $log = Join-Path $env:RUNNER_TEMP 'wanxiang-cli-help.txt'
+    $p = Start-Process -FilePath $exe -ArgumentList '/dict help' -RedirectStandardError $log -Wait -PassThru
+    if ($p.ExitCode -ne 0 -or -not (Get-Content -LiteralPath $log -Raw).Contains('Usage:')) {
+        throw 'Dictionary CLI lost redirected error output'
+    }
+    $stamp = Join-Path $build '.wanxiang-deployed'
+    $before = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
+    # Also cover callers from an old still-loaded TSF/server binary.
+    $p = Start-Process -FilePath $exe -ArgumentList '/deploy-ui' -PassThru
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(300)
+        while (-not $p.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+            if ([WanxiangPathCheck]::FindSettingsWindow() -ne [IntPtr]::Zero) {
+                throw 'Background deployment opened the settings center'
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $p.HasExited -or $p.ExitCode -ne 0 -or
+            (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -le $before) {
+            throw 'Headless deployment did not finish successfully'
+        }
+    } finally {
+        if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+        $p.Dispose()
+    }
+    Write-Host 'Verified GUI PE subsystem, CLI output redirection and independent deployment.'
+}
+
 function Run-Silent([string]$exe, [string]$arguments = '/S') {
     Write-Host "Running: $exe $arguments"
     $process = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
@@ -382,6 +460,7 @@ try {
         throw 'Missing pending-deployment marker'
     }
     Check-FirstRunWizard
+    Check-GuiSubsystemAndHeadlessDeployment
     Check-ResourceManagement
     if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
         throw 'Successful deployment did not record completion'

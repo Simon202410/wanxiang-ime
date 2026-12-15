@@ -13,7 +13,6 @@ class Configurator {
 
   void Initialize();
   int Run(bool installing);
-  int RunDeploymentPanel();
   int UpdateWorkspace(bool report_errors = false,
                       const DeploymentProgress& progress = {},
                       const std::function<bool()>& prepare = {});
