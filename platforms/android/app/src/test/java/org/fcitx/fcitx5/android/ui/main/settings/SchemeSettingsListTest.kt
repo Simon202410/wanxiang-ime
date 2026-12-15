@@ -75,7 +75,7 @@ class SchemeSettingsListTest {
         val count = RimeRuntimeSetting(
             RimeRuntimeSettingTarget("one", "page_size", "/data", 3),
             "候选数量", RimeRuntimeSettingMode.Single, false,
-            (1..6).map { RimeRuntimeSettingValue(it.toString(), "$it 个", it == 6) }
+            (1..10).map { RimeRuntimeSettingValue(it.toString(), "$it 个", it == 6) }
         )
         val input = setting.copy(target = setting.target.copy(group = "input_types"))
         val auxiliary = setting.copy(target = setting.target.copy(group = "aux_types"))
@@ -83,6 +83,7 @@ class SchemeSettingsListTest {
         assertEquals(listOf("input_types", "page_size", "aux_types", "custom"), ordered.map { it.group })
         assertEquals(count, ordered[1])
         assertEquals(listOf("6"), ordered[1].selected)
+        assertEquals((1..10).map(Int::toString), ordered[1].values.map { it.value })
         assertEquals(listOf("custom"), listOf(setting).inSchemeDisplayOrder().map { it.group })
     }
 
