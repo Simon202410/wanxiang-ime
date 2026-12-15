@@ -1840,21 +1840,51 @@ class SettingsCenter {
     }
   }
 
-  bool RequestBackgroundMaintenance(weasel::MaintenanceKind kind) {
-    // Keep the exclusive configuration owner and reuse its worker, but
-    // never apply an unsaved draft, change the page or raise the window.
+  bool RequestBackgroundMaintenance(weasel::MaintenanceKind kind, bool startup = false) {
+    // The wizard is not an engine lifecycle state. Use persisted choices,
+    // not the user's unconfirmed selections. Never raise or navigate the GUI.
     const HWND popup = GetLastActivePopup(hwnd_);
     if (!weasel::ValidMaintenanceKind(kind) || weasel::MaintenanceOperationActive() ||
-        busy_ || wizard_ || !ready_ || DeploymentRequired() ||
-        ThemeDirty() || RuntimeDirty() || page_ == Page::Deploy ||
-        !IsWindowEnabled(hwnd_) || (popup && popup != hwnd_ && IsWindowVisible(popup)))
+        busy_ || !IsWindowEnabled(hwnd_) ||
+        (popup && popup != hwnd_ && IsWindowVisible(popup))) {
+      if (!startup) RecordMaintenanceEvent("Background maintenance refused: settings owner busy.");
       return false;
-    if (kind == weasel::MaintenanceKind::Sync) return Sync();
-    RunJob(L"正在重新部署…", [this] {
+    }
+    if (kind == weasel::MaintenanceKind::Sync) {
+      if (!ready_ || WanxiangDeploymentPending()) {
+        RecordMaintenanceEvent("Synchronization refused: workspace deployment pending.");
+        SetStatus(L"方案尚未部署，部署完成后可同步", StatusKind::Error);
+        UpdateChrome();
+        return false;
+      }
+      return Sync();
+    }
+    // A pending installation must recover even on the first wizard page.
+    // Do not discard or commit a draft as a side effect of automatic deploy.
+    const bool pending = WanxiangDeploymentPending();
+    if (startup && !pending) return false;
+    if ((SchemaDirty() && !pending) || ThemeDirty() || RuntimeDirty()) {
+      if (!startup) RecordMaintenanceEvent("Background deploy refused: unsaved settings.");
+      return false;
+    }
+    const bool draft = SchemaDirty();
+    const auto draft_selection = selected_;
+    background_deploy_ = true;
+    RunJob(L"正在后台部署…", [this] {
       return configurator_.UpdateWorkspace();
-    }, [this](bool ok) {
-      if (ok) {
+    }, [this, draft, draft_selection](bool ok) {
+      background_deploy_ = false;
+      ready_ = WorkspaceReady();
+      deployment_pending_ = !ready_ || WanxiangDeploymentPending();
+      if (ok && !deployment_pending_) {
         LoadSchemas();
+        if (draft && !close_after_maintenance_) {
+          selected_.clear();
+          for (const auto& id : draft_selection)
+            if (std::any_of(schemas_.begin(), schemas_.end(),
+                            [&](const auto& s) { return s.id == id; }))
+              selected_.push_back(id);
+        }
         RefreshRuntime();
         LoadThemes();
         resource_loaded_ = false;
@@ -3074,7 +3104,9 @@ class SettingsCenter {
     RunJob(L"正在同步用户数据…", [this, outcome] { return configurator_.SyncUserData(outcome.get()); },
            [this, outcome](bool ok) {
              if (ok && !outcome->notice_delivered) sync_result_.Show(outcome->directory);
-             SetStatus(ok ? L"同步完成" : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
+             SetStatus(ok ? L"同步完成" : outcome->data_synced
+                 ? L"数据已同步，但输入服务恢复失败，请查看日志"
+                 : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
              resource_loaded_ = false;
              if (page_ == Page::Dictionaries) {
                if (dictionary_view_ == DictionaryView::UserWords) {
@@ -3164,6 +3196,10 @@ class SettingsCenter {
     EnableWindow(page_hwnd_, TRUE);
     auto callback = std::move(completion_);
     if (callback) callback(ok);
+    if (close_after_maintenance_ && !busy_) {
+      close_after_maintenance_ = false;
+      PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    }
   }
 
   void DrawTheme(HDC dc, RECT rect, size_t index, bool preview, bool focus) {
@@ -3340,9 +3376,9 @@ class SettingsCenter {
         KeepWindowVisible();
         return 0;
       case kRequestBackgroundMaintenance:
-        // w == 0 is the previous deploy-only request.
+        // w == 0 is the previous deploy-only request; l marks startup recovery.
         return RequestBackgroundMaintenance(w == 0 ? weasel::MaintenanceKind::Deploy :
-            static_cast<weasel::MaintenanceKind>(w)) ? 1 : 0;
+            static_cast<weasel::MaintenanceKind>(w), l != 0) ? 1 : 0;
       case kActivateWanxiangSettings: {
         // Old launchers may still send action 2. Never foreground for it.
         if (w == 2) return RequestBackgroundMaintenance(weasel::MaintenanceKind::Deploy) ? 1 : 0;
@@ -3545,6 +3581,13 @@ class SettingsCenter {
               close_after_download_ = true;
           } else if (phase == ModelPhase::Cancelling) {
             close_after_download_ = true;
+          } else if (background_deploy_) {
+            // Closing the optional wizard does not cancel the engine job.
+            // Defer process exit until the worker has released its locks.
+            if (DiscardChanges()) {
+              close_after_maintenance_ = true;
+              ShowWindow(hwnd_, SW_HIDE);
+            }
           }
           return 0;
         }
@@ -3568,6 +3611,7 @@ class SettingsCenter {
   bool ready_ = false, wizard_ = false, deployment_pending_ = false, busy_ = false;
   ULONGLONG install_generation_ = 0;
   bool deploy_save_selection_ = false;
+  bool background_deploy_ = false, close_after_maintenance_ = false;
   bool sizing_ = false, runtime_saving_ = false;
   bool high_contrast_ = false;
   SettingsPalette palette_;

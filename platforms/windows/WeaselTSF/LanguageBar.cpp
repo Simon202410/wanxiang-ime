@@ -482,6 +482,19 @@ void WeaselTSF::_HandleLangBarMenuSelect(UINT wID) {
     case ID_WEASELTRAY_LOGDIR:
       open(WeaselLogPath().wstring());
       break;
+    case ID_WEASELTRAY_SETTINGS:
+    case ID_WEASELTRAY_DICT_MANAGEMENT:
+      // Settings is a local GUI command, available even before Rime is ready.
+      if (ReadWanxiangRoot(dir) != ERROR_SUCCESS ||
+          !weasel::LaunchInstalledCommand(dir, L"WanxiangDeployer.exe",
+              wID == ID_WEASELTRAY_DICT_MANAGEMENT ? L"/dict" : L""))
+        MessageBoxW(nullptr, L"无法打开输入法设置，请检查安装路径。",
+                    L"万象拼音", MB_OK | MB_ICONWARNING);
+      break;
+    case ID_WEASELTRAY_CHECKUPDATE:
+      open(L"https://github.com/amzxyz/wanxiang-ime/releases");
+      break;
+    case ID_WEASELTRAY_HOMEPAGE:
     case ID_WEASELTRAY_WIKI:
       open(L"https://github.com/amzxyz/wanxiang-ime");
       break;

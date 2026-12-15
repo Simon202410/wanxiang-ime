@@ -7,6 +7,7 @@
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangSyncResult.h>
+#include <WanxiangServiceControl.h>
 #include <WeaselIPCData.h>
 #include <WeaselUtility.h>
 #pragma warning(disable : 4005)
@@ -116,14 +117,18 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
   // This gate is not the Rime ownership mutex: it remains held through
   // EndMaintenance, so another deploy/sync cannot start during activation.
   MaintenanceMutex operation(kMaintenanceOperationMutex);
-  if (!operation) return 1;
+  if (!operation) {
+    RecordMaintenanceEvent("Maintenance admission failed: another operation owns the gate.");
+    return weasel::kStartupDeploymentDeferred;
+  }
   MaintenanceMutex rime_gate(kRimeMaintenanceMutex);
   if (!rime_gate) {
+    RecordMaintenanceEvent("Maintenance admission failed: Rime workspace is owned.");
     if (report_errors) {
       MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
                  MB_OK | MB_ICONINFORMATION);
     }
-    return 1;
+    return weasel::kStartupDeploymentDeferred;
   }
   struct Lifecycle {
     MaintenanceKind kind;
@@ -146,19 +151,31 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
   int result = 1;
   try {
     connected = client.Connect();
+    // A just-created IPC window can precede the named-pipe listener.
+    // Retry the startup race on the worker, never on the settings/UI thread.
+    for (int i = 0; !connected && i < 30 &&
+         FindWindowW(WEASEL_IPC_WINDOW, nullptr); ++i) {
+      Sleep(100);
+      connected = client.Connect();
+    }
     server_expected = server_expected || connected;
     // The server must acknowledge that the user's databases are closed.
     if ((!connected && FindWindowW(WEASEL_IPC_WINDOW, nullptr)) ||
         (connected && !client.StartMaintenance())) {
-      LOG(ERROR) << "Cannot enter input service maintenance.";
+      RecordMaintenanceEvent("Cannot enter input service maintenance.");
     } else {
       result = work();
+      if (result != 0)
+        RecordMaintenanceEvent("Maintenance work failed: kind=" +
+            std::to_string(static_cast<unsigned>(kind)) + ", result=" + std::to_string(result));
     }
   } catch (const std::exception& e) {
-    LOG(ERROR) << "Settings operation failed: " << e.what();
+    RecordMaintenanceEvent(std::string("Settings operation failed: ") + e.what());
   } catch (...) {
-    LOG(ERROR) << "Settings operation failed.";
+    RecordMaintenanceEvent("Settings operation failed: unknown exception.");
   }
+  RecordMaintenanceEvent("Maintenance work finished: kind=" +
+      std::to_string(static_cast<unsigned>(kind)) + ", result=" + std::to_string(result));
   PostMaintenanceNotice(kind, MaintenancePhase::Resuming);
   rime_gate.Release();
   try {
@@ -166,19 +183,21 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
     // Do not announce success until the service acknowledges activation.
     if (connected || client.Connect()) {
       if (!client.EndMaintenance()) {
-        LOG(ERROR) << "Input service did not resume after maintenance.";
+        RecordMaintenanceEvent("Input service did not resume after maintenance.");
         result = 1;
       }
     } else if (server_expected || FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
-      LOG(ERROR) << "Input service disconnected during maintenance.";
+      RecordMaintenanceEvent("Input service disconnected during maintenance.");
       result = 1;
     }
   } catch (...) {
-    LOG(ERROR) << "Cannot resume input service.";
+    RecordMaintenanceEvent("Cannot resume input service.");
     result = 1;
   }
   if (result == 0) NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
   lifecycle.Finish(result == 0);
+  RecordMaintenanceEvent("Maintenance lifecycle finished: kind=" +
+      std::to_string(static_cast<unsigned>(kind)) + ", result=" + std::to_string(result));
   return result;
 }
 
@@ -228,12 +247,21 @@ int Configurator::UpdateWorkspace(bool report_errors,
     // WithMaintenance owns the authoritative Preparing/Resuming/terminal edges.
     if (progress) progress(stage);
   };
-  return WithMaintenance([&] {
+  const int result = WithMaintenance([&] {
     if (progress) progress(DeploymentStage::Preparing);
     if (!resource_imports::RecoverPending(*this)) return 1;
     if (prepare && !prepare()) return 1;
     return DeployWorkspaceInMaintenance(lifecycle_progress);
   }, report_errors, weasel::MaintenanceKind::Deploy);
+  // A deployment launched without a server (CLI or wizard) must also bring
+  // up the service. The engine and operation locks have both been released.
+  if (result == 0 && !FindWindowW(WEASEL_IPC_WINDOW, nullptr) &&
+      !weasel::LaunchInstalledCommand(WeaselSharedDataPath().parent_path().wstring(),
+                                      L"WanxiangServer.exe", L"/start")) {
+    RecordMaintenanceEvent("Deployment completed but could not launch input service.");
+    return 1;
+  }
+  return result;
 }
 
 // Caller holds the server maintenance guard. Resource transactions need
@@ -407,6 +435,14 @@ int Configurator::SetSyncDirectory(const std::filesystem::path& directory) {
 
 int Configurator::SyncUserData(SyncOutcome* outcome) {
   if (outcome) *outcome = {};
+  // A sync cannot repair incompatible/missing compiled resources. Say why
+  // before touching any user dictionaries, and allow the startup deploy to run.
+  if (WanxiangDeploymentPending()) {
+    RecordMaintenanceEvent("Sync refused: workspace deployment is pending.");
+    weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
+                                  weasel::MaintenancePhase::Rejected);
+    return 1;
+  }
   const int result = WithMaintenance([&] {
     RimeApi* rime = rime_get_api();
     // EVO uses the deploy notification channel for synchronization too.
@@ -419,10 +455,20 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
     MaintenanceNotifications state;
     state.progress = &progress;
     ScopedNotifications notifications(rime, &state);
-    if (!rime->sync_user_data()) return 1;
+    if (!rime->sync_user_data()) {
+      RecordMaintenanceEvent("Rime rejected the user-data sync request.");
+      return 1;
+    }
     rime->join_maintenance_thread();
-    if (state.result != 1) return 1;
-    if (outcome) outcome->directory = UserDataSyncDir(rime);
+    if (state.result != 1) {
+      RecordMaintenanceEvent("Rime user-data sync did not report success: " +
+                             std::to_string(state.result.load()));
+      return 1;
+    }
+    if (outcome) {
+      outcome->data_synced = true;
+      outcome->directory = UserDataSyncDir(rime);
+    }
     return 0;
   }, false, weasel::MaintenanceKind::Sync);
   // Only report a completed sync after the service has acknowledged resumption.

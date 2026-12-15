@@ -12,6 +12,7 @@ using DeploymentProgress = std::function<void(DeploymentStage)>;
 struct SyncOutcome {
   std::filesystem::path directory;
   bool notice_delivered = false;
+  bool data_synced = false;
 };
 
 class Configurator {

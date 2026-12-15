@@ -65,12 +65,12 @@ static std::wstring install_dir() {
   return dir;
 }
 
-// Ask the existing desktop Explorer to launch the installed settings program.
-// An elevated installer may be running with a different administrator's
-// credentials; never initialize the user's Rime workspace in that account.
-static int LaunchSettingsForDesktopUser() {
+// Launch in the existing desktop Explorer's identity, not the elevated
+// installer account. Service startup and optional settings are independent.
+static int LaunchForDesktopUser(const wchar_t* executable, const wchar_t* arguments,
+                                int show) {
   const auto root = install_dir();
-  const auto target = root + L"\\WanxiangDeployer.exe";
+  const auto target = root + L"\\" + executable;
   if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) return 1;
   CComPtr<IShellWindows> windows;
   HRESULT hr = windows.CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER);
@@ -100,10 +100,18 @@ static int LaunchSettingsForDesktopUser() {
   if (FAILED(hr) || !application) return 1;
   CComQIPtr<IShellDispatch2> shell(application);
   if (!shell) return 1;
-  hr = shell->ShellExecute(CComBSTR(target.c_str()), CComVariant(L"/install"),
+  hr = shell->ShellExecute(CComBSTR(target.c_str()), CComVariant(arguments),
                            CComVariant(root.c_str()), CComVariant(L"open"),
-                           CComVariant(static_cast<long>(SW_SHOWNORMAL)));
+                           CComVariant(static_cast<long>(show)));
   return SUCCEEDED(hr) ? 0 : 1;
+}
+
+static int LaunchSettingsForDesktopUser() {
+  return LaunchForDesktopUser(L"WanxiangDeployer.exe", L"/install", SW_SHOWNORMAL);
+}
+
+static int LaunchServiceForDesktopUser() {
+  return LaunchForDesktopUser(L"WanxiangServer.exe", L"/start", SW_HIDE);
 }
 
 static int CustomInstall(bool installing) {
@@ -213,9 +221,11 @@ LPCTSTR GetParamByPrefix(LPCTSTR lpCmdLine, LPCTSTR prefix) {
 
 static int Run(LPTSTR lpCmdLine) {
   constexpr bool silent = true;
-  if (!wcscmp(L"/launch-settings", lpCmdLine)) {
+  if (!wcscmp(L"/launch-settings", lpCmdLine) ||
+      !wcscmp(L"/launch-service", lpCmdLine)) {
     try {
-      return LaunchSettingsForDesktopUser();
+      return !wcscmp(L"/launch-service", lpCmdLine)
+          ? LaunchServiceForDesktopUser() : LaunchSettingsForDesktopUser();
     } catch (...) {
       return 1;
     }

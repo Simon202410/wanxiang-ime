@@ -183,6 +183,10 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
       return 0;
   }
   RimeSessionId session_id = (RimeSessionId)rime_api->create_session();
+  if (!session_id) {
+    LOG(ERROR) << "Rime could not create an input session.";
+    return 0;
+  }
   if (m_global_ascii_mode) {
     for (const auto& pair : m_session_status_map) {
       if (pair.first) {
@@ -588,6 +592,15 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
 
   Status& weasel_status = m_ui->status();
   Context weasel_context;
+  // A disabled/pending engine has no valid session or loaded modules.
+  // Never query Rime after Finalize() just to refresh a tray icon.
+  if (!m_initialized || m_disabled) {
+    weasel_status.disabled = true;
+    m_ui->Hide();
+    m_ui->Update(weasel_context, weasel_status);
+    if (_UpdateUICallback) _UpdateUICallback();
+    return;
+  }
 
   RimeSessionId session_id = to_session_id(ipc_id);
 

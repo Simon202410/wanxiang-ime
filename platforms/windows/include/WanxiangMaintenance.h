@@ -12,6 +12,8 @@ inline constexpr wchar_t kMaintenanceOperationMutex[] = L"WanxiangMaintenanceOpe
 inline constexpr wchar_t kRimeMaintenanceMutex[] = L"WanxiangDeployerMutex";
 inline constexpr wchar_t kMaintenanceNoticeClass[] = L"WanxiangMaintenanceNotice";
 inline constexpr UINT kMaintenanceNoticeMessage = WM_APP + 61;
+// The startup launcher has not begun a deployment; admission can be retried.
+inline constexpr int kStartupDeploymentDeferred = 2;
 
 enum class MaintenanceKind : unsigned { None, Deploy, Sync };
 enum class MaintenancePhase : unsigned { Preparing, Working, Frontend, Resuming, Success, Failure, Rejected };

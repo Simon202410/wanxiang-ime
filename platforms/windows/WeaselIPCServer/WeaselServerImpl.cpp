@@ -199,7 +199,8 @@ int ServerImpl::Run() {
     // Older resident TSF clients must not wait behind a compiling/resuming
     // engine. Only the server message thread decides whether to launch.
     if (msg.Msg == WEASEL_IPC_TRAY_COMMAND &&
-        (msg.wParam == ID_WEASELTRAY_DEPLOY || msg.wParam == ID_WEASELTRAY_SYNC)) {
+        msg.wParam != ID_WEASELTRAY_ENABLE_ASCII &&
+        msg.wParam != ID_WEASELTRAY_DISABLE_ASCII) {
       resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0) ? 1 : 0);
       return;
     }

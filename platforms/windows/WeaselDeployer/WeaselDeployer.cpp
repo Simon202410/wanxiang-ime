@@ -71,25 +71,36 @@ static bool IsDictionaryCli(int argc, wchar_t* argv[]) {
 static weasel::MaintenanceKind MenuMaintenanceKind(int argc, wchar_t* argv[]) {
   using weasel::MaintenanceKind;
   if (argc != 2) return MaintenanceKind::None;
-  if (IsOption(argv[1], L"/deploy-menu") || IsOption(argv[1], L"/deploy-ui"))
+  if (IsOption(argv[1], L"/deploy-menu") || IsOption(argv[1], L"/deploy-ui") ||
+      IsOption(argv[1], L"/startup-deploy"))
     return MaintenanceKind::Deploy;
   if (IsOption(argv[1], L"/sync-menu"))
     return MaintenanceKind::Sync;
   return MaintenanceKind::None;
 }
 
-static bool RequestExistingMaintenance(weasel::MaintenanceKind kind) {
+static bool RequestExistingMaintenance(weasel::MaintenanceKind kind, bool startup) {
   if (weasel::MaintenanceOperationActive()) return false;
   HWND window = FindWindowW(kWanxiangSettingsWindowClass, nullptr);
+  if (startup) {
+    // The installer may have launched the optional GUI immediately before
+    // the service. Wait briefly for that owner to create its window.
+    for (int i = 0; i < 20 && !window && !weasel::MaintenanceOperationActive(); ++i) {
+      Sleep(50);
+      window = FindWindowW(kWanxiangSettingsWindowClass, nullptr);
+    }
+  }
   DWORD_PTR accepted = 0;
   // Only this short-lived launcher waits for acceptance. Never raise the
   // settings window, wait for the engine, or enqueue a second task.
   return window && SendMessageTimeoutW(window, kRequestBackgroundMaintenance,
-      static_cast<WPARAM>(kind), 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000,
+      static_cast<WPARAM>(kind), startup ? 1 : 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000,
       &accepted) && accepted == 1;
 }
 
 static int RejectMenuMaintenance(weasel::MaintenanceKind kind) {
+  RecordMaintenanceEvent("Maintenance request rejected: kind=" +
+      std::to_string(static_cast<unsigned>(kind)) + "; settings or maintenance task is busy.");
   if (!weasel::MaintenanceOperationActive() &&
       !weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected))
     MessageBoxW(nullptr, L"暂不能执行维护，请先保存设置或完成其他任务。",
@@ -174,8 +185,9 @@ static void AttachCliOutput() {
 
 static int RunApplication(int argc, wchar_t* argv[]) {
   const auto menu_kind = MenuMaintenanceKind(argc, argv);
+  const bool startup = argc == 2 && IsOption(argv[1], L"/startup-deploy");
   if (weasel::ValidMaintenanceKind(menu_kind) && weasel::MaintenanceOperationActive())
-    return 1;
+    return startup ? weasel::kStartupDeploymentDeferred : RejectMenuMaintenance(menu_kind);
   if (IsDictionaryCli(argc, argv)) AttachCliOutput();
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
@@ -212,11 +224,26 @@ static int RunApplication(int argc, wchar_t* argv[]) {
   int ret = 0;
   std::optional<fs::path> sync_result;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerExclusiveMutex");
+  bool existing = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
+  const bool interactive = argc == 1 || (argc == 2 &&
+      (IsOption(argv[1], L"/install") || IsOption(argv[1], L"/dict")));
+  // A headless startup deployment may acquire the owner before the optional
+  // GUI. Wait in the launching process (never the input service/TSF thread)
+  // until maintenance completes or an existing settings window can be raised.
+  const auto deadline = GetTickCount64() + 300000;
+  while (existing && interactive && !FindWindowW(kWanxiangSettingsWindowClass, nullptr) &&
+         GetTickCount64() < deadline) {
+    CloseHandle(hMutex);
+    Sleep(100);
+    hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerExclusiveMutex");
+    existing = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
+  }
   if (!hMutex) {
     ret = 1;
-  } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
+  } else if (existing) {
     if (weasel::ValidMaintenanceKind(menu_kind))
-      ret = RequestExistingMaintenance(menu_kind) ? 0 : RejectMenuMaintenance(menu_kind);
+      ret = RequestExistingMaintenance(menu_kind, startup) ? 0 :
+          startup ? weasel::kStartupDeploymentDeferred : RejectMenuMaintenance(menu_kind);
     else
       ret = ActivateExistingSettings(argc, argv) ? 0 : 1;
   } else {
@@ -266,17 +293,33 @@ static int Run(int argc, wchar_t* argv[], std::optional<fs::path>& sync_result) 
   Configurator configurator;
   configurator.Initialize();
 
+  const bool interactive = args.empty() ||
+      (args.size() == 1 && (IsOption(args.front(), L"/install") ||
+                            IsOption(args.front(), L"/dict")));
+  if (interactive && !FindWindowW(WEASEL_IPC_WINDOW, nullptr) &&
+      !weasel::MaintenanceOperationActive()) {
+    if (!weasel::LaunchInstalledCommand(WeaselSharedDataPath().parent_path().wstring(),
+                                        L"WanxiangServer.exe", L"/start"))
+      RecordMaintenanceEvent("Could not start input service from settings.");
+  }
   if (args.empty()) {
     return configurator.Run(false);
   }
 
   const auto menu_kind = MenuMaintenanceKind(argc, argv);
+  const bool startup = args.size() == 1 && IsOption(args.front(), L"/startup-deploy");
+  if (startup && !WanxiangDeploymentPending()) return 0;
   if (weasel::ValidMaintenanceKind(menu_kind)) {
     const bool offline = !FindWindowW(WEASEL_IPC_WINDOW, nullptr);
     SyncOutcome sync_outcome;
     const int result = menu_kind == weasel::MaintenanceKind::Deploy
         ? configurator.UpdateWorkspace() : configurator.SyncUserData(&sync_outcome);
-    if (offline && !FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
+    if (startup && result == weasel::kStartupDeploymentDeferred)
+      return result;
+    if (menu_kind == weasel::MaintenanceKind::Deploy && offline && !startup && result != 0)
+      MessageBoxW(nullptr, L"部署未完成，请查看日志后重试。", L"万象拼音", MB_OK | MB_ICONWARNING);
+    if (menu_kind == weasel::MaintenanceKind::Sync && offline &&
+        !FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
       if (result == 0) {
         // Recover a missing input service after a successful offline task.
         if (!weasel::LaunchInstalledCommand(WeaselSharedDataPath().parent_path().wstring(),

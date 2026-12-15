@@ -89,7 +89,7 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
 
   // A start-only request must never restart an already running service.
   const bool quit = !wcscmp(L"/q", lpstrCmdLine) || !wcscmp(L"/quit", lpstrCmdLine);
-  const bool start_only = !wcscmp(L"/start", lpstrCmdLine);
+  const bool start_only = !*lpstrCmdLine || !wcscmp(L"/start", lpstrCmdLine);
   const HWND existing = FindWindowW(WEASEL_IPC_WINDOW, nullptr);
   if (existing && start_only) return 0;
   if (weasel::MaintenanceOperationActive()) {

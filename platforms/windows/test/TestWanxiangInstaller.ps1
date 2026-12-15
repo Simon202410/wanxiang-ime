@@ -163,7 +163,9 @@ function Check-FirstRunWizard {
     try {
         $window = Wait-SettingsWindow $settings
         [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
-        Click-GuideButton $settings $window '开始部署（下一步）'
+        [void](Wait-GuideControl $settings $window 'Button' '下一步' 300)
+        [void](Wait-ServiceReady)
+        Click-GuideButton $settings $window '下一步'
         [void](Wait-GuideControl $settings $window 'Static' '选择候选窗口主题' 300)
         if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
             throw 'Guide entered theme selection before deployment completed'
@@ -466,8 +468,57 @@ function Check-GuiSubsystemAndHeadlessDeployment {
 # NamedPipeClientStream supplies the \\.\pipe\ prefix itself.
 $servicePipeName = [Environment]::UserName + '\WanxiangNamedPipe'
 
-function Wait-ServiceReady([uint32]$differentFrom = 0) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(90)
+# A connected pipe is not evidence that Rime is initialized. Use the real
+# session and key-event protocol and read the UTF-16 status response.
+function Invoke-InputRequest($pipe, [uint32]$command, [uint32]$parameter = 0,
+                             [uint32]$session = 0, [byte[]]$body = @()) {
+    $message = [byte[]]::new(12 + $body.Length)
+    [Array]::Copy([BitConverter]::GetBytes($command), 0, $message, 0, 4)
+    [Array]::Copy([BitConverter]::GetBytes($parameter), 0, $message, 4, 4)
+    [Array]::Copy([BitConverter]::GetBytes($session), 0, $message, 8, 4)
+    [Array]::Copy($body, 0, $message, 12, $body.Length)
+    $write = $pipe.WriteAsync($message, 0, $message.Length)
+    if (-not $write.Wait(5000)) { throw 'Input IPC write timed out' }
+    $buffer = [byte[]]::new(65536)
+    $read = $pipe.ReadAsync($buffer, 0, $buffer.Length)
+    if (-not $read.Wait(5000) -or $read.Result -lt 4 -or -not $pipe.IsMessageComplete) {
+        throw 'Input IPC response was incomplete or timed out'
+    }
+    [pscustomobject]@{
+        Value = [BitConverter]::ToUInt32($buffer, 0)
+        Body = [Text.Encoding]::Unicode.GetString($buffer, 4, $read.Result - 4)
+    }
+}
+function Test-InputSession {
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName,
+        [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+    try {
+        $pipe.Connect(1000)
+        $pipe.ReadMode = [IO.Pipes.PipeTransmissionMode]::Message
+        $text = [string]::Join([string][char]10, @('action=session',
+            'session.client_app=wanxiang-ci.exe', 'session.client_type=tsf',
+            'session.caps_lock=0', '.', '')) + [char]0
+        $body = [Text.Encoding]::Unicode.GetBytes($text)
+        $started = Invoke-InputRequest $pipe 0x8002 0 0 $body
+        if ($started.Value -eq 0 -or $started.Body -notmatch '(?m)^status\.disabled=0\r?$' -or
+            $started.Body -notmatch '(?m)^status\.schema_id=[^\r\n]+') {
+            throw "Rime session was not enabled: $($started.Value)"
+        }
+        $session = $started.Value
+        try {
+            $echo = Invoke-InputRequest $pipe 0x8001 0 $session
+            if ($echo.Value -ne $session) { throw 'Rime did not acknowledge the session' }
+            $key = Invoke-InputRequest $pipe 0x8004 110 $session
+            if ($key.Body -notmatch '(?m)^status\.disabled=0\r?$') {
+                throw 'Rime did not process the key with an enabled session'
+            }
+        } finally {
+            [void](Invoke-InputRequest $pipe 0x8003 0 $session)
+        }
+    } finally { $pipe.Dispose() }
+}
+function Wait-ServiceReady([uint32]$differentFrom = 0, [int]$seconds = 90) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
     $lastState = 'Service window not found'
     while ([DateTime]::UtcNow -lt $deadline) {
         $window = [WanxiangPathCheck]::FindServiceWindow()
@@ -476,24 +527,60 @@ function Wait-ServiceReady([uint32]$differentFrom = 0) {
             [void][WanxiangPathCheck]::GetWindowThreadProcessId($window, [ref]$owner)
             $lastState = "Service window found: PID=$owner; previous PID=$differentFrom"
             if ($owner -ne 0 -and $owner -ne $differentFrom) {
-                $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $servicePipeName, [IO.Pipes.PipeDirection]::InOut)
                 try {
-                    $pipe.Connect(500)
-                    Write-Host "Service ready: PID=$owner; pipe=$servicePipeName"
+                    $stamp = Join-Path $build '.wanxiang-deployed'
+                    $marker = Join-Path $root 'wanxiang-deployment.marker'
+                    if (-not (Test-Path -LiteralPath $stamp) -or
+                        (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -lt
+                            (Get-Item -LiteralPath $marker).LastWriteTimeUtc) {
+                        throw 'Installation deployment is still pending'
+                    }
+                    $active = $null
+                    if ([Threading.Mutex]::TryOpenExisting('WanxiangMaintenanceOperationMutex', [ref]$active)) {
+                        $active.Dispose()
+                        throw 'Maintenance is still active'
+                    }
+                    Test-InputSession
+                    Write-Host "Input service ready: PID=$owner; real Rime session and key verified"
                     return $owner
-                } catch [TimeoutException] {
-                    $lastState += "; pipe connection timed out: $($_.Exception.Message)"
-                } catch [IO.IOException] {
-                    $lastState += "; pipe I/O error: $($_.Exception.Message)"
-                } finally { $pipe.Dispose() }
+                } catch {
+                    $lastState += "; $($_.Exception.Message)"
+                }
             }
         } else {
             $lastState = 'Service window not found'
         }
-        Start-Sleep -Milliseconds 100
+        Start-Sleep -Milliseconds 200
     }
     $processIds = @(Get-Process -Name WanxiangServer -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ', '
     throw "Wanxiang input service did not become ready: $lastState; pipe=$servicePipeName; running server PIDs=[$processIds]"
+}
+function Check-IncompleteGuide([uint32]$service) {
+    $settings = Start-Process -FilePath (Join-Path $root 'WanxiangDeployer.exe') -PassThru
+    try {
+        $window = Wait-SettingsWindow $settings
+        [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
+        [void](Wait-GuideControl $settings $window 'Button' '下一步')
+        if ((Wait-ServiceReady) -ne $service) {
+            throw 'Opening an incomplete wizard restarted the input service'
+        }
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) {
+            throw 'Incomplete wizard did not close normally'
+        }
+        if ((Wait-ServiceReady) -ne $service) {
+            throw 'Closing an incomplete wizard stopped or restarted the input service'
+        }
+        $key = Get-Item -LiteralPath 'HKCU:\Software\Wanxiang\IME'
+        $generation = (Get-Item -LiteralPath (Join-Path $root 'wanxiang-deployment.marker')).LastWriteTimeUtc.ToFileTimeUtc()
+        if ($key.GetValue('SettingsOnboardingGeneration', 0) -eq $generation) {
+            throw 'Closing an incomplete wizard incorrectly marked onboarding complete'
+        }
+        Write-Host 'Verified live input before, during and after an incomplete wizard.'
+    } finally {
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
+    }
 }
 function Check-ServiceRestartAndMenuDeploy {
     $exe = Join-Path $root 'WanxiangServer.exe'
@@ -577,12 +664,17 @@ try {
     Check-Original
     Check-InstallRoot
     Check-StartMenu
-    if (Test-Path (Join-Path $build 'default.yaml')) {
-        throw 'Silent program installation unexpectedly deployed user resources'
-    }
     if (-not (Test-Path (Join-Path $root 'wanxiang-deployment.marker'))) {
-        throw 'Missing pending-deployment marker'
+        throw 'Missing installation-deployment marker'
     }
+    # Silent installation skips the optional wizard: do not manually start
+    # the server or deploy. The installer must bootstrap its own service.
+    $initialService = Wait-ServiceReady 0 300
+    if ([WanxiangPathCheck]::FindSettingsWindow() -ne [IntPtr]::Zero) {
+        throw 'Automatic input service startup unexpectedly opened the wizard'
+    }
+    Write-Host 'Verified fresh installation starts the input service without onboarding.'
+    Check-IncompleteGuide $initialService
     Check-FirstRunWizard
     Check-ServiceRestartAndMenuDeploy
     Check-GuiSubsystemAndHeadlessDeployment
@@ -600,7 +692,8 @@ try {
     Check-Payload
     & (Join-Path $PSScriptRoot 'TestEvoModules.ps1') -Dll (Join-Path $root 'rime.dll') -ExpectedBits 64
     Set-Content -LiteralPath $ourFile -Value $token
-    # Upgrade must retain the custom install directory, but not deploy.
+    # Upgrade retains its custom directory and refreshes the workspace after
+    # file installation without requiring the settings wizard.
     $stamp = Join-Path $build '.wanxiang-deployed'
     $before = (Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc
     # Simulate shortcuts left by a previous installer; upgrade must remove them.
@@ -630,6 +723,12 @@ try {
         $lock.Dispose()
     }
     Write-Host 'Verified locked executable blocks upgrade without changing the deployment marker.'
+
+    # Preflight may have stopped the service during the deliberately failed upgrade.
+    # Recover it before exercising a successful upgrade with a live service.
+    $start = Start-Process -FilePath (Join-Path $root 'WanxiangServer.exe') -ArgumentList '/start' -PassThru
+    $start.Dispose()
+    $oldService = Wait-ServiceReady
 
     # Reproduce upgrading while the actual, idle unified settings center
     # remains open. The installer must close it gracefully and wait for exit.
@@ -662,23 +761,14 @@ try {
     Check-InstallRoot
     Check-StartMenu
     Check-Payload
-    if ((Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc -ne $before) {
-        throw 'Upgrade unexpectedly deployed user resources'
+    $updatedService = Wait-ServiceReady $oldService 300
+    if ((Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc -le $before) {
+        throw 'Upgrade did not automatically refresh the workspace'
     }
-    Run-Silent (Join-Path $root 'WanxiangDeployer.exe') '/deploy'
-    # Even a successful CLI redeployment must not skip the new install's guide.
-    $settings = Start-Process -FilePath $settingsExe -PassThru
-    try {
-        $window = Wait-SettingsWindow $settings
-        [void](Wait-GuideControl $settings $window 'Static' '准备输入方案')
-        [void](Wait-GuideControl $settings $window 'Button' '下一步')
-        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
-            -not $settings.WaitForExit(5000)) { throw 'Incomplete guide did not close normally' }
-        Write-Host 'Verified that deployment and completion of the new installation guide are independent.'
-    } finally {
-        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
-        $settings.Dispose()
+    if ([WanxiangPathCheck]::FindSettingsWindow() -ne [IntPtr]::Zero) {
+        throw 'Upgrade unexpectedly opened the optional wizard'
     }
+    Check-IncompleteGuide $updatedService
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Upgrade removed user data' }
     Run-Silent (Join-Path $root 'uninstall.exe')
     Check-Original

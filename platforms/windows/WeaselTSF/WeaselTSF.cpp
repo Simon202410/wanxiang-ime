@@ -175,7 +175,7 @@ ExitError:
 }
 
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
-  if (!_pThreadMgr) return S_OK;
+  if (!_pThreadMgr || weasel::MaintenanceOperationActive()) return S_OK;
   std::wstring _ToggleImeOnOpenClose{};
   RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Wanxiang\\IME",
                     L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
@@ -249,44 +249,24 @@ void WeaselTSF::_Reconnect() {
   }
 }
 
-static unsigned int retry = 0;
-
 bool WeaselTSF::_EnsureServerConnected() {
-  if (!m_client.Echo()) {
-    _Reconnect();
-    retry++;
-    if (retry >= 6) {
-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"WanxiangDeployerExclusiveMutex");
-      const auto count_server_process = []() -> int {
-        int count = 0;
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == INVALID_HANDLE_VALUE)
-          return 0;
-        PROCESSENTRY32 pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32First(snap, &pe)) {
-          do {
-            if (_wcsicmp(pe.szExeFile, L"WanxiangServer.exe") == 0)
-              count++;
-          } while (Process32Next(snap, &pe));
-        }
-        CloseHandle(snap);
-        return count;
-      };
-      if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
-          !count_server_process()) {
-        // No detached callback may access this TSF object after teardown.
-        // Let the next normal input/focus event reconnect on its own thread.
-        if (!weasel::MaintenanceOperationActive())
-          weasel::LaunchInstalledCommand(_GetRootDir(), L"WanxiangServer.exe", L"/start");
-      }
-      if (hMutex) {
-        CloseHandle(hMutex);
-      }
-      retry = 0;
+  // Settings is only a UI owner, not an engine-maintenance gate.
+  // Let keys pass through during actual maintenance; don't block the host
+  // waiting for an engine that is being compiled or reinitialized.
+  if (weasel::MaintenanceOperationActive()) return false;
+  if (m_client.Echo()) return true;
+  _Reconnect();
+  if (m_client.Echo()) return true;
+  if (!FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
+    // /start is idempotent; the server owns its per-user instance mutex.
+    // Throttle launch attempts instead of counting processes from other users.
+    static thread_local ULONGLONG last_start = 0;
+    const auto now = GetTickCount64();
+    if (!last_start || now - last_start >= 2000) {
+      last_start = now;
+      if (!weasel::MaintenanceOperationActive())
+        weasel::LaunchInstalledCommand(_GetRootDir(), L"WanxiangServer.exe", L"/start");
     }
-    return (m_client.Echo() != 0);
-  } else {
-    return true;
   }
+  return false;
 }

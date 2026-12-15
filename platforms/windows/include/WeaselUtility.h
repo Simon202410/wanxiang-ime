@@ -384,6 +384,26 @@ inline std::string current_time() {
   return oss.str();
 }
 
+// Lifecycle failures must be visible in the normal log folder even when
+// optional debug output is disabled. No session text or user words are logged.
+inline void RecordMaintenanceEvent(const std::string& message) noexcept {
+  try {
+    const auto path = WeaselLogPath() / L"frontend-maintenance.log";
+    const std::string line = current_time() + " [" +
+        std::to_string(GetCurrentProcessId()) + "] " + message + "\r\n";
+    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+      DWORD written = 0;
+      WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+      CloseHandle(file);
+    }
+  } catch (...) {
+    // Logging must not prevent maintenance recovery.
+  }
+}
+
 #define DEBUG DebugStream(__FILE__, __LINE__)
 
 #define LOG(x) DEBUG << #x << ": "

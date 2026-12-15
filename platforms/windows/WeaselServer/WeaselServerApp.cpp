@@ -48,6 +48,15 @@ int WeaselServerApp::Run() {
       [this](bool check_theme, bool force) { tray_icon.ApplyRefresh(check_theme, force); });
   tray_icon.RequestRefresh();
 
+  // An installation generation may require new compiled resources, but
+  // never wait for an optional wizard or compile on the service UI thread.
+  // The existing deployment transaction owns the engine and recovery lock.
+  if (WanxiangDeploymentPending()) {
+    LOG(INFO) << "Scheduling installation workspace deployment independently of settings.";
+    maintenance_notice_.ScheduleStartupDeployment(
+        (install_dir() / L"WanxiangDeployer.exe").wstring(),
+        [] { return WanxiangDeploymentPending(); });
+  }
   LOG(INFO) << "entering IPC message loop";
   int ret = m_server.Run();
   LOG(INFO) << "IPC message loop returned: " << ret;

@@ -4,6 +4,7 @@
 #include <WanxiangMenu.h>
 #include <WanxiangSyncResult.h>
 #include <string>
+#include <functional>
 #pragma comment(lib, "advapi32.lib")
 
 namespace weasel {
@@ -46,6 +47,7 @@ class MaintenanceNotice {
     ReleaseVisuals();
     sync_result_.Destroy();
     active_ = awaiting_ = false;
+    startup_needed_ = {};
     owner_ = 0;
   }
 
@@ -56,22 +58,36 @@ class MaintenanceNotice {
 
   // Called only on the server's message thread. A pending launch is also
   // reserved, so fast double clicks do not spawn extra deployer processes.
-  bool Launch(const std::wstring& executable, MaintenanceKind kind) {
+  // Retry only admission races (another maintenance or the settings
+  // window still opening). Once a real deployment begins, let its result
+  // stand; a failing compiler must not trigger an endless rebuild loop.
+  void ScheduleStartupDeployment(std::wstring executable, std::function<bool()> needed) {
+    if (!Create()) return;
+    startup_executable_ = std::move(executable);
+    startup_needed_ = std::move(needed);
+    startup_retry_ = GetTickCount64();
+    SetTimer(window_, kTimer, 80, nullptr);
+  }
+
+  bool Launch(const std::wstring& executable, MaintenanceKind kind,
+              bool startup = false) {
     if (Busy()) return false;
     if (!ValidMaintenanceKind(kind)) return false;
     const bool can_notify = Create();
     std::wstring command = L"\"" + executable + L"\" " +
-        (kind == MaintenanceKind::Deploy ? L"/deploy-menu" : L"/sync-menu");
-    STARTUPINFOW startup{sizeof(startup)};
+        (startup ? L"/startup-deploy" :
+         kind == MaintenanceKind::Deploy ? L"/deploy-menu" : L"/sync-menu");
+    STARTUPINFOW startup_info{sizeof(startup_info)};
     PROCESS_INFORMATION info{};
     if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info)) {
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup_info, &info)) {
       Show(kind, MaintenancePhase::Failure);
       return false;
     }
     CloseHandle(info.hThread);
     if (launch_) CloseHandle(launch_);
     launch_ = info.hProcess;
+    launch_startup_ = startup;
     launch_terminal_ = false;
     awaiting_ = can_notify;
     launch_finished_ = 0;
@@ -90,6 +106,8 @@ class MaintenanceNotice {
     }
     if (phase == MaintenancePhase::Preparing) {
       if (active_ && (owner_ != owner || kind_ != kind)) return;
+      // Any actual deployment (manual or automatic) owns this attempt.
+      if (kind == MaintenanceKind::Deploy) startup_needed_ = {};
       owner_ = owner;
       active_ = true;
       awaiting_ = false;
@@ -120,6 +138,10 @@ class MaintenanceNotice {
   HWND window_ = nullptr;
   HANDLE launch_ = nullptr;
   bool registered_ = false, active_ = false, awaiting_ = false, launch_terminal_ = false;
+  bool launch_startup_ = false;
+  std::wstring startup_executable_;
+  std::function<bool()> startup_needed_;
+  ULONGLONG startup_retry_ = 0;
   SyncResultNotice sync_result_;
   DWORD owner_ = 0;
   MaintenanceKind kind_ = MaintenanceKind::None;
@@ -155,7 +177,7 @@ class MaintenanceNotice {
       case MaintenancePhase::Resuming: return L"正在恢复输入服务…";
       case MaintenancePhase::Success: return L"输入服务已恢复";
       case MaintenancePhase::Failure: return L"请查看日志后重试";
-      case MaintenancePhase::Rejected: return L"请先保存设置或完成其他操作";
+      case MaintenancePhase::Rejected: return L"请先完成部署、保存设置或等待当前操作结束";
     }
     return L"";
   }
@@ -197,7 +219,13 @@ class MaintenanceNotice {
       CloseHandle(launch_);
       launch_ = nullptr;
       if (awaiting_) {
-        if (result != 0) {
+        if (launch_startup_ && result == kStartupDeploymentDeferred && startup_needed_) {
+          awaiting_ = false;
+          launch_terminal_ = true;
+          ShowWindow(window_, SW_HIDE);
+          startup_retry_ = now + 1500;
+        } else if (result != 0) {
+          if (launch_startup_) startup_needed_ = {};
           awaiting_ = false;
           if (!active_) Show(kind_, MaintenanceOperationActive() ?
               MaintenancePhase::Rejected : MaintenancePhase::Failure);
@@ -211,6 +239,7 @@ class MaintenanceNotice {
     if (awaiting_ && launch_finished_ && now - launch_finished_ > 2000 &&
         !MaintenanceOperationActive()) {
       awaiting_ = false;
+      if (launch_startup_) startup_needed_ = {};
       Show(kind_, MaintenancePhase::Failure);
     }
     if (active_) {
@@ -224,12 +253,28 @@ class MaintenanceNotice {
         Show(kind_, MaintenancePhase::Failure);
       }
     }
+    if (startup_needed_) {
+      if (!startup_needed_()) {
+        startup_needed_ = {};
+        if (launch_startup_ && awaiting_ && !active_) {
+          awaiting_ = false;
+          ShowWindow(window_, SW_HIDE);
+        }
+      } else if (now >= startup_retry_ && !Busy()) {
+        startup_retry_ = now + 1500;
+        if (!Launch(startup_executable_, MaintenanceKind::Deploy, true))
+          startup_needed_ = {};
+        return;
+      }
+    }
     if (!active_ && !awaiting_ && TerminalMaintenancePhase(phase_) &&
         now - shown_ >= (phase_ == MaintenancePhase::Success ? 2800 : 5000)) {
       ShowWindow(window_, SW_HIDE);
-      KillTimer(window_, kTimer);
+      if (!startup_needed_) KillTimer(window_, kTimer);
     } else if (active_ || awaiting_) {
       InvalidateRect(window_, nullptr, FALSE);
+    } else if (!startup_needed_ && !launch_ && !IsWindowVisible(window_)) {
+      KillTimer(window_, kTimer);
     }
   }
 

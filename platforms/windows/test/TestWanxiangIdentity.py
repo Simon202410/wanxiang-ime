@@ -49,7 +49,10 @@ assert '!define MUI_FINISHPAGE_RUN_FUNCTION LaunchSettings' in installer
 launch = installer.split("Function LaunchSettings\n", 1)[1].split("FunctionEnd", 1)[0]
 assert '/launch-settings' in launch
 setup = (ROOT / "WeaselSetup/WeaselSetup.cpp").read_text(encoding="utf-8-sig")
-assert "LaunchSettingsForDesktopUser" in setup and 'CComVariant(L"/install")' in setup
+assert "LaunchSettingsForDesktopUser" in setup and 'L"WanxiangDeployer.exe", L"/install"' in setup
+success = installer.split("Function .onInstSuccess\n", 1)[1].split("FunctionEnd", 1)[0]
+assert "/launch-service" in success
+assert 'L"WanxiangServer.exe", L"/start"' in setup
 center = (ROOT / "WeaselDeployer/SettingsCenter.cpp").read_text(encoding="utf-8-sig")
 assert 'OnboardingPending(install_generation_)' in center
 finish = center.split("void FinishOnboarding()", 1)[1].split("bool ThemeDirty()", 1)[0]
@@ -120,6 +123,10 @@ tsf = (ROOT / "WeaselTSF/WeaselTSF.cpp").read_text(encoding="utf-8-sig")
 deactivate = tsf.split("WeaselTSF::Deactivate()", 1)[1].split("WeaselTSF::ActivateEx(", 1)[0]
 assert deactivate.count("_UninitThreadMgrEventSink();") == 1
 assert "_UninitThreadFocusSink();" in deactivate
+connect = tsf.split("bool WeaselTSF::_EnsureServerConnected()", 1)[1]
+assert "WanxiangDeployerExclusiveMutex" not in connect
+assert "MaintenanceOperationActive()" in connect
+assert 'L"WanxiangServer.exe", L"/start"' in connect
 deployer = (ROOT / "WeaselDeployer/WeaselDeployer.cpp").read_text(encoding="utf-8-sig")
 project = (ROOT / "WeaselDeployer/WeaselDeployer.vcxproj").read_text(encoding="utf-8-sig")
 assert project.count("<SubSystem>Windows</SubSystem>") == 4
@@ -131,6 +138,10 @@ assert "case kRequestBackgroundMaintenance:" in center
 tray = (ROOT / "WeaselServer/WeaselServerApp.cpp").read_text(encoding="utf-8-sig")
 assert 'MaintenanceKind::Deploy' in tray and 'MaintenanceKind::Sync' in tray
 assert 'L"/deploy-ui"' not in tray
+assert "ScheduleStartupDeployment(" in tray
+background = center.split("bool RequestBackgroundMaintenance(", 1)[1].split("void StartDeploy(", 1)[0]
+assert "busy_ || wizard_" not in background
+assert "close_after_maintenance_" in center
 notice = (ROOT / "WeaselServer/MaintenanceNotice.h").read_text(encoding="utf-8-sig")
 assert "WS_EX_NOACTIVATE" in notice and "SWP_NOACTIVATE" in notice
 assert 'if (Busy()) return false;' in notice
@@ -139,6 +150,9 @@ assert 'WaitForSingleObject(launch_, 0)' in notice
 assert "L\"/sync-menu\"" in notice
 configurator = (ROOT / "WeaselDeployer/Configurator.cpp").read_text(encoding="utf-8-sig")
 assert "MaintenanceMutex operation(kMaintenanceOperationMutex)" in configurator
+assert "RecordMaintenanceEvent(" in configurator
+assert "frontend-maintenance.log" in registry
+assert 'L"WanxiangServer.exe", L"/start"' in configurator
 assert configurator.index("rime_gate.Release()") < configurator.index("client.EndMaintenance()") < configurator.index("lifecycle.Finish(")
 ipc = (ROOT / "WeaselIPCServer/WeaselServerImpl.cpp").read_text(encoding="utf-8-sig")
 assert ipc.index("resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0)") < ipc.index("std::lock_guard guard(g_api_mutex)")

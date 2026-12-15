@@ -293,6 +293,21 @@ Function DirectoryPageLeave
   Abort
 FunctionEnd
 
+; The optional finish-page checkbox only controls settings, not the service.
+; This callback also runs for a successful silent install. Never compile
+; while the elevated installer is still replacing program files.
+Function .onInstSuccess
+  ClearErrors
+  ExecWait '"$INSTDIR\WanxiangSetup.exe" /launch-service' $0
+  IfErrors launch_service_failed
+  StrCmp $0 "0" launch_service_done
+launch_service_failed:
+  DetailPrint "Wanxiang: could not start the desktop input service; logon or selecting the input method will retry."
+  IfSilent launch_service_done
+  MessageBox MB_OK|MB_ICONINFORMATION "安装已完成。当前桌面的输入服务未能启动，请重新选择万象拼音或重新登录。"
+launch_service_done:
+FunctionEnd
+
 Function LaunchSettings
   ; The installation is already complete. Ask the interactive Explorer
   ; desktop to open /install; do not start the deployer as the elevated
@@ -456,7 +471,7 @@ data_ready:
   ${EndIf}
   StrCpy $FailureCode 25
   ClearErrors
-  WriteRegStr HKLM "${RUN_KEY}" "WanxiangServer" '"$INSTDIR\WanxiangServer.exe"'
+  WriteRegStr HKLM "${RUN_KEY}" "WanxiangServer" '"$INSTDIR\WanxiangServer.exe" /start'
   IfErrors install_failed
   SetRegView 32
   StrCpy $FailureCode 26
@@ -479,8 +494,8 @@ data_ready:
   Delete "$SMPROGRAMS\${START_MENU}\检查新版本.lnk"
   Delete "$SMPROGRAMS\${START_MENU}\卸载万象拼音.lnk"
   IfErrors install_failed
-  ; The service is registered for logon; interactive setup uses the settings link.
-  ; Avoid running the persistent service from the elevated installer.
+  ; The success callback starts the service in the desktop user's session.
+  ; Never run it or compile user resources during elevated file installation.
   Goto install_done
 install_failed:
   SetErrorLevel $FailureCode
