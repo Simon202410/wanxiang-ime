@@ -1,6 +1,7 @@
 ﻿#include "stdafx.h"
 #include "SettingsCenter.h"
 #include "Configurator.h"
+#include "ResourceImports.h"
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
 #include <WeaselConstants.h>
@@ -25,6 +26,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
@@ -101,6 +103,7 @@ constexpr UINT kModelPhaseChanged = WM_APP + 56;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
 enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
+enum class DictionaryView { Home, Resources, UserWords, Library };
 enum class ButtonKind { Normal, Primary, Navigation, ThemeCard, Preview, Disclosure };
 enum class StatusKind { Info, Busy, Success, Error };
 enum class ModelPhase { Idle, Downloading, Cancelling, Installing };
@@ -252,7 +255,8 @@ bool SaveSchemaSelection(const std::vector<std::string>& selection) {
 }
 
 std::wstring PickPath(HWND owner, bool folder, bool save = false,
-                      const std::wstring& name = L"") {
+                      const std::wstring& name = L"",
+                      const std::wstring& resource_filter = L"") {
   CComPtr<IFileDialog> dialog;
   HRESULT hr = save
       ? dialog.CoCreateInstance(CLSID_FileSaveDialog)
@@ -270,9 +274,12 @@ std::wstring PickPath(HWND owner, bool folder, bool save = false,
   if (folder) {
     dialog->SetTitle(L"选择包含输入方案及配套资源的文件夹");
   } else {
-    const COMDLG_FILTERSPEC filters[] = {{L"文本文件", L"*.txt"}, {L"所有文件", L"*.*"}};
+    const COMDLG_FILTERSPEC filters[] = {
+        {resource_filter.empty() ? L"文本文件" : L"构建资源文件",
+         resource_filter.empty() ? L"*.txt" : resource_filter.c_str()},
+        {L"所有文件", L"*.*"}};
     dialog->SetFileTypes(_countof(filters), filters);
-    dialog->SetDefaultExtension(L"txt");
+    if (save) dialog->SetDefaultExtension(L"txt");
     if (!name.empty())
       dialog->SetFileName(name.c_str());
   }
@@ -556,8 +563,10 @@ class SettingsCenter {
       RefreshRuntime();
     }
     page_ = wizard_ ? Page::Prepare : dictionary_page_ ? Page::Dictionaries : Page::Theme;
-    if (page_ == Page::Dictionaries)
+    if (page_ == Page::Dictionaries) {
+      dictionary_view_ = DictionaryView::UserWords;
       LoadDictionaries();
+    }
     SetStatus(deployment_pending_ ? L"请选择输入方案并开始部署" :
               wizard_ ? L"继续完成设置引导" : L"部署完成",
               wizard_ ? StatusKind::Info : StatusKind::Success);
@@ -1401,8 +1410,11 @@ class SettingsCenter {
     }
     page_ = page;
     scroll_ = page == Page::Deploy ? 0 : scroll_positions_[page];
-    if (page == Page::Dictionaries)
-      LoadDictionaries();
+    if (page == Page::Dictionaries) {
+      dictionary_view_ = DictionaryView::Home;
+      attach_target_.reset();
+      resource_loaded_ = false;
+    }
     BuildPage();
   }
 
@@ -1727,6 +1739,7 @@ class SettingsCenter {
       LoadSchemas();
       RefreshRuntime();
       LoadThemes();
+      resource_loaded_ = false;
       SetStatus(L"部署完成", StatusKind::Success);
       ChangePage(target);
     });
@@ -2131,6 +2144,348 @@ class SettingsCenter {
     }, true);
   }
 
+  using ResourceKind = resource_imports::Kind;
+  using ResourceAction = resource_imports::Action;
+  using ResourceRequest = resource_imports::Request;
+
+  static const wchar_t* ResourceKindLabel(ResourceKind kind) {
+    switch (kind) {
+      case ResourceKind::Dictionary: return L"词库";
+      case ResourceKind::Rewrite: return L"Rewrite 滤镜";
+      case ResourceKind::Auxiliary: return L"辅助码";
+    }
+    return L"资源";
+  }
+
+  void OpenDictionaryView(DictionaryView view) {
+    if (busy_) return;
+    dictionary_view_ = view;
+    scroll_ = 0;
+    if (view != DictionaryView::Library) attach_target_.reset();
+    if (view == DictionaryView::UserWords) LoadDictionaries();
+    BuildPage();
+    if ((view == DictionaryView::Resources || view == DictionaryView::Library) &&
+        !resource_loaded_)
+      ReloadResourceCatalog(false);
+  }
+
+  void DictionaryBack(const std::wstring& label, int width, int& y) {
+    PageButton(L"‹ 返回", kMargin, y, 80, 30, [this] {
+      OpenDictionaryView(dictionary_view_ == DictionaryView::Library
+                             ? DictionaryView::Resources : DictionaryView::Home);
+    });
+    Label(L"词库管理  /  " + label, kMargin + 92, y + 5, width - 92, 27, false, true);
+    y += 42;
+  }
+
+  void BuildDictionaries(int width, int& y) {
+    switch (dictionary_view_) {
+      case DictionaryView::Resources: BuildResourceImports(width, y); return;
+      case DictionaryView::UserWords: BuildUserWords(width, y); return;
+      case DictionaryView::Library: BuildResourceLibrary(width, y); return;
+      case DictionaryView::Home: break;
+    }
+    Heading(L"词库管理", L"导入方案构建资源，或管理输入法学习记录。两者独立保存。", width, y);
+    auto card = [&](const std::wstring& title, const std::wstring& description,
+                    DictionaryView target) {
+      const int top = y;
+      in_card_ = true;
+      y += 12;
+      PageButton(title, kMargin + 12, y, width - 24, 38,
+                 [this, target] { OpenDictionaryView(target); });
+      y += 44;
+      Label(description, kMargin + 20, y, width - 40, 48, false, true);
+      y += 55;
+      in_card_ = false;
+      cards_.push_back({kMargin, top, kMargin + width, y});
+      y += 12;
+    };
+    card(L"词库导入", L"按方案管理词库、Rewrite 滤镜与辅助码，导入、挂载及启用已有资源。",
+         DictionaryView::Resources);
+    card(L"用户词管理", L"管理自动学习和手动调频产生的用户词典，备份、恢复、导入和导出。",
+         DictionaryView::UserWords);
+  }
+
+  void ReloadResourceCatalog(bool refresh) {
+    if (busy_) return;
+    auto result = std::make_shared<resource_imports::Catalog>();
+    auto error = std::make_shared<std::string>();
+    RunJob(refresh ? L"正在准备构建资源声明…" : L"正在读取词库资源…",
+           [this, result, error, refresh] {
+             const int code = refresh ? resource_imports::RefreshDeclarations(configurator_, *error) : 0;
+             *result = resource_imports::ReadCatalog();
+             return code || !result->error.empty() ? 1 : 0;
+           }, [this, result, error, refresh](bool ok) {
+             resources_ = std::move(*result);
+             resource_loaded_ = true;
+             if (ok && refresh) {
+               LoadSchemas();
+               RefreshRuntime();
+               LoadThemes();
+             }
+             SetStatus(ok ? L"构建资源已读取" :
+                       L"构建资源读取失败：" + u8tow(!error->empty() ? *error :
+                           !resources_.error.empty() ? resources_.error : "Maintenance unavailable"),
+                       ok ? StatusKind::Success : StatusKind::Error);
+             BuildPage();
+           });
+  }
+
+  void RunResourceRequest(ResourceRequest request) {
+    if (busy_) return;
+    auto error = std::make_shared<std::string>();
+    auto result = std::make_shared<resource_imports::Catalog>();
+    const bool from_library = attach_target_.has_value();
+    RunJob(L"正在更新构建资源并部署…",
+           [this, request, error, result] {
+             const int code = resource_imports::Apply(configurator_, request, *error);
+             *result = resource_imports::ReadCatalog();
+             return code;
+           }, [this, error, result, from_library](bool ok) {
+             resources_ = std::move(*result);
+             resource_loaded_ = true;
+             if (ok) {
+               LoadSchemas();
+               RefreshRuntime();
+               LoadThemes();
+               if (from_library) {
+                 dictionary_view_ = DictionaryView::Resources;
+                 attach_target_.reset();
+                 scroll_ = 0;
+               }
+             }
+             SetStatus(ok ? L"构建资源已更新，部署验证通过" :
+                       L"资源操作失败：" + u8tow(error->empty() ? "Maintenance unavailable" : *error),
+                       ok ? StatusKind::Success : StatusKind::Error);
+             if (!ok) MessageBoxW(hwnd_, status_.c_str(), L"词库导入", MB_OK | MB_ICONERROR);
+             BuildPage();
+           });
+  }
+
+  size_t ResourceOwners(ResourceKind kind, const std::string& symbol) const {
+    size_t count = 0;
+    for (const auto& scheme : resources_.schemes)
+      if (std::any_of(scheme.resources.begin(), scheme.resources.end(), [&](const auto& r) {
+            return r.kind == kind && r.symbol == symbol;
+          })) ++count;
+    return count;
+  }
+
+  void ImportResource(const std::string& scheme, const resource_imports::Resource& resource,
+                      const std::string& replace_file = {}) {
+    const auto path = PickPath(hwnd_, false, false, L"",
+                               L"*" + u8tow(std::string(resource_imports::Suffix(resource.kind))));
+    if (path.empty()) return;
+    const fs::path input(path);
+    const auto file = input.filename().u8string();
+    if (!replace_file.empty() && file != replace_file) {
+      MessageBoxW(hwnd_, L"重新导入请选择原文件名。不同文件名请使用新增资源。",
+                  L"词库导入", MB_OK | MB_ICONINFORMATION);
+      return;
+    }
+    const auto message = L"将所选文件加入资源库，并挂载到 " + u8tow(resource.label) +
+        L"。同名构建资源由所有声明它的方案共享；操作将触发部署，失败时恢复原文件。";
+    if (MessageBoxW(hwnd_, message.c_str(), L"词库导入", MB_YESNO | MB_ICONQUESTION) != IDYES)
+      return;
+    RunResourceRequest({ResourceAction::Import, resource.kind, scheme, resource.symbol, file, input});
+  }
+
+  void BuildResourceImports(int width, int& y) {
+    DictionaryBack(L"词库导入", width, y);
+    Heading(L"词库导入", L"从已部署的 EVO 构建声明中选择资源。导入文件保存在资源库，不修改原方案。",
+            width, y);
+    PageButton(L"刷新构建资源", kMargin, y, 128, 34,
+               [this] { ReloadResourceCatalog(true); });
+    PageButton(L"资源库", kMargin + 138, y, 98, 34,
+               [this] { attach_target_.reset(); OpenDictionaryView(DictionaryView::Library); });
+    y += 46;
+    if (!resource_loaded_) {
+      Label(L"正在读取构建资源…", kMargin, y, width, 28, false, true);
+      y += 36;
+      return;
+    }
+    if (!resources_.error.empty()) {
+      Label(L"资源读取异常：" + u8tow(resources_.error), kMargin, y, width, 58);
+      y += 66;
+      return;
+    }
+    if (resources_.incomplete) {
+      Label(L"部分方案尚未编译声明。导入时会先准备这些声明；也可点击刷新构建资源。",
+            kMargin, y, width, 44, false, true);
+      y += 52;
+    }
+    if (resources_.schemes.empty()) {
+      Label(L"当前没有可管理的输入方案。", kMargin, y, width, 38);
+      y += 46;
+      return;
+    }
+    std::vector<std::wstring> labels;
+    int index = 0;
+    for (size_t i = 0; i < resources_.schemes.size(); ++i) {
+      const auto& s = resources_.schemes[i];
+      labels.push_back(u8tow(s.name) + L"  ·  " + u8tow(s.id));
+      if (s.id == resource_scheme_) index = static_cast<int>(i);
+    }
+    resource_scheme_ = resources_.schemes[index].id;
+    Label(L"输入方案", kMargin, y, width, 26, false, false, true);
+    y += 30;
+    Combo(labels, index, kMargin, y, (std::min)(width, 390), true, [this](int selected) {
+      if (selected < 0 || static_cast<size_t>(selected) >= resources_.schemes.size()) return;
+      resource_scheme_ = resources_.schemes[selected].id;
+      BuildPage();
+    });
+    y += 46;
+    const auto& scheme = resources_.schemes[index];
+    if (!scheme.error.empty()) {
+      Label(L"此方案需要刷新构建声明：" + u8tow(scheme.error), kMargin, y, width, 54);
+      y += 62;
+      return;
+    }
+    if (scheme.resources.empty()) {
+      Label(L"此方案没有声明可管理的构建资源。", kMargin, y, width, 40);
+      y += 48;
+      return;
+    }
+    for (auto kind : {ResourceKind::Dictionary, ResourceKind::Rewrite, ResourceKind::Auxiliary}) {
+      bool first = true;
+      for (const auto& resource : scheme.resources) {
+        if (resource.kind != kind) continue;
+        if (first) {
+          Label(ResourceKindLabel(kind), kMargin, y, width, 28, false, false, true);
+          y += 34;
+          first = false;
+        }
+        const int top = y, x = kMargin + 12, inner = width - 24;
+        in_card_ = true;
+        y += 12;
+        Label(u8tow(resource.label), x, y, inner, 28, false, false, true);
+        y += 30;
+        auto owners = ResourceOwners(kind, resource.symbol);
+        std::wstring description = u8tow(resource.symbol);
+        if (owners > 1) description += L"  ·  " + std::to_wstring(owners) + L" 个方案共享";
+        Label(description, x, y, inner, 26, false, true);
+        y += 32;
+        if (!resource.warning.empty()) {
+          Label(L"挂载状态异常：" + u8tow(resource.warning), x, y, inner, 44, false, true);
+          y += 50;
+        }
+        if (!resource.importable) {
+          Label(L"无法追加此资源：" + u8tow(resource.reason), x, y, inner, 46, false, true);
+          y += 54;
+        } else {
+          PageButton(L"导入文件", x, y, 104, 32,
+                     [this, id = scheme.id, resource] { ImportResource(id, resource); });
+          PageButton(L"挂载已有资源", x + 114, y, 130, 32,
+                     [this, id = scheme.id, resource] {
+                       attach_target_ = ResourceRequest{ResourceAction::Attach, resource.kind,
+                                                        id, resource.symbol, {}, {}};
+                       OpenDictionaryView(DictionaryView::Library);
+                     });
+          y += 42;
+        }
+        bool has_binding = false;
+        for (const auto& b : resources_.bindings) {
+          if (b.kind != kind || b.symbol != resource.symbol) continue;
+          has_binding = true;
+          Rule(x, y, inner);
+          y += 9;
+          const auto asset = std::find_if(resources_.assets.begin(), resources_.assets.end(),
+              [&](const auto& a) { return a.kind == b.kind && a.file == b.file; });
+          const bool missing = asset == resources_.assets.end() || asset->missing;
+          const auto text = asset == resources_.assets.end() ? b.file : asset->name;
+          const auto label = u8tow(text) + (missing ? L"（文件缺失）" : L"");
+          Checkbox(label, x, y, inner, b.enabled,
+                   b.enabled || (!missing && resource.importable),
+                   [this, id = scheme.id, b](bool enabled) {
+                     RunResourceRequest({enabled ? ResourceAction::Enable : ResourceAction::Disable,
+                                         b.kind, id, b.symbol, b.file, {}});
+                   });
+          y += 32;
+          Label(u8tow(b.file), x + 22, y, inner - 22, 24, false, true);
+          y += 28;
+          auto replace = PageButton(L"重新导入", x, y, 100, 30,
+                   [this, id = scheme.id, resource, b] { ImportResource(id, resource, b.file); });
+          EnableWindow(replace, resource.importable);
+          PageButton(L"移除挂载", x + 110, y, 104, 30, [this, id = scheme.id, b] {
+            if (MessageBoxW(hwnd_, L"移除这个共享资源的挂载？文件仍保留在资源库。",
+                            L"词库导入", MB_YESNO | MB_ICONQUESTION) == IDYES)
+              RunResourceRequest({ResourceAction::RemoveBinding, b.kind, id, b.symbol, b.file, {}});
+          });
+          y += 40;
+        }
+        if (!has_binding) {
+          Label(L"尚未导入附加资源", x, y, inner, 26, false, true);
+          y += 30;
+        }
+        y += 4;
+        in_card_ = false;
+        cards_.push_back({kMargin, top, kMargin + width, y});
+        y += 12;
+      }
+    }
+  }
+
+  void BuildResourceLibrary(int width, int& y) {
+    DictionaryBack(L"资源库", width, y);
+    Heading(attach_target_ ? L"选择已有资源" : L"资源库",
+            attach_target_ ? L"选择同类型文件并挂载到当前构建资源。"
+                           : L"这里保留所有已导入的文件。移除挂载不会自动删除文件。",
+            width, y);
+    if (!resource_loaded_) {
+      Label(L"正在读取资源库…", kMargin, y, width, 28);
+      y += 36;
+      return;
+    }
+    if (!resources_.error.empty()) {
+      Label(u8tow(resources_.error), kMargin, y, width, 54);
+      y += 62;
+      PageButton(L"刷新构建资源", kMargin, y, 128, 32,
+                 [this] { ReloadResourceCatalog(true); });
+      y += 42;
+      return;
+    }
+    bool any = false;
+    for (const auto& asset : resources_.assets) {
+      if (attach_target_ && attach_target_->kind != asset.kind) continue;
+      any = true;
+      const int top = y, x = kMargin + 12, inner = width - 24;
+      in_card_ = true;
+      y += 12;
+      Label(u8tow(asset.name), x, y, inner, 28, false, false, true);
+      y += 30;
+      size_t used = 0;
+      for (const auto& b : resources_.bindings)
+        if (b.kind == asset.kind && b.file == asset.file) ++used;
+      Label(std::wstring(ResourceKindLabel(asset.kind)) + L" · " + u8tow(asset.file) +
+            L" · " + std::to_wstring(used) + L" 处挂载" +
+            (asset.missing ? L" · 文件缺失" : L""), x, y, inner, 44, false, true);
+      y += 48;
+      if (attach_target_) {
+        auto request = *attach_target_;
+        request.file = asset.file;
+        auto button = PageButton(L"挂载", x, y, 92, 32,
+                         [this, request] { RunResourceRequest(request); }, ButtonKind::Primary);
+        EnableWindow(button, !asset.missing);
+      } else {
+        auto button = PageButton(L"删除文件", x, y, 108, 32, [this, asset] {
+          if (MessageBoxW(hwnd_, L"删除资源库中的这个文件？此操作不能撤销。",
+                          L"词库导入", MB_YESNO | MB_ICONWARNING) == IDYES)
+            RunResourceRequest({ResourceAction::DeleteAsset, asset.kind, {}, {}, asset.file, {}});
+        });
+        EnableWindow(button, used == 0);
+      }
+      y += 44;
+      in_card_ = false;
+      cards_.push_back({kMargin, top, kMargin + width, y});
+      y += 12;
+    }
+    if (!any) {
+      Label(attach_target_ ? L"没有同类型资源，请返回并导入文件。" : L"资源库为空。",
+            kMargin, y, width, 38);
+      y += 46;
+    }
+  }
+
   void LoadDictionaries() {
     dictionaries_.clear();
     auto* api = Levers();
@@ -2144,10 +2499,9 @@ class SettingsCenter {
       dictionary_ = dictionaries_.empty() ? L"" : dictionaries_.front();
   }
 
-  void BuildDictionaries(int width, int& y) {
-    Heading(L"词库管理", L"管理用户词典的备份、恢复、导出和导入。", width, y);
-    Label(L"用户词管理", kMargin, y, width, 28);
-    y += 36;
+  void BuildUserWords(int width, int& y) {
+    DictionaryBack(L"用户词管理", width, y);
+    Heading(L"用户词管理", L"管理中州韵学习产生的用户词典，支持备份、恢复、导出与导入。", width, y);
     if (dictionaries_.empty()) {
       Label(L"暂无用户词典。可以先恢复已有的词典快照。", kMargin, y, width, 38);
       y += 46;
@@ -2452,9 +2806,17 @@ class SettingsCenter {
     RunJob(L"正在同步用户数据…", [this] { return configurator_.SyncUserData(); },
            [this](bool ok) {
              SetStatus(ok ? L"同步完成" : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
+             resource_loaded_ = false;
              if (page_ == Page::Dictionaries) {
-               LoadDictionaries();
-               BuildPage();
+               if (dictionary_view_ == DictionaryView::UserWords) {
+                 LoadDictionaries();
+                 BuildPage();
+               } else if (dictionary_view_ == DictionaryView::Resources ||
+                          dictionary_view_ == DictionaryView::Library) {
+                 ReloadResourceCatalog(false);
+               } else {
+                 BuildPage();
+               }
              } else if (PageWidth() != built_width_) {
                RebuildLayout();
              } else {
@@ -2732,8 +3094,10 @@ class SettingsCenter {
             SetStatus(L"请完成设置引导", StatusKind::Info);
             ChangePage(Page::Prepare);
           } else if (ready_) {
-            if (w == 1) Navigate(Page::Dictionaries);
-            else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
+            if (w == 1 && DiscardChanges()) {
+              if (page_ != Page::Dictionaries) ChangePage(Page::Dictionaries);
+              OpenDictionaryView(DictionaryView::UserWords);
+            } else if (w == 2) SendMessageW(deploy_, BM_CLICK, 0, 0);
           }
         }
         return 0;
@@ -2976,6 +3340,11 @@ class SettingsCenter {
   std::array<std::string, 2> themes_selected_, themes_original_;
   std::map<std::string, RuntimePage> runtime_;
   std::set<std::string> expanded_schemas_;
+  DictionaryView dictionary_view_ = DictionaryView::Home;
+  resource_imports::Catalog resources_;
+  bool resource_loaded_ = false;
+  std::string resource_scheme_;
+  std::optional<ResourceRequest> attach_target_;
   std::vector<std::wstring> dictionaries_;
   std::wstring dictionary_;
   std::thread worker_;

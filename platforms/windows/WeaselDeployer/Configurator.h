@@ -17,6 +17,8 @@ class Configurator {
   int UpdateWorkspace(bool report_errors = false,
                       const DeploymentProgress& progress = {},
                       const std::function<bool()>& prepare = {});
+  // Only call with the server maintenance guard already held.
+  int DeployWorkspaceInMaintenance(const DeploymentProgress& progress = {});
   // Share the existing server-maintenance boundary for short settings writes.
   int WithMaintenance(const std::function<int()>& work,
                       bool report_errors = false);

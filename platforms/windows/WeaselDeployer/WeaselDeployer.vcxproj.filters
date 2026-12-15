@@ -33,6 +33,9 @@
     <ClInclude Include="SettingsCenter.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="ResourceImports.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="UIStyleSettingsDialog.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -54,6 +57,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SettingsCenter.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="ResourceImports.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="UIStyleSettingsDialog.cpp">

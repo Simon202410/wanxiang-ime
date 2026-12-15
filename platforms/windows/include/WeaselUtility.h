@@ -38,6 +38,11 @@ std::filesystem::path WeaselUserDataPath();
 
 // Program installation and per-user deployment are independent lifecycles.
 inline bool WanxiangDeploymentPending() {
+  // Never activate a partially applied resource transaction after a crash.
+  std::error_code pending_error;
+  const auto transaction = WeaselUserDataPath() / L"resource_imports" /
+                           L".windows-transaction" / L"journal.json";
+  if (fs::exists(transaction, pending_error) || pending_error) return true;
   const auto marker = WeaselSharedDataPath().parent_path() / L"wanxiang-deployment.marker";
   std::error_code ec;
   if (!fs::is_regular_file(marker, ec))

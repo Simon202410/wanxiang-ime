@@ -187,6 +187,70 @@ function Check-FirstRunWizard {
         $settings.Dispose()
     }
 }
+function Check-ResourceManagement {
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $settings = Start-Process -FilePath $exe -PassThru
+    try {
+        $window = Wait-SettingsWindow $settings
+        Click-GuideButton $settings $window '词库管理'
+        [void](Wait-GuideControl $settings $window 'Button' '词库导入')
+        [void](Wait-GuideControl $settings $window 'Button' '用户词管理')
+        Click-GuideButton $settings $window '词库导入'
+        [void](Wait-GuideControl $settings $window 'Button' '资源库')
+        [void](Wait-GuideControl $settings $window 'ComboBox' $null)
+        [void](Wait-GuideControl $settings $window 'Button' '导入文件')
+        if (-not [WanxiangPathCheck]::PostMessage($window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero) -or
+            -not $settings.WaitForExit(5000)) { throw 'Resource manager did not close normally' }
+    } finally {
+        if (-not $settings.HasExited) { Stop-Process -Id $settings.Id -Force -ErrorAction SilentlyContinue }
+        $settings.Dispose()
+    }
+
+    # Exercise the very same backend as the GUI. The English resource has
+    # both an active and an inactive owner in the locked desktop scheme.
+    $user = Join-Path $env:APPDATA 'wanxiang-ime'
+    $manifest = Join-Path $user 'resource_imports/manifest.json'
+    $file = 'wanxiang_ci_pack.dict.yaml'
+    $asset = Join-Path $user "resource_imports/dictionary/$file"
+    $input = Join-Path $env:RUNNER_TEMP $file
+    $reference = 'resource_imports/dictionary/wanxiang_ci_pack'
+    $data = (@('---','name: wanxiang_ci_pack','version: "1"','sort: original','...',
+        (@('wanxiangcitest','wanxiangcitest','1') -join [char]9)) -join [char]10) + [char]10
+    [IO.File]::WriteAllText($input, $data, [Text.UTF8Encoding]::new($false))
+    function Check-SharedAttachment([bool]$expected) {
+        foreach ($id in @('wanxiang','wanxiang_english')) {
+            $compiled = Get-Content -LiteralPath (Join-Path $build "$id.schema.yaml") -Raw -Encoding utf8
+            if ($compiled.Contains($reference) -ne $expected) { throw "Wrong shared attachment state in $id" }
+        }
+    }
+    Run-Silent $exe ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '"')
+    if ((Get-FileHash -LiteralPath $input).Hash -ne (Get-FileHash -LiteralPath $asset).Hash) {
+        throw 'Imported dictionary bytes differ'
+    }
+    $catalog = Get-Content -LiteralPath $manifest -Raw -Encoding utf8 | ConvertFrom-Json
+    if (@($catalog.assets | Where-Object { $_.kind -eq 'DICTIONARY' -and $_.file -eq $file }).Count -ne 1 -or
+        @($catalog.bindings | Where-Object { $_.file -eq $file -and $_.symbol -eq '$wanxiang_english' -and $_.enabled }).Count -ne 1) {
+        throw 'Imported dictionary did not use the Android manifest format'
+    }
+    Check-SharedAttachment $true
+    $blocked = Start-Process -FilePath $exe -ArgumentList "/resource delete dictionary $file" -Wait -PassThru
+    if ($blocked.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $asset)) {
+        throw 'A referenced asset was allowed to be deleted'
+    }
+    Run-Silent $exe ('/resource disable wanxiang dictionary $wanxiang_english ' + $file)
+    Check-SharedAttachment $false
+    Run-Silent $exe ('/resource enable wanxiang dictionary $wanxiang_english ' + $file)
+    Check-SharedAttachment $true
+    Run-Silent $exe ('/resource remove wanxiang dictionary $wanxiang_english ' + $file)
+    Check-SharedAttachment $false
+    if (-not (Test-Path -LiteralPath $asset)) { throw 'Removing a binding deleted the library asset' }
+    Run-Silent $exe "/resource delete dictionary $file"
+    if ((Test-Path -LiteralPath $asset) -or
+        (Test-Path -LiteralPath (Join-Path $user 'resource_imports/.windows-transaction/journal.json'))) {
+        throw 'Resource deletion did not finish'
+    }
+    Write-Host 'Verified resource manager UI, Android-compatible manifest, shared dictionary import, disable, enable, remove and delete.'
+}
 function Check-Original {
     if ((Get-ItemPropertyValue $oldReg 'WanxiangCISentinel') -ne $token -or
         (Get-Content -LiteralPath $oldFile -Raw).Trim() -ne $token) {
@@ -288,6 +352,7 @@ try {
         throw 'Missing pending-deployment marker'
     }
     Check-FirstRunWizard
+    Check-ResourceManagement
     if (-not (Test-Path (Join-Path $build '.wanxiang-deployed'))) {
         throw 'Successful deployment did not record completion'
     }

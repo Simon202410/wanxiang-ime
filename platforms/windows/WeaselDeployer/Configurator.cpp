@@ -1,6 +1,7 @@
 ﻿#include "stdafx.h"
 #include "WeaselDeployer.h"
 #include "Configurator.h"
+#include "ResourceImports.h"
 #include "SettingsCenter.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
@@ -171,10 +172,18 @@ int Configurator::UpdateWorkspace(bool report_errors,
                                   const DeploymentProgress& progress,
                                   const std::function<bool()>& prepare) {
   return WithMaintenance([&] {
+    if (!resource_imports::RecoverPending(*this)) return 1;
     if (progress)
       progress(DeploymentStage::Preparing);
     if (prepare && !prepare())
       return 1;
+    return DeployWorkspaceInMaintenance(progress);
+  }, report_errors);
+}
+
+// Caller holds the server maintenance guard. Resource transactions need
+// both deployment and rollback before the input service resumes.
+int Configurator::DeployWorkspaceInMaintenance(const DeploymentProgress& progress) {
     RimeApi* rime = rime_get_api();
     bool deployed = false;
     if (RIME_API_AVAILABLE(rime, get_deployment_result) &&
@@ -218,7 +227,6 @@ int Configurator::UpdateWorkspace(bool report_errors,
     if (progress)
       progress(DeploymentStage::Resuming);
     return deployed ? 0 : 1;
-  }, report_errors);
 }
 
 int Configurator::DictManagement() {

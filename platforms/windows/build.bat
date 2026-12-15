@@ -69,6 +69,8 @@ if not exist output\rime.dll exit /b 1
 if not exist output\Win32\rime.dll exit /b 1
 if not exist output\data\wanxiang.schema.yaml exit /b 1
 if not exist output\data\dicts\jichu.dict.yaml exit /b 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\prepare-resource-yaml.ps1 -Configuration %build_config%
+if errorlevel 1 goto error
 set WEASEL_PROJECT_PROPERTIES=BOOST_ROOT^
   PLATFORM_TOOLSET^
   VERSION_MAJOR^

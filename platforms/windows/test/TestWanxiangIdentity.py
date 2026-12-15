@@ -91,4 +91,9 @@ assert "RegOpenKeyExW(key, lpSubKey, 0, KEY_QUERY_VALUE | view" in registry
 assert "RegGetValueW(subkey, nullptr" in registry
 assert "KEY_WOW64_32KEY" in language_bar
 assert "RRF_SUBKEY_WOW6432KEY" not in language_bar
+resources = (ROOT / "WeaselDeployer/ResourceImports.cpp").read_text(encoding="utf-8-sig")
+assert "resource_imports/manifest.json" in resources
+assert '"originalLocal"' in resources and '"downloaded"' in resources
+assert 'RestoreJournal' in resources and 'DeployWorkspaceInMaintenance' in resources
+assert center.index('card(L"词库导入"') < center.index('card(L"用户词管理"')
 print("Windows product identity, resource encoding and installer isolation verified.")

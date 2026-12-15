@@ -6,6 +6,7 @@
 #include <vector>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
+#include "ResourceImports.h"
 #include "SettingsCenter.h"
 #include <ShellScalingApi.h>
 
@@ -27,7 +28,8 @@ static int ShowHelp() {
         L"/dict backup <dict> - Backup a user dictionary\n"
         L"/dict restore <file> - Restore a user dictionary snapshot\n"
         L"/dict export <dict> <file> - Export a user dictionary\n"
-        L"/dict import <dict> <file> - Import a user dictionary");
+        L"/dict import <dict> <file> - Import a user dictionary\n"
+        L"/resource <action> <schema> <kind> <symbol> <file> - Manage build resources");
     MessageBox(NULL, help.c_str(), L"Wanxiang Deployer",
                MB_ICONINFORMATION | MB_OK);
   } else {
@@ -49,7 +51,7 @@ static int ShowHelp() {
 }
 
 static bool IsDictionaryCli(int argc, wchar_t* argv[]) {
-  return argc > 2 && IsOption(argv[1], L"/dict");
+  return argc > 2 && (IsOption(argv[1], L"/dict") || IsOption(argv[1], L"/resource"));
 }
 
 // A second interactive invocation must focus the existing settings center.
@@ -173,6 +175,11 @@ static int Run(int argc, wchar_t* argv[]) {
   }
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
+  }
+
+  if (IsOption(args.front(), L"/resource")) {
+    return resource_imports::RunCli(
+        configurator, std::vector<std::wstring>(args.begin() + 1, args.end()));
   }
 
   if (IsOption(args.front(), L"/dict")) {
