@@ -935,6 +935,11 @@ try {
     Write-Host 'Verified fresh installation starts the input service without onboarding.'
     Check-IncompleteGuide $initialService
     Check-FirstRunWizard
+    foreach ($name in @('default.custom.yaml', 'weasel.custom.yaml', 'wanxiang.custom.yaml')) {
+        if (Test-Path -LiteralPath (Join-Path (Split-Path $build -Parent) $name)) {
+            throw "Unmodified installation unnecessarily created $name"
+        }
+    }
     Check-LiveCandidatePageSize
     Check-ServiceRestartAndMenuDeploy
     Check-GuiSubsystemAndHeadlessDeployment

@@ -92,19 +92,8 @@ bool WriteInstallationId(const std::wstring& expected, const std::wstring& value
 
 }  // namespace
 
-static void CreateFileIfNotExist(std::string filename) {
-  std::filesystem::path file_path = WeaselUserDataPath() / u8tow(filename);
-  DWORD dwAttrib = GetFileAttributes(file_path.c_str());
-  if (!(INVALID_FILE_ATTRIBUTES != dwAttrib &&
-        0 == (dwAttrib & FILE_ATTRIBUTE_DIRECTORY))) {
-    std::wofstream o(file_path.c_str(), std::ios::app);
-    o.close();
-  }
-}
-Configurator::Configurator() {
-  CreateFileIfNotExist("default.custom.yaml");
-  CreateFileIfNotExist("weasel.custom.yaml");
-}
+// Missing customization files are a normal, unmodified installation.
+Configurator::Configurator() = default;
 
 void Configurator::Initialize() {
   RIME_STRUCT(RimeTraits, weasel_traits);

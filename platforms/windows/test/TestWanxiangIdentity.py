@@ -160,6 +160,9 @@ assert "L\"/sync-menu\"" in notice
 configurator = (ROOT / "WeaselDeployer/Configurator.cpp").read_text(encoding="utf-8-sig")
 assert "MaintenanceMutex operation(kMaintenanceOperationMutex)" in configurator
 assert "RecordMaintenanceEvent(" in configurator
+assert "CreateFileIfNotExist(" not in configurator
+assert "LoadOptionalCustomization(" in center
+assert "if (selection == current_ids) return true;" in center
 assert 'RenameSyncId(' in configurator and 'RenameSyncDeviceDirectory(source, destination)' in configurator
 assert 'config_set_string(&config, "installation_id"' in configurator
 assert 'ReadInstallationString("installation_id")' in configurator

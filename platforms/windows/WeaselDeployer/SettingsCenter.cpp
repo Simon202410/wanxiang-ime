@@ -158,6 +158,20 @@ RimeLeversApi* Levers() {
   return module ? reinterpret_cast<RimeLeversApi*>(module->get_api()) : nullptr;
 }
 
+// CustomSettings::Load returns false for an absent patch, even when
+// its base configuration loaded successfully. Absence is not an error and
+// must not require manufacturing an empty custom.yaml. Existing unreadable
+// or malformed files are still errors; never overwrite them on this path.
+bool LoadOptionalCustomization(RimeLeversApi* api, RimeCustomSettings* settings,
+                               const wchar_t* filename) {
+  if (!api || !settings) return false;
+  if (api->load_settings(settings)) return true;
+  std::error_code ec;
+  const auto status = fs::symlink_status(WeaselUserDataPath() / filename, ec);
+  return status.type() == fs::file_type::not_found &&
+         (!ec || ec == std::errc::no_such_file_or_directory);
+}
+
 class SwitcherOwner {
  public:
   explicit SwitcherOwner(RimeLeversApi* api)
@@ -248,8 +262,17 @@ bool SaveSchemaSelection(const std::vector<std::string>& selection) {
   if (!api)
     return false;
   SwitcherOwner settings(api);
-  if (!settings.ptr || !api->load_settings(settings.Custom()))
+  if (!settings.ptr || !LoadOptionalCustomization(api, settings.Custom(), L"default.custom.yaml"))
     return false;
+  // Reapplying the existing enabled list must not create a no-op patch.
+  RimeSchemaList current{};
+  std::vector<std::string> current_ids;
+  if (api->get_selected_schema_list(settings.ptr, &current)) {
+    for (size_t i = 0; i < current.size; ++i)
+      if (current.list[i].schema_id) current_ids.emplace_back(current.list[i].schema_id);
+  }
+  api->schema_list_destroy(&current);
+  if (selection == current_ids) return true;
   std::vector<const char*> ids;
   for (const auto& id : selection)
     ids.push_back(id.c_str());
@@ -1989,7 +2012,7 @@ class SettingsCenter {
     auto* api = Levers();
     if (!api) return;
     UIStyleSettings settings;
-    if (!api->load_settings(settings.settings())) return;
+    if (!LoadOptionalCustomization(api, settings.settings(), L"weasel.custom.yaml")) return;
     settings.InitFontSettings();
     themes_selected_[0] = settings.GetActiveColorScheme();
     themes_selected_[1] = settings.GetDarkColorScheme();
@@ -2069,7 +2092,7 @@ class SettingsCenter {
         auto* api = Levers();
         if (!api) return 1;
         UIStyleSettings settings;
-        if (!api->load_settings(settings.settings())) return 1;
+        if (!LoadOptionalCustomization(api, settings.settings(), L"weasel.custom.yaml")) return 1;
         for (size_t i = 0; i < 2; ++i) {
           if (selected[i] == original[i]) continue;
           if (!api->customize_string(settings.settings(),
@@ -2096,7 +2119,7 @@ class SettingsCenter {
     auto* api = Levers();
     if (!api) return;
     auto settings = std::make_shared<UIStyleSettings>();
-    if (!api->load_settings(settings->settings())) {
+    if (!LoadOptionalCustomization(api, settings->settings(), L"weasel.custom.yaml")) {
       SetStatus(L"读取主题配置失败", StatusKind::Error);
       UpdateChrome();
       return;
