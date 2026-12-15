@@ -34,6 +34,19 @@ private fun RimeRuntimeSetting.summary(): String? =
 internal fun RimeRuntimeSetting.withChecked(value: String, checked: Boolean): List<String> =
     values.filter { if (it.value == value) checked else it.selected }.map { it.value }
 
+// Keep the engine-defined values and schema ownership. Only prioritize the
+// familiar settings in the same order as desktop; do not synthesize defaults.
+internal fun List<RimeRuntimeSetting>.inSchemeDisplayOrder(): List<RimeRuntimeSetting> =
+    sortedBy {
+        when (it.group) {
+            "input_types" -> 0
+            "page_size" -> 1
+            "aux_types" -> 2
+            "fuzzy_types" -> 3
+            else -> 4
+        }
+    }
+
 internal data class MultiItem(
     val selected: Boolean,
     val id: String,
@@ -266,14 +279,15 @@ internal class SchemeSettingsList(
         fun buildSettings(settings: List<RimeRuntimeSetting>) {
             body.removeAllViews()
             rows.keys.removeAll { it.first == id }
-            val insertAt = settings.indexOfFirst { it.group == "input_types" }.let { if (it < 0) 0 else it + 1 }
-            settings.forEachIndexed { index, setting ->
+            val ordered = settings.inSchemeDisplayOrder()
+            val insertAt = ordered.indexOfFirst { it.group == "input_types" }.let { if (it < 0) 0 else it + 1 }
+            ordered.forEachIndexed { index, setting ->
                 if (index == insertAt && initialBindingAvailable()) body.addView(bindingRow)
                 val row = SettingRow(id, setting)
                 rows[id to setting.group] = row
                 body.addView(row.root)
             }
-            if (insertAt == settings.size && initialBindingAvailable()) body.addView(bindingRow)
+            if (insertAt == ordered.size && initialBindingAvailable()) body.addView(bindingRow)
             body.addView(retry)
             refreshKeyboardSummary()
         }

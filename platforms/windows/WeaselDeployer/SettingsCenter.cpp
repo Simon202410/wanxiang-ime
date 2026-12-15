@@ -2177,9 +2177,10 @@ class SettingsCenter {
     // Prefer input method controls at the top; all names/values still come from the engine.
     const auto rank = [](const std::string& id) {
       if (id == "input_types") return 0;
-      if (id == "aux_types") return 1;
-      if (id == "fuzzy_types") return 2;
-      return 3;
+      if (id == "page_size") return 1;
+      if (id == "aux_types") return 2;
+      if (id == "fuzzy_types") return 3;
+      return 4;
     };
     std::stable_sort(entry.groups.begin(), entry.groups.end(), [&](const auto& a, const auto& b) {
       return rank(a.id) < rank(b.id);

@@ -203,6 +203,7 @@ function Check-FirstRunWizard {
         }
         Click-GuideButton $settings $window '下一步'
         [void](Wait-GuideControl $settings $window 'Static' '设置输入方式')
+        [void](Wait-GuideControl $settings $window 'Static' '候选数量')
         [void](Wait-GuideControl $settings $window 'ComboBox' $null)
         # The same card must retain an explicit affordance in both states.
         Click-GuideButton $settings $window '收起设置'

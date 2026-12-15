@@ -71,6 +71,21 @@ class SchemeSettingsListTest {
         assertEquals(emptySet<String>(), SchemeExpansionState(items, emptySet()).expanded)
     }
 
+    @Test fun candidatePageSizeIsNativeAndShownAfterInputType() {
+        val count = RimeRuntimeSetting(
+            RimeRuntimeSettingTarget("one", "page_size", "/data", 3),
+            "候选数量", RimeRuntimeSettingMode.Single, false,
+            (1..6).map { RimeRuntimeSettingValue(it.toString(), "$it 个", it == 6) }
+        )
+        val input = setting.copy(target = setting.target.copy(group = "input_types"))
+        val auxiliary = setting.copy(target = setting.target.copy(group = "aux_types"))
+        val ordered = listOf(auxiliary, setting, count, input).inSchemeDisplayOrder()
+        assertEquals(listOf("input_types", "page_size", "aux_types", "custom"), ordered.map { it.group })
+        assertEquals(count, ordered[1])
+        assertEquals(listOf("6"), ordered[1].selected)
+        assertEquals(listOf("custom"), listOf(setting).inSchemeDisplayOrder().map { it.group })
+    }
+
     @Test fun multipleSelectionPreservesDeclaredOrderAndAllowsEmptyList() {
         assertEquals(listOf("z", "a"), setting.withChecked("z", true))
         assertEquals(listOf("a", "b"), setting.withChecked("b", true))
