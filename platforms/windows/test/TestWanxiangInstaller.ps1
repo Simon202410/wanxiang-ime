@@ -540,6 +540,10 @@ function Check-ResourceManagement {
         [void](Wait-GuideControl $settings $window 'Button' '词库导入')
         Click-GuideButton $settings $window '词库导入'
         [void](Wait-GuideControl $settings $window 'Static' '词库导入')
+        # This instance was reopened for the native DB check, so the first
+        # resource catalog read is asynchronous. Do not wait for its controls
+        # to become enabled or retry the shortcut: a single request must
+        # navigate to user dictionaries even if it arrives during the read.
         Run-Silent $exe '/dict'
         [void](Wait-GuideControl $settings $window 'Static' '用户词管理')
         if ($settings.HasExited -or $window -ne [WanxiangPathCheck]::FindSettingsWindow()) {

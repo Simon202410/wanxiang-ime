@@ -188,6 +188,14 @@ assert 'RenameSyncId(' in configurator and 'RenameSyncDeviceDirectory(source, de
 assert 'config_set_string(&config, "installation_id"' in configurator
 assert 'ReadInstallationString("installation_id")' in configurator
 assert 'L"修改同步 ID"' in center
+# Opening /dict during an ordinary background UI job must retain its action;
+# the owner replays navigation, never another maintenance task, after completion.
+activation = center.split("case kActivateWanxiangSettings: {", 1)[1].split("case WM_SYSCOMMAND:", 1)[0]
+assert "if (busy_ && (wizard_ || w == 1))" in activation
+assert activation.index("deferred_settings_action_ = w;") < activation.index("if (!busy_ && top == hwnd_)")
+finish_job = center.split("void FinishJob(bool ok)", 1)[1].split("void DrawTheme(", 1)[0]
+assert finish_job.index("if (callback) callback(ok);") < finish_job.index("if (!busy_ && deferred_settings_action_)")
+assert "PostMessageW(hwnd_, kActivateWanxiangSettings, action, 0)" in finish_job
 discovery = center.split("bool LoadDictionaries()", 1)[1].split("void BuildUserWords(", 1)[0]
 assert "DiscoverLocalUserDictionaries(WeaselUserDataPath())" in discovery
 assert "user_dict_iterator_init" not in discovery and "WithMaintenance(" not in discovery

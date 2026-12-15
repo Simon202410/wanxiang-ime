@@ -3700,11 +3700,14 @@ class SettingsCenter {
         if (w == 2) return RequestBackgroundMaintenance(weasel::MaintenanceKind::Deploy) ? 1 : 0;
         if (w == 0 || w == 1) {
           // Reopening regular settings cancels a pending window close, not
-          // the engine work. If a guide is busy, switch modes after its job.
+          // the engine work. Retain a dictionary shortcut even when ordinary
+          // settings are busy (for example, loading the resource catalog).
           close_after_maintenance_ = false;
-          if (busy_ && wizard_) {
+          if (busy_ && (wizard_ || w == 1)) {
             deferred_settings_action_ = w;
-            return 0;
+            if (wizard_) return 0;
+            // Foreground ordinary settings now; FinishJob will replay the
+            // requested navigation once all chained work has completed.
           }
         }
         if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
