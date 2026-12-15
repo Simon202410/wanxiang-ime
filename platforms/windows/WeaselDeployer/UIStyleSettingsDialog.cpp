@@ -5,6 +5,7 @@
 #include "FontSettingDialog.h"
 #include <WeaselUtility.h>
 #include <WeaselStyleColor.h>
+#include <WanxiangAppearance.h>
 
 static bool IsValidColorValue(const std::string& value) {
   unsigned int parsed = 0;
@@ -12,6 +13,21 @@ static bool IsValidColorValue(const std::string& value) {
 }
 
 namespace {
+
+void PaintEditorRow(HDC dc, const RECT& rect, bool selected) {
+  const COLORREF native_background = GetSysColor(COLOR_WINDOW);
+  const bool dark = GetRValue(native_background) + GetGValue(native_background) +
+                        GetBValue(native_background) < 3 * 128;
+  const bool high_contrast = weasel::ChromeHighContrast();
+  const auto palette = weasel::NativeSettingsPalette(dark, high_contrast);
+  HBRUSH brush = CreateSolidBrush(selected ? palette.selection : palette.surface);
+  if (brush) {
+    FillRect(dc, &rect, brush);
+    DeleteObject(brush);
+  }
+  SetBkMode(dc, TRANSPARENT);
+  SetTextColor(dc, selected ? palette.selected_text : palette.ink);
+}
 
 void DrawColorSwatch(HDC hdc, const RECT& rc, int color) {
   const int alpha = (color >> 24) & 0xFF;
@@ -93,8 +109,7 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
     HDC hdc = dis->hDC;
     const RECT& rc = dis->rcItem;
     const bool selected = (dis->itemState & ODS_SELECTED) != 0;
-    FillRect(hdc, &rc,
-             GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    PaintEditorRow(hdc, rc, selected);
 
     const weasel::StyleKeyInfo& info = keys[dis->itemID];
     std::string current;
@@ -111,9 +126,6 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
     const int dpi = GetDeviceCaps(hdc, LOGPIXELSY);
     const int pad = MulDiv(6, dpi, 96);
     const int split = rc.left + MulDiv(120, dpi, 96);
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(
-        hdc, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
 
     RECT label_rc = rc;
     label_rc.left += pad;
@@ -146,8 +158,7 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
   const RECT& rc = dis->rcItem;
   const bool selected = (dis->itemState & ODS_SELECTED) != 0;
 
-  FillRect(hdc, &rc,
-           GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+  PaintEditorRow(hdc, rc, selected);
 
   const ColorSettingInfo& item = color_settings_[dis->itemID];
   std::wstring text = u8tow(item.key);
@@ -158,9 +169,6 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
   const int swatch = MulDiv(16, dpi, 96);
   const int pad = MulDiv(4, dpi, 96);
 
-  SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc,
-               GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
   RECT text_rc = rc;
   text_rc.left += pad;
   text_rc.right -= swatch + pad * 2;

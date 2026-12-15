@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <WanxiangAppearance.h>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -39,34 +40,13 @@ struct Tone {
   COLORREF background, foreground;
 };
 
-// A stable, subdued palette for input types, not schema order or labels.
-// In high contrast use system colors. Unknown IDs share the same palette.
-inline Tone Colors(const std::string& key, bool dark, bool high_contrast) {
+// The input type is identified by its label, not a colored category.
+// Keep all summary pills neutral and use system colors in high contrast.
+inline Tone Colors(const std::string&, bool dark, bool high_contrast) {
   if (high_contrast)
     return {GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_WINDOWTEXT)};
-  constexpr Tone light[] = {
-      {RGB(222, 237, 230), RGB(47, 91, 67)},
-      {RGB(223, 235, 248), RGB(45, 82, 123)},
-      {RGB(237, 226, 245), RGB(88, 59, 117)},
-      {RGB(249, 235, 214), RGB(117, 76, 38)},
-      {RGB(246, 226, 233), RGB(119, 58, 82)}};
-  constexpr Tone night[] = {
-      {RGB(47, 75, 58), RGB(187, 226, 201)},
-      {RGB(44, 65, 91), RGB(187, 212, 246)},
-      {RGB(67, 53, 85), RGB(221, 199, 242)},
-      {RGB(81, 61, 39), RGB(246, 216, 176)},
-      {RGB(83, 49, 66), RGB(244, 200, 219)}};
-  unsigned index = 0;
-  if (key == "pinyin") index = 0;
-  else if (key == "zrm") index = 1;
-  else if (key == "flypy") index = 2;
-  else if (key == "t9") index = 3;
-  else {
-    std::uint32_t hash = 2166136261u;
-    for (unsigned char c : key) hash = (hash ^ c) * 16777619u;
-    index = hash % 5u;
-  }
-  return dark ? night[index] : light[index];
+  const auto p = weasel::MonochromeSettingsPalette(dark);
+  return {p.selection, p.selected_text};
 }
 
 }  // namespace settings_summary

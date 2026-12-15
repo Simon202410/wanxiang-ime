@@ -6,6 +6,7 @@
 #include <commctrl.h>
 #include <shellscalingapi.h>
 #include <resource.h>
+#include <WanxiangAppearance.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -212,29 +213,6 @@ inline HBITMAP CreateMenuIcon(UINT command, int size, COLORREF color,
     }
   }
   return bitmap;
-}
-
-struct MenuPalette {
-  COLORREF background, text, muted, icon, border, selected, separator;
-  bool high_contrast;
-};
-
-inline MenuPalette NativeMenuPalette(bool dark) {
-  HIGHCONTRASTW hc{sizeof(hc)};
-  if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) &&
-      (hc.dwFlags & HCF_HIGHCONTRASTON)) {
-    return {GetSysColor(COLOR_MENU), GetSysColor(COLOR_MENUTEXT),
-            GetSysColor(COLOR_GRAYTEXT), GetSysColor(COLOR_MENUTEXT),
-            GetSysColor(COLOR_WINDOWTEXT), GetSysColor(COLOR_HIGHLIGHT),
-            GetSysColor(COLOR_WINDOWTEXT), true};
-  }
-  if (dark)
-    return {RGB(35, 46, 38), RGB(226, 236, 229), RGB(168, 184, 172),
-            RGB(148, 191, 157), RGB(101, 132, 108), RGB(57, 78, 63),
-            RGB(65, 83, 70), false};
-  return {RGB(250, 252, 249), RGB(38, 47, 40), RGB(104, 116, 107),
-          RGB(79, 117, 87), RGB(132, 160, 138), RGB(226, 236, 227),
-          RGB(218, 226, 219), false};
 }
 
 inline UINT MenuDpi(POINT point) {
@@ -720,7 +698,7 @@ class PopupMenuPresentation {
       DrawTextW(dc, item.text.c_str(), static_cast<int>(item.text.size()), &text,
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
-    // No per-row outline: only PaintMenuFrame owns the green perimeter.
+    // No per-row outline: only PaintMenuFrame owns the gray perimeter.
     RestoreDC(dc, saved);
   }
 

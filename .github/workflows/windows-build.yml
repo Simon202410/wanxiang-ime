@@ -7,6 +7,8 @@ on:
     paths:
       - 'platforms/windows/**'
       - 'shared/common/**'
+      - 'shared/brand/**'
+      - 'shared/tools/test_brand_assets.py'
       - 'shared/windows/**'
       - 'shared/manifests/windows-evo-sdk.json'
       - 'shared/tools/bundle-wanxiang-scheme.py'
@@ -51,6 +53,8 @@ jobs:
           python-version: '3.12'
       - name: Verify product identity
         run: |
+          python ../../shared/tools/test_brand_assets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test/TestInputModeAssets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python test/TestWanxiangIdentity.py

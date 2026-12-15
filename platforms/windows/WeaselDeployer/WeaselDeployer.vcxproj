@@ -192,6 +192,8 @@
     <ClInclude Include="Configurator.h" />
     <ClInclude Include="SettingsCenter.h" />
     <ClInclude Include="SettingsIcons.h" />
+    <ClInclude Include="SettingsIconRaster.h" />
+    <ClInclude Include="..\resource\settings-icons\paths.generated.h" />
     <ClInclude Include="SettingsRuntimeSummary.h" />
     <ClInclude Include="ResourceImports.h" />
     <ClInclude Include="FontSettingDialog.h" />

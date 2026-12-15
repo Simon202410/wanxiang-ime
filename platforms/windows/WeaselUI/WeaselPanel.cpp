@@ -115,7 +115,7 @@ WeaselPanel::WeaselPanel(UI& ui)
                          &hInstance))
     hInstance = GetModuleHandle(nullptr);
   // Floating status tips can overlap any desktop content. Use a self-contained
-  // light-green backing with dark glyphs; leave tray/language-bar icons hollow.
+  // white backing with black glyphs; tray/language-bar use system theme variants.
   m_iconAlpha =
       (HICON)LoadImage(hInstance, MAKEINTRESOURCE(IDI_EN_STATUS), IMAGE_ICON,
                        STATUS_ICON_SIZE, STATUS_ICON_SIZE, LR_SHARED);

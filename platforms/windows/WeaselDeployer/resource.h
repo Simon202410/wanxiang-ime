@@ -38,6 +38,8 @@
 #define IDS_STR_DICT_SNAPSHOT           156
 #define IDS_STR_KCSS_DICT_SNAPSHOT      157
 #define IDS_STR_HELP                    158
+#define IDI_WANXIANG_UI_DARK            180
+#define IDI_WANXIANG_UI_LIGHT           181
 #define IDC_SCHEMA_LIST                 1000
 #define IDC_SCHEMA_DESCRIPTION          1001
 #define IDC_GET_SCHEMATA                1002
@@ -78,7 +80,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NO_MFC                     1
-#define _APS_NEXT_RESOURCE_VALUE        135
+#define _APS_NEXT_RESOURCE_VALUE        182
 #define _APS_NEXT_COMMAND_VALUE         32771
 #define _APS_NEXT_CONTROL_VALUE         1019
 #define _APS_NEXT_SYMED_VALUE           110

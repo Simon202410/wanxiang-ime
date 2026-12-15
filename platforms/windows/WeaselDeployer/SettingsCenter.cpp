@@ -9,6 +9,7 @@
 #include "UIStyleSettingsDialog.h"
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
+#include <WanxiangAppearance.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangServiceControl.h>
 #include <WanxiangSyncResult.h>
@@ -55,56 +56,7 @@ namespace fs = std::filesystem;
 using Glyph = settings_icons::Glyph;
 
 // The chrome palette is independent of the candidate-window theme preview.
-struct SettingsPalette {
-  COLORREF accent = RGB(79, 117, 87);
-  COLORREF mint = RGB(222, 233, 224);
-  COLORREF sidebar = RGB(233, 240, 234);
-  COLORREF canvas = RGB(241, 245, 241);
-  COLORREF surface = RGB(250, 252, 249);
-  COLORREF ink = RGB(38, 47, 40);
-  COLORREF muted = RGB(104, 116, 107);
-  COLORREF border = RGB(203, 216, 206);
-  COLORREF field_border = RGB(132, 160, 138);
-  COLORREF hover = RGB(232, 241, 233);
-  COLORREF pressed = RGB(207, 225, 211);
-  COLORREF on_accent = RGB(255, 255, 255);
-  COLORREF selected_text = RGB(65, 106, 74);
-  COLORREF heading = RGB(65, 106, 74);
-  COLORREF accent_hover = RGB(91, 132, 98);
-  COLORREF accent_pressed = RGB(62, 96, 70);
-  COLORREF error = RGB(169, 78, 48);
-};
-
-SettingsPalette SystemPalette(bool dark, bool high_contrast) {
-  SettingsPalette p;
-  if (high_contrast) {
-    p.canvas = p.surface = p.sidebar = GetSysColor(COLOR_WINDOW);
-    p.ink = p.heading = p.error = GetSysColor(COLOR_WINDOWTEXT);
-    p.muted = GetSysColor(COLOR_GRAYTEXT);
-    p.border = p.field_border = GetSysColor(COLOR_WINDOWTEXT);
-    p.accent = p.mint = p.accent_hover = p.accent_pressed = GetSysColor(COLOR_HIGHLIGHT);
-    p.on_accent = p.selected_text = GetSysColor(COLOR_HIGHLIGHTTEXT);
-    p.hover = p.pressed = GetSysColor(COLOR_BTNFACE);
-  } else if (dark) {
-    p.accent = RGB(148, 191, 157);
-    p.mint = RGB(48, 70, 54);
-    p.sidebar = RGB(29, 40, 33);
-    p.canvas = RGB(24, 33, 27);
-    p.surface = RGB(35, 46, 38);
-    p.ink = RGB(226, 236, 229);
-    p.muted = RGB(168, 184, 172);
-    p.border = RGB(65, 83, 70);
-    p.field_border = RGB(101, 132, 108);
-    p.hover = RGB(45, 61, 49);
-    p.pressed = RGB(57, 78, 63);
-    p.on_accent = RGB(20, 35, 24);
-    p.selected_text = p.heading = RGB(181, 215, 187);
-    p.accent_hover = RGB(170, 207, 177);
-    p.accent_pressed = RGB(125, 171, 136);
-    p.error = RGB(255, 167, 139);
-  }
-  return p;
-}
+using weasel::SettingsPalette;
 
 constexpr COLORREF kWhite = RGB(255, 255, 255);
 constexpr int kInitialWidth = 936, kInitialHeight = 680;
@@ -605,6 +557,37 @@ Glyph PageGlyph(Page page) {
   return Glyph::None;
 }
 
+// Keep the shell/application tile separate from the mark painted on the
+// settings surface. Each cache holds at most one DPI/theme-specific HICON.
+class SettingsBrandMark {
+ public:
+  ~SettingsBrandMark() { if (icon_) DestroyIcon(icon_); }
+  SettingsBrandMark() = default;
+  SettingsBrandMark(const SettingsBrandMark&) = delete;
+  SettingsBrandMark& operator=(const SettingsBrandMark&) = delete;
+
+  void Draw(HDC dc, int x, int y, int size, COLORREF backdrop) {
+    const int brightness = 299 * GetRValue(backdrop) +
+                           587 * GetGValue(backdrop) + 114 * GetBValue(backdrop);
+    const UINT resource = brightness < 128000 ? IDI_WANXIANG_UI_LIGHT : IDI_WANXIANG_UI_DARK;
+    if (!icon_ || resource_ != resource || size_ != size) {
+      auto next = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
+          MAKEINTRESOURCEW(resource), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+      if (!next) return;
+      if (icon_) DestroyIcon(icon_);
+      icon_ = next;
+      resource_ = resource;
+      size_ = size;
+    }
+    DrawIconEx(dc, x, y, icon_, size, size, 0, nullptr, DI_NORMAL);
+  }
+
+ private:
+  HICON icon_ = nullptr;
+  UINT resource_ = 0;
+  int size_ = 0;
+};
+
 class SettingsCenter {
  public:
   SettingsCenter(Configurator& configurator, bool installing, bool dictionary_page)
@@ -613,7 +596,6 @@ class SettingsCenter {
   ~SettingsCenter() {
     if (worker_.joinable())
       worker_.join();
-    if (about_icon_) DestroyIcon(about_icon_);
     if (font_) DeleteObject(font_);
     if (small_) DeleteObject(small_);
     if (title_) DeleteObject(title_);
@@ -973,11 +955,8 @@ class SettingsCenter {
     RECT rect{};
     GetClientRect(page_hwnd_, &rect);
     Fill(dc, rect, palette_.canvas);
-    if (page_ == Page::About && about_icon_) {
-      const int side = Px(80);
-      DrawIconEx(dc, Px(kMargin), Px(about_top_ - scroll_), about_icon_,
-                 side, side, 0, nullptr, DI_NORMAL);
-    }
+    if (page_ == Page::About)
+      about_brand_.Draw(dc, Px(kMargin), Px(about_top_ - scroll_), Px(80), palette_.canvas);
     auto pixels = [this](const RECT& r) {
       return RECT{Px(r.left), Px(r.top - scroll_), Px(r.right), Px(r.bottom - scroll_)};
     };
@@ -1237,12 +1216,10 @@ class SettingsCenter {
   }
 
   void ApplyAppearance() {
-    HIGHCONTRASTW contrast{sizeof(contrast)};
-    high_contrast_ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
-                     (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    high_contrast_ = weasel::ChromeHighContrast();
     const bool dark = !high_contrast_ && IsUserDarkMode() != FALSE;
     dark_palette_ = dark;
-    palette_ = SystemPalette(dark, high_contrast_);
+    palette_ = weasel::NativeSettingsPalette(dark, high_contrast_);
     HBRUSH canvas = CreateSolidBrush(palette_.canvas);
     HBRUSH surface = CreateSolidBrush(palette_.surface);
     if (canvas) {
@@ -1257,6 +1234,15 @@ class SettingsCenter {
     // 20 is DWMWA_USE_IMMERSIVE_DARK_MODE on current Windows versions.
     if (FAILED(DwmSetWindowAttribute(hwnd_, 20, &value, sizeof(value))))
       DwmSetWindowAttribute(hwnd_, 19, &value, sizeof(value));
+    // Optional per-window non-client colors (34/35/36); older systems simply
+    // keep their native title bar. Never override an accessibility theme.
+    constexpr COLORREF system_default = 0xffffffffu;
+    const COLORREF caption = high_contrast_ ? system_default : palette_.header;
+    const COLORREF caption_text = high_contrast_ ? system_default : palette_.heading;
+    const COLORREF window_border = high_contrast_ ? system_default : palette_.menu_border;
+    DwmSetWindowAttribute(hwnd_, 34, &window_border, sizeof(window_border));
+    DwmSetWindowAttribute(hwnd_, 35, &caption, sizeof(caption));
+    DwmSetWindowAttribute(hwnd_, 36, &caption_text, sizeof(caption_text));
     if (model_progress_) {
       SendMessageW(model_progress_, PBM_SETBARCOLOR, 0, palette_.accent);
       SendMessageW(model_progress_, PBM_SETBKCOLOR, 0, palette_.border);
@@ -3419,12 +3405,8 @@ class SettingsCenter {
   }
 
   void BuildAbout(int width, int& y) {
-    if (!about_icon_) {
-      about_icon_ = reinterpret_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),
-          MAKEINTRESOURCEW(IDI_DEPLOY), IMAGE_ICON, 128, 128, LR_DEFAULTCOLOR));
-    }
     about_top_ = y;
-    const int inset = about_icon_ ? 98 : 0;
+    const int inset = 98;
     Label(L"万象输入法", kMargin + inset, y + 14, width - inset, 32, true);
     Label(L"WANXIANG IME", kMargin + inset, y + 47, width - inset, 24, false, true);
     y += 96;
@@ -3598,7 +3580,7 @@ class SettingsCenter {
       const bool edit = (item.itemState & ODS_COMBOBOXEDIT) != 0;
       const bool selected = !edit && (item.itemState & ODS_SELECTED);
       const bool disabled = (item.itemState & ODS_DISABLED) != 0;
-      Fill(item.hDC, item.rcItem, selected ? palette_.mint : palette_.surface);
+      Fill(item.hDC, item.rcItem, selected ? palette_.selection : palette_.surface);
       RECT label = item.rcItem;
       label.left += Px(9);
       label.right -= Px(5);
@@ -3680,7 +3662,7 @@ class SettingsCenter {
         : navigation && info.page == page_;
     bool primary = info.kind == ButtonKind::Primary;
     COLORREF surrounding = navigation ? palette_.sidebar : ControlBackground(item.hwndItem);
-    COLORREF background = selected ? (child_nav && !high_contrast_ ? palette_.surface : palette_.mint)
+    COLORREF background = selected ? (child_nav && !high_contrast_ ? palette_.surface : palette_.selection)
                                    : primary ? palette_.accent :
         navigation ? surrounding : palette_.surface;
     if (disabled && primary) background = palette_.border;
@@ -3689,8 +3671,12 @@ class SettingsCenter {
     if (!disabled && (item.itemState & ODS_SELECTED))
       background = primary ? palette_.accent_pressed : palette_.pressed;
     Fill(dc, rect, surrounding);
-    Rounded(dc, rect, background,
-            selected || primary || navigation ? background : palette_.border, Px(9));
+    const COLORREF border = navigation
+        ? weasel::NavigationBorder(palette_, background, item.itemState,
+              static_cast<UINT>(SendMessageW(item.hwndItem, WM_QUERYUISTATE, 0, 0)),
+              selected, high_contrast_)
+        : selected || primary ? background : palette_.border;
+    Rounded(dc, rect, background, border, Px(9));
     wchar_t buffer[256] = {};
     GetWindowTextW(item.hwndItem, buffer, _countof(buffer));
     COLORREF color = disabled ? palette_.muted : primary ? palette_.on_accent : selected ? palette_.selected_text : palette_.ink;
@@ -3732,7 +3718,7 @@ class SettingsCenter {
       align = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     }
     Text(dc, rect, buffer, child_nav ? small_ : selected ? section_ : font_, color, align);
-    if ((item.itemState & ODS_FOCUS) && !disabled) {
+    if (!navigation && (item.itemState & ODS_FOCUS) && !disabled) {
       RECT focus = item.rcItem;
       InflateRect(&focus, -3, -3);
       DrawFocusRect(dc, &focus);
@@ -3862,15 +3848,21 @@ class SettingsCenter {
         Fill(dc, client, palette_.surface);
         RECT header{0, 0, client.right, Px(kHeader)};
         RECT sidebar{0, Px(kHeader), Px(kNav), client.bottom - Px(kFooter)};
-        Fill(dc, header, palette_.mint);
+        Fill(dc, header, palette_.header);
         Fill(dc, sidebar, palette_.sidebar);
+        if (!high_contrast_) {
+          // Keep the white header and subtle gray navigation visually distinct.
+          Fill(dc, {header.left, header.bottom - 1, header.right, header.bottom},
+               palette_.separator);
+          Fill(dc, {sidebar.right - 1, sidebar.top, sidebar.right, sidebar.bottom},
+               palette_.border);
+        }
         if (!wizard_ && dictionary_expanded_ && !IsRectEmpty(&dictionary_branch_)) {
           RECT branch{Px(dictionary_branch_.left), Px(dictionary_branch_.top),
                       Px(dictionary_branch_.left) + (std::max)(1, Px(1)), Px(dictionary_branch_.bottom)};
           Fill(dc, branch, palette_.field_border);
         }
-        if (auto icon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd_, GCLP_HICON)))
-          DrawIconEx(dc, Px(18), Px(12), icon, Px(32), Px(32), 0, nullptr, DI_NORMAL);
+        header_brand_.Draw(dc, Px(18), Px(12), Px(32), palette_.header);
         RECT brand{Px(62), 0, client.right - Px(150), Px(kHeader)};
         Text(dc, brand, L"万象拼音 · 设置", title_, high_contrast_ ? palette_.on_accent : palette_.heading);
         RECT right{client.right - Px(145), 0, client.right - Px(18), Px(kHeader)};
@@ -4031,7 +4023,7 @@ class SettingsCenter {
   bool sizing_ = false, runtime_saving_ = false;
   bool high_contrast_ = false, dark_palette_ = false;
   SettingsPalette palette_;
-  HICON about_icon_ = nullptr;
+  SettingsBrandMark header_brand_, about_brand_;
   int about_top_ = 0;
   HWND tooltip_ = nullptr;
   std::map<HWND, std::wstring> tips_;

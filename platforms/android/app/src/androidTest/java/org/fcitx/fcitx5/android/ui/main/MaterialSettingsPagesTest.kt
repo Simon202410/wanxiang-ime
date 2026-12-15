@@ -141,8 +141,9 @@ class MaterialSettingsPagesTest {
         var dialog: androidx.appcompat.app.AlertDialog? = null
         try {
             onMain {
-                // Rasterize the packaged foregrounds. A white source-image corner or an
-                // opaque monochrome tile would violate the adaptive icon's safe circle.
+                // The four foreground references must render the same transparent
+                // monochrome mark. Debug is identified by its app name, not a dot.
+                var reference: IntArray? = null
                 for (id in listOf(R.drawable.ic_launcher_foreground,
                     R.drawable.ic_launcher_foreground_debug,
                     R.drawable.ic_launcher_foreground_monochrome,
@@ -153,27 +154,31 @@ class MaterialSettingsPagesTest {
                             setBounds(0, 0, pixels.width, pixels.height)
                             draw(Canvas(pixels))
                         }
+                        val raster = IntArray(pixels.width * pixels.height)
+                        pixels.getPixels(raster, 0, pixels.width, 0, 0, pixels.width, pixels.height)
                         var ink = 0
-                        for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
-                            if (Color.alpha(pixels.getPixel(x, y)) == 0) continue
+                        var opaque = 0
+                        for (i in raster.indices) {
+                            val pixel = raster[i]
+                            val alpha = Color.alpha(pixel)
+                            if (alpha == 0) continue
                             ink++
-                            val dx = x + 0.5 - 216
-                            val dy = y + 0.5 - 216
+                            val dx = i % pixels.width + 0.5 - 216
+                            val dy = i / pixels.width + 0.5 - 216
                             assertTrue("Foreground escaped the 66dp safe circle: ${resourcesName(id)}",
                                 dx * dx + dy * dy <= 132 * 132)
+                            if (alpha == 255) {
+                                opaque++
+                                assertEquals("Unexpected accent color: ${resourcesName(id)}",
+                                    Color.rgb(33, 33, 33), pixel)
+                            }
                         }
                         assertTrue("Missing or opaque icon: ${resourcesName(id)}", ink in 9000..52000)
-                        if (id == R.drawable.ic_launcher_foreground_monochrome ||
-                            id == R.drawable.ic_launcher_foreground_monochrome_debug) {
-                            // Day and night intentionally have different opacity roles. Check
-                            // interior pixels so the light body cannot leak into night resources.
-                            val body = Color.alpha(pixels.getPixel(190, 248))
-                            val foot = Color.alpha(pixels.getPixel(131, 292))
-                            assertTrue("Wrong body opacity in ${if (dark) "dark" else "light"} mode",
-                                body in if (dark) 254..255 else 24..27)
-                            assertTrue("Wrong foot opacity in ${if (dark) "dark" else "light"} mode",
-                                foot in if (dark) 164..167 else 151..155)
-                        }
+                        assertTrue("Mark must have solid ink", opaque > 9000)
+                        val expected = reference
+                        if (expected == null) reference = raster
+                        else assertArrayEquals("Release/debug/themed mark diverged: ${resourcesName(id)}",
+                            expected, raster)
                     } finally { pixels.recycle() }
                 }
 

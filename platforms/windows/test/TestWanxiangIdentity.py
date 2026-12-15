@@ -2,6 +2,8 @@
 """Verify product identity and forbid active upstream registration/download paths."""
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 source_dirs = ["RimeWithWeasel", "WeaselDeployer", "WeaselIPC", "WeaselIPCServer",
@@ -123,6 +125,11 @@ assert center.index('dictionary_nav_[0] = Button(hwnd_, L"词库导入"') < cent
 assert 'SettingsDictionaryExpanded' in center and 'dictionary_branch_' in center
 assert 'ToggleDictionaryMenu()' in center
 assert 'SettingsIcons.h' in center and 'IconButton(Glyph::FileIn' in center
+# Build inputs must remain self-contained when the Windows subtree is moved.
+subprocess.run([sys.executable, str(ROOT / "tools/generate-settings-icon-paths.py"), "--check"],
+               check=True)
+icons = (ROOT / "WeaselDeployer/SettingsIcons.h").read_text(encoding="utf-8-sig")
+assert "AlphaBlend(" in icons and "IconCache" in icons and "ExtCreatePen(" not in icons
 assert 'SettingsRuntimeSummary.h' in center and 'settings_summary::InputType(*runtime)' in center
 assert 'ButtonKind::RuntimeSummary' in center and 'L"更多设置"' in center
 assert 'UpdateRuntimeSummaryButtons();' in center

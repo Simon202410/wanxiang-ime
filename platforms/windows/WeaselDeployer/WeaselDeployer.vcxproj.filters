@@ -36,6 +36,12 @@
     <ClInclude Include="SettingsIcons.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="SettingsIconRaster.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\resource\settings-icons\paths.generated.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SettingsRuntimeSummary.h">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -151,7 +151,7 @@ class MaintenanceNotice {
   int width_ = 0, height_ = 0;
   HMONITOR monitor_ = nullptr;
   MenuPalette palette_{};
-  COLORREF accent_ = RGB(79, 117, 87);
+  COLORREF accent_ = ChromeGray(55);
   HBITMAP icon_ = nullptr;
   HFONT title_font_ = nullptr, detail_font_ = nullptr;
 
@@ -295,8 +295,8 @@ class MaintenanceNotice {
   void PrepareVisuals() {
     ReleaseVisuals();
     palette_ = NativeMenuPalette(IsSystemDark());
-    accent_ = phase_ == MaintenancePhase::Failure && !palette_.high_contrast
-        ? RGB(181, 83, 62) : palette_.icon;
+    // The explicit success/failure title distinguishes terminal phases.
+    accent_ = palette_.icon;
     icon_ = CreateMenuIcon(kind_ == MaintenanceKind::Sync ? ID_WEASELTRAY_SYNC :
                            ID_WEASELTRAY_DEPLOY, Px(22), accent_);
     title_font_ = CreateFontW(-Px(14), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,

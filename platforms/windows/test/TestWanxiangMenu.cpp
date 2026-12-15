@@ -6,13 +6,81 @@
 #include <fstream>
 #include "../WeaselServer/MaintenanceNotice.h"
 #include "../WeaselDeployer/SettingsIcons.h"
+#include "TestSettingsIconRaster.h"
 #include "../WeaselDeployer/SettingsRuntimeSummary.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <cmath>
 #include <set>
 
 int main() {
+  // All owned chrome colors are neutral in both modes. Test contrast and
+  // the shared settings/menu tokens rather than a hard-coded green swatch.
+  const auto gray = [](COLORREF color) {
+    return GetRValue(color) == GetGValue(color) && GetGValue(color) == GetBValue(color);
+  };
+  const auto contrast_ratio = [](COLORREF a, COLORREF b) {
+    const auto linear = [](COLORREF c) {
+      const double value = GetRValue(c) / 255.0;
+      return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    const double x = linear(a), y = linear(b);
+    return ((std::max)(x, y) + 0.05) / ((std::min)(x, y) + 0.05);
+  };
+  for (bool dark : {false, true}) {
+    const auto p = weasel::MonochromeSettingsPalette(dark);
+    const auto menu_colors = weasel::MonochromeMenuPalette(dark);
+    for (auto color : {p.accent, p.selection, p.header, p.sidebar, p.canvas, p.surface,
+                       p.ink, p.muted, p.border, p.field_border, p.hover, p.pressed,
+                       p.on_accent, p.selected_text, p.heading, p.accent_hover,
+                       p.accent_pressed, p.error, p.menu_icon, p.menu_border, p.separator,
+                       menu_colors.background, menu_colors.text, menu_colors.muted,
+                       menu_colors.icon, menu_colors.border, menu_colors.selected,
+                       menu_colors.separator}) {
+      assert(gray(color));
+    }
+    assert(menu_colors.background == p.surface && menu_colors.selected == p.selection);
+    assert(menu_colors.border == p.menu_border && menu_colors.text == p.ink);
+    assert(contrast_ratio(p.ink, p.surface) >= 4.5);
+    assert(contrast_ratio(p.muted, p.canvas) >= 4.5);
+    assert(contrast_ratio(p.selected_text, p.selection) >= 4.5);
+    assert(contrast_ratio(p.on_accent, p.accent) >= 4.5);
+    assert(contrast_ratio(p.on_accent, p.accent_hover) >= 4.5);
+    assert(contrast_ratio(p.on_accent, p.accent_pressed) >= 4.5);
+    assert(contrast_ratio(p.heading, p.header) >= 4.5);
+    assert(contrast_ratio(p.field_border, p.surface) >= 3.0);
+    assert(contrast_ratio(menu_colors.text, menu_colors.selected) >= 4.5);
+    assert(contrast_ratio(menu_colors.icon, menu_colors.background) >= 4.5);
+    const auto summary = settings_summary::Colors("pinyin", dark, false);
+    assert(summary.background == p.selection && summary.foreground == p.selected_text);
+    assert(!menu_colors.high_contrast);
+    // Selection and pointer focus must not acquire a second outline.
+    for (bool selected : {false, true}) {
+      const auto background = selected ? p.selection : p.sidebar;
+      assert(weasel::NavigationBorder(p, background, 0, 0, selected, false) == background);
+      assert(weasel::NavigationBorder(p, background, ODS_FOCUS, UISF_HIDEFOCUS,
+                                     selected, false) == background);
+      assert(weasel::NavigationBorder(p, background, ODS_FOCUS | ODS_NOFOCUSRECT, 0,
+                                     selected, false) == background);
+      assert(weasel::NavigationBorder(p, background, ODS_FOCUS | ODS_DISABLED, 0,
+                                     selected, false) == background);
+      // Keyboard navigation retains a single solid, contrasting border.
+      assert(weasel::NavigationBorder(p, background, ODS_FOCUS, 0,
+                                     selected, false) == p.muted);
+      assert(contrast_ratio(p.muted, background) >= 3.0);
+    }
+  }
+  const auto accessible = weasel::NativeSettingsPalette(false, true);
+  assert(accessible.surface == GetSysColor(COLOR_WINDOW));
+  assert(accessible.selection == GetSysColor(COLOR_HIGHLIGHT));
+  assert(accessible.selected_text == GetSysColor(COLOR_HIGHLIGHTTEXT));
+  assert(weasel::NavigationBorder(accessible, accessible.selection, ODS_FOCUS, 0, true, true)
+         == GetSysColor(COLOR_HIGHLIGHTTEXT));
+  assert(weasel::NavigationBorder(accessible, accessible.sidebar, ODS_FOCUS, 0, false, true)
+         == GetSysColor(COLOR_WINDOWTEXT));
+  assert(weasel::MonochromeSettingsPalette(false).header == RGB(255, 255, 255));
+  assert(weasel::MonochromeMenuPalette(false).background == RGB(255, 255, 255));
   {
     struct Value { std::string value; std::wstring label; bool selected, original; };
     struct Group { std::string id; std::vector<Value> values; };
@@ -40,7 +108,8 @@ int main() {
     const auto zrm = settings_summary::Colors("zrm", false, false);
     const auto dark = settings_summary::Colors("pinyin", true, false);
     const auto contrast = settings_summary::Colors("pinyin", false, true);
-    assert(pinyin.background != zrm.background && pinyin.background != dark.background);
+    assert(pinyin.background == zrm.background && pinyin.foreground == zrm.foreground);
+    assert(pinyin.background != dark.background && pinyin.foreground != dark.foreground);
     assert(contrast.background == GetSysColor(COLOR_WINDOW));
     assert(contrast.foreground == GetSysColor(COLOR_WINDOWTEXT));
   }
@@ -247,12 +316,12 @@ int main() {
       ID_WEASELTRAY_LOGDIR, ID_WEASELTRAY_WIKI, ID_WEASELTRAY_FORUM,
       ID_WEASELTRAY_CHECKUPDATE, ID_WEASELTRAY_DEPLOY,
       ID_WEASELTRAY_RERUN_SERVICE, ID_WEASELTRAY_QUIT, ID_WEASELTRAY_HOMEPAGE};
-  const COLORREF green = RGB(79, 117, 87);
+  const COLORREF icon_ink = weasel::MonochromeMenuPalette(false).icon;
   for (int size : {16, 20, 30, 40}) {
     std::set<std::uint64_t> hashes;
     for (UINT command : commands) {
       assert(!weasel::MenuIconStrokes(command).empty());
-      HBITMAP icon = weasel::CreateMenuIcon(command, size, green);
+      HBITMAP icon = weasel::CreateMenuIcon(command, size, icon_ink);
       assert(icon);
       DIBSECTION dib{};
       assert(GetObjectW(icon, sizeof(dib), &dib) == sizeof(dib));
@@ -275,7 +344,7 @@ int main() {
       assert(hashes.insert(hash).second);
       DeleteObject(icon);
       HBITMAP mask = nullptr;
-      icon = weasel::CreateMenuIcon(command, size, green, &mask);
+      icon = weasel::CreateMenuIcon(command, size, icon_ink, &mask);
       assert(icon && mask);
       BITMAP bitmap{};
       assert(GetObjectW(mask, sizeof(bitmap), &bitmap) == sizeof(bitmap));
@@ -284,10 +353,30 @@ int main() {
       DeleteObject(icon);
     }
   }
-  // Settings glyphs must paint at every native/high-DPI size. They use
-  // no fonts or emoji, and leave the surrounding surface untouched.
+  // Real DPI masks plus native HDC blending in both theme palettes.
+  TestSettingsIconRaster();
   using settings_icons::Glyph;
-  for (int size : {16, 19, 24, 32, 40}) {
+  settings_icons::IconCache settings_cache;
+  auto light_icon = settings_cache.Get(Glyph::Folder, 19, icon_ink);
+  auto dark_icon = settings_cache.Get(Glyph::Folder, 19, weasel::MonochromeMenuPalette(true).icon);
+  assert(light_icon && dark_icon && light_icon != dark_icon);
+  assert(settings_cache.Get(Glyph::Folder, 19, icon_ink) == light_icon);
+  assert(settings_cache.Get(Glyph::Folder, 24, icon_ink) != light_icon);
+  DIBSECTION light_dib{}, dark_dib{};
+  assert(GetObjectW(light_icon, sizeof(light_dib), &light_dib) == sizeof(light_dib));
+  assert(GetObjectW(dark_icon, sizeof(dark_dib), &dark_dib) == sizeof(dark_dib));
+  const auto* light_pixels = static_cast<const std::uint32_t*>(light_dib.dsBm.bmBits);
+  const auto* dark_pixels = static_cast<const std::uint32_t*>(dark_dib.dsBm.bmBits);
+  assert(light_pixels && dark_pixels);
+  for (int i = 0; i < 19 * 19; ++i) {
+    assert((light_pixels[i] >> 24) == (dark_pixels[i] >> 24));
+    for (auto pixel : {light_pixels[i], dark_pixels[i]}) {
+      const auto a = pixel >> 24;
+      assert(((pixel >> 16) & 255) <= a && ((pixel >> 8) & 255) <= a &&
+             (pixel & 255) <= a);
+    }
+  }
+  for (int size : {14, 16, 19, 24, 32, 40, 48, 64}) {
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = size;
@@ -302,17 +391,26 @@ int main() {
     assert(dc);
     auto previous = SelectObject(dc, bitmap);
     auto* pixels = static_cast<std::uint32_t*>(bits);
-    for (int i = static_cast<int>(Glyph::Palette); i <= static_cast<int>(Glyph::External); ++i) {
-      std::fill_n(pixels, size * size, 0x00ffffffu);
-      settings_icons::Draw(dc, static_cast<Glyph>(i), 0, 0, size, green);
-      GdiFlush();
-      bool background = false, stroke = false;
-      for (int j = 0; j < size * size; ++j) {
-        const auto p = pixels[j] & 0x00ffffffu;
-        background |= p == 0x00ffffffu;
-        stroke |= p != 0x00ffffffu;
+    for (bool dark : {false, true}) {
+      const auto shade = GetRValue(weasel::MonochromeSettingsPalette(dark).surface);
+      const std::uint32_t bg = static_cast<std::uint32_t>(shade) * 0x010101u;
+      const COLORREF color = dark ? weasel::MonochromeMenuPalette(true).icon : icon_ink;
+      const std::uint32_t fg = (GetRValue(color) << 16) | (GetGValue(color) << 8) |
+                              GetBValue(color);
+      for (int i = static_cast<int>(Glyph::Palette); i <= static_cast<int>(Glyph::External); ++i) {
+        std::fill_n(pixels, size * size, bg);
+        settings_cache.Draw(dc, static_cast<Glyph>(i), 0, 0, size, color);
+        GdiFlush();
+        bool background = false, stroke = false, antialias = false;
+        for (int j = 0; j < size * size; ++j) {
+          const auto p = pixels[j] & 0x00ffffffu;
+          background |= p == bg;
+          stroke |= p != bg;
+          antialias |= p != bg && p != fg;
+        }
+        assert(background && stroke && antialias);
+        assert((pixels[0] & 0x00ffffffu) == bg);
       }
-      assert(background && stroke);
     }
     SelectObject(dc, previous);
     DeleteDC(dc);
@@ -349,23 +447,25 @@ int main() {
     HDC dc = CreateCompatibleDC(nullptr);
     assert(dc);
     auto old = SelectObject(dc, bitmap);
-    const COLORREF background = RGB(250, 252, 249);
-    weasel::PaintMenuFrame(dc, width, height, diameter, 1, background, green);
+    const auto menu_colors = weasel::MonochromeMenuPalette(false);
+    const COLORREF background = menu_colors.background;
+    const COLORREF edge = menu_colors.border;
+    weasel::PaintMenuFrame(dc, width, height, diameter, 1, background, edge);
     GdiFlush();
-    assert(GetPixel(dc, width / 2, 0) == green);
+    assert(GetPixel(dc, width / 2, 0) == edge);
     assert(GetPixel(dc, width / 2, 1) == background);
-    assert(GetPixel(dc, 0, height / 2) == green);
+    assert(GetPixel(dc, 0, height / 2) == edge);
     assert(GetPixel(dc, 1, height / 2) == background);
-    assert(GetPixel(dc, width - 1, height / 2) == green);
+    assert(GetPixel(dc, width - 1, height / 2) == edge);
     assert(GetPixel(dc, width - 2, height / 2) == background);
-    assert(GetPixel(dc, width / 2, height - 1) == green);
+    assert(GetPixel(dc, width / 2, height - 1) == edge);
     assert(GetPixel(dc, width / 2, height - 2) == background);
     SelectObject(dc, old);
     DeleteDC(dc);
     DeleteObject(bitmap);
   }
-  assert(!weasel::CreateMenuIcon(99999, 20, green));
-  assert(!weasel::CreateMenuIcon(ID_WEASELTRAY_SETTINGS, 0, green));
+  assert(!weasel::CreateMenuIcon(99999, 20, icon_ink));
+  assert(!weasel::CreateMenuIcon(ID_WEASELTRAY_SETTINGS, 0, icon_ink));
   assert(weasel::MenuMnemonic(L"Settings (&S)") == L's');
   assert(weasel::MenuMnemonic(L"A && B (&J)") == L'j');
   assert(weasel::MenuMnemonic(L"No shortcut") == 0);
