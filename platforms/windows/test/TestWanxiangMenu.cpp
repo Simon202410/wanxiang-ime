@@ -2,6 +2,7 @@
 #include <WanxiangRefresh.h>
 #include <WanxiangMaintenance.h>
 #include <WanxiangSyncIdentity.h>
+#include <WanxiangUserDictionaries.h>
 #include <fstream>
 #include "../WeaselServer/MaintenanceNotice.h"
 #include "../WeaselDeployer/SettingsIcons.h"
@@ -50,6 +51,32 @@ int main() {
     assert(RenameSyncDeviceDirectory(next, old) == SyncDirectoryRename::Moved);
     { std::ifstream file(conflict / L"snapshot.txt"); std::getline(file, contents); }
     assert(contents == "other device");
+
+    // Discovery is a directory-name operation, independent of LevelDB
+    // locks, metadata, enabled schemas and synchronization snapshots.
+    const auto user_dir = root / L"userdata";
+    assert(fs::create_directory(user_dir));
+    assert(weasel::DiscoverLocalUserDictionaries(user_dir)->empty());
+    assert(weasel::DiscoverLocalUserDictionaries(root / L"missing")->empty());
+    const auto first_db = user_dir / L"active.userdb";
+    const auto second_db = user_dir / L"\u8bcd\u5e93.userdb";
+    assert(fs::create_directory(first_db));
+    assert(fs::create_directory(second_db));
+    assert(fs::create_directory(user_dir / L".userdb_sync_staging.userdb"));
+    assert(fs::create_directory(user_dir / L"other.userdb.tsv"));
+    assert(fs::create_directory(user_dir / L"nested"));
+    assert(fs::create_directory(user_dir / L"nested" / L"ignored.userdb"));
+    { std::ofstream file(user_dir / L"ordinary.userdb"); file << "not a database directory"; }
+    HANDLE lock = CreateFileW((first_db / L"LOCK").c_str(), GENERIC_READ | GENERIC_WRITE,
+                              0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    assert(lock != INVALID_HANDLE_VALUE);
+    const std::vector<std::wstring> expected{L"active", L"\u8bcd\u5e93"};
+    const auto discovered = weasel::DiscoverLocalUserDictionaries(user_dir);
+    assert(discovered && *discovered == expected);
+    CloseHandle(lock);
+    fs::remove_all(first_db);
+    const auto remaining = weasel::DiscoverLocalUserDictionaries(user_dir);
+    assert(remaining && remaining->size() == 1 && remaining->front() == L"\u8bcd\u5e93");
     fs::remove_all(root);
   }
   // The operation gate refuses a second owner immediately, without

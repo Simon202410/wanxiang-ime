@@ -161,6 +161,10 @@ assert 'RenameSyncId(' in configurator and 'RenameSyncDeviceDirectory(source, de
 assert 'config_set_string(&config, "installation_id"' in configurator
 assert 'ReadInstallationString("installation_id")' in configurator
 assert 'L"修改同步 ID"' in center
+discovery = center.split("bool LoadDictionaries()", 1)[1].split("void BuildUserWords(", 1)[0]
+assert "DiscoverLocalUserDictionaries(WeaselUserDataPath())" in discovery
+assert "user_dict_iterator_init" not in discovery and "WithMaintenance(" not in discovery
+assert "kUserDictionaryRefreshTimer" in center and "RefreshUserDictionaryList()" in center
 assert "frontend-maintenance.log" in registry
 assert 'L"WanxiangServer.exe", L"/start"' in configurator
 assert configurator.index("rime_gate.Release()") < configurator.index("client.EndMaintenance()") < configurator.index("lifecycle.Finish(")

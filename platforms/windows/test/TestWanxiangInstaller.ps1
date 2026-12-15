@@ -67,6 +67,22 @@ public static class WanxiangPathCheck {
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern IntPtr WriteControlText(IntPtr window, uint message, UIntPtr wParam,
         string value, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
+    private static extern IntPtr QueryControl(IntPtr window, uint message, UIntPtr wParam,
+        IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+    public static bool ComboContains(IntPtr combo, string text) {
+        UIntPtr count;
+        if (combo == IntPtr.Zero ||
+            QueryControl(combo, 0x0146, UIntPtr.Zero, IntPtr.Zero, 0x0002, 100, out count) == IntPtr.Zero ||
+            count.ToUInt64() > 10000) return false;
+        for (uint i = 0; i < count.ToUInt64(); ++i) {
+            var buffer = new StringBuilder(256);
+            UIntPtr result;
+            if (ReadControlText(combo, 0x0148, (UIntPtr)i, buffer, 0x0002, 100, out result) != IntPtr.Zero &&
+                buffer.ToString() == text) return true;
+        }
+        return false;
+    }
     public static bool SetControlText(IntPtr window, string text) {
         UIntPtr result;
         return WriteControlText(window, 0x000C, UIntPtr.Zero, text,
@@ -278,6 +294,42 @@ function Check-SyncIdRename($settings, [IntPtr]$window) {
         Remove-Item -LiteralPath (Join-Path $from $marker),(Join-Path $to $marker) -Force -ErrorAction SilentlyContinue
     }
 }
+function Wait-UserDictionaryItem($settings, [IntPtr]$window, [string]$name, [bool]$present) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        if ($settings.HasExited) { throw 'Settings exited during UserDB discovery' }
+        $combo = [WanxiangPathCheck]::FindControl($window, 'ComboBox', $null)
+        if ([WanxiangPathCheck]::ComboContains($combo, $name) -eq $present) { return }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Local UserDB discovery did not update: $name (expected present=$present)"
+}
+function Check-LiveUserDictionaryDiscovery($settings, [IntPtr]$window) {
+    $user = Join-Path $env:APPDATA 'wanxiang-ime'
+    $service = Wait-ServiceReady
+    foreach ($db in @(Get-ChildItem -LiteralPath $user -Directory -Filter '*.userdb' |
+            Where-Object { $_.Name -cmatch '^[^.].*\.userdb$' -and
+                -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+        Wait-UserDictionaryItem $settings $window ($db.Name.Substring(0, $db.Name.Length - 7)) $true
+    }
+    # A newly discovered directory must appear while this page stays open.
+    # Its exclusive file handle proves the UI does not read DB contents.
+    $name = 'ci-discovery-' + [guid]::NewGuid().ToString('N')
+    $directory = Join-Path $user ($name + '.userdb')
+    New-Item -ItemType Directory -Path $directory | Out-Null
+    $lock = $null
+    try {
+        $lock = [IO.File]::Open((Join-Path $directory 'LOCK'), [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        Wait-UserDictionaryItem $settings $window $name $true
+        if ((Wait-ServiceReady) -ne $service) { throw 'Discovery restarted the input service' }
+    } finally {
+        if ($lock) { $lock.Dispose() }
+        Remove-Item -LiteralPath $directory -Recurse -Force
+    }
+    Wait-UserDictionaryItem $settings $window $name $false
+    Write-Host 'Verified live local UserDB discovery without synchronization or engine restart.'
+}
 function Check-ResourceManagement {
     $exe = Join-Path $root 'WanxiangDeployer.exe'
     $settings = Start-Process -FilePath $exe -PassThru
@@ -300,6 +352,7 @@ function Check-ResourceManagement {
         [void](Wait-GuideControl $settings $window 'Button' '打开同步目录')
         [void](Wait-GuideControl $settings $window 'Static' '同步 ID')
         [void](Wait-GuideControl $settings $window 'Button' '修改同步 ID')
+        Check-LiveUserDictionaryDiscovery $settings $window
         Check-SyncIdRename $settings $window
         if ([WanxiangPathCheck]::FindControl($window, 'Button', '打开用户文件夹') -ne [IntPtr]::Zero) {
             throw 'Duplicate user folder action remains in user dictionary management'

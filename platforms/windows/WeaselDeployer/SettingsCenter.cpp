@@ -10,6 +10,7 @@
 #include <WanxiangRefresh.h>
 #include <WanxiangSyncResult.h>
 #include <WanxiangSyncIdentity.h>
+#include <WanxiangUserDictionaries.h>
 #include <msctf.h>
 #include <shlobj.h>
 #include <WeaselUtility.h>
@@ -109,6 +110,7 @@ constexpr UINT kJobDone = WM_APP + 51;
 constexpr UINT kDeployStage = WM_APP + 52;
 constexpr UINT kModelProgress = WM_APP + 55;
 constexpr UINT kModelPhaseChanged = WM_APP + 56;
+constexpr UINT_PTR kUserDictionaryRefreshTimer = 7;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
 enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
@@ -1311,6 +1313,9 @@ class SettingsCenter {
   }
 
   void ClearPage() {
+    KillTimer(hwnd_, kUserDictionaryRefreshTimer);
+    dictionary_combo_ = nullptr;
+    dictionary_buttons_.clear();
     for (const auto& child : children_) {
       RemoveTip(child.window);
       actions_.erase(child.window);
@@ -2389,6 +2394,7 @@ class SettingsCenter {
         (view == DictionaryView::UserWords ||
          (view == DictionaryView::Resources && resource_loaded_))) {
       SetDictionaryExpanded(true);
+      if (view == DictionaryView::UserWords) RefreshUserDictionaryList();
       UpdateChrome();
       return;
     }
@@ -2690,17 +2696,55 @@ class SettingsCenter {
     }
   }
 
-  void LoadDictionaries() {
-    dictionaries_.clear();
-    auto* api = Levers();
-    RimeUserDictIterator iterator = {};
-    if (api && api->user_dict_iterator_init(&iterator)) {
-      while (const char* name = api->next_user_dict(&iterator))
-        dictionaries_.push_back(u8tow(name));
-      api->user_dict_iterator_destroy(&iterator);
+  bool LoadDictionaries() {
+    // Discover local database directories without opening LevelDB handles.
+    // The input service can own every active UserDB exclusively; opening
+    // them from the settings process is neither necessary nor reliable.
+    auto names = weasel::DiscoverLocalUserDictionaries(WeaselUserDataPath());
+    const bool was_failed = dictionary_scan_failed_;
+    dictionary_scan_failed_ = !names.has_value();
+    if (!names) {
+      if (!was_failed)
+        RecordMaintenanceEvent("Cannot enumerate local UserDB directories.");
+      return !was_failed;
     }
+    const bool changed = was_failed || dictionaries_ != *names;
+    dictionaries_ = std::move(*names);
     if (std::find(dictionaries_.begin(), dictionaries_.end(), dictionary_) == dictionaries_.end())
       dictionary_ = dictionaries_.empty() ? L"" : dictionaries_.front();
+    return changed;
+  }
+
+  std::vector<std::wstring> DictionaryOptions() const {
+    if (dictionaries_.empty()) {
+      return {dictionary_scan_failed_ ? L"无法读取用户词库目录" : L"暂无用户词典"};
+    }
+    return dictionaries_;
+  }
+
+  void RefreshUserDictionaryList() {
+    if (busy_ || page_ != Page::Dictionaries ||
+        dictionary_view_ != DictionaryView::UserWords || !dictionary_combo_ ||
+        weasel::MaintenanceOperationActive() ||
+        SendMessageW(dictionary_combo_, CB_GETDROPPEDSTATE, 0, 0))
+      return;
+    if (!LoadDictionaries()) return;
+    // Update only the dictionary selector and its actions. Do not rebuild
+    // the page or discard a sync-ID edit while a new database appears.
+    SendMessageW(dictionary_combo_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(dictionary_combo_, CB_RESETCONTENT, 0, 0);
+    for (const auto& name : DictionaryOptions())
+      SendMessageW(dictionary_combo_, CB_ADDSTRING, 0,
+                   reinterpret_cast<LPARAM>(name.c_str()));
+    const auto selected = std::find(dictionaries_.begin(), dictionaries_.end(), dictionary_);
+    SendMessageW(dictionary_combo_, CB_SETCURSEL,
+                 dictionaries_.empty() ? 0 :
+                     static_cast<WPARAM>(selected - dictionaries_.begin()), 0);
+    const bool available = !dictionary_scan_failed_ && !dictionary_.empty();
+    EnableWindow(dictionary_combo_, available);
+    SendMessageW(dictionary_combo_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(dictionary_combo_, nullptr, TRUE);
+    for (HWND button : dictionary_buttons_) EnableWindow(button, available);
   }
 
   void BuildUserWords(int width, int& y) {
@@ -2744,19 +2788,15 @@ class SettingsCenter {
     y += 7;
     Rule(left, y, inner);
     y += 15;
-    if (dictionaries_.empty()) {
-      Label(L"暂无用户词典。可以先恢复已有的词典快照。", left, y, inner, 38, false, true);
-      y += 46;
-    } else {
-      int selected = static_cast<int>(std::find(dictionaries_.begin(),
-          dictionaries_.end(), dictionary_) - dictionaries_.begin());
-      Combo(dictionaries_, selected, left, y, (std::min)(inner, 390),
-            true, [this](int i) {
-              if (i >= 0 && static_cast<size_t>(i) < dictionaries_.size())
-                dictionary_ = dictionaries_[i];
-            });
-      y += 48;
-    }
+    const int selected = static_cast<int>(std::find(dictionaries_.begin(),
+        dictionaries_.end(), dictionary_) - dictionaries_.begin());
+    const bool available = !dictionary_scan_failed_ && !dictionaries_.empty();
+    dictionary_combo_ = Combo(DictionaryOptions(), selected, left, y,
+        (std::min)(inner, 390), available, [this](int i) {
+          if (i >= 0 && static_cast<size_t>(i) < dictionaries_.size())
+            dictionary_ = dictionaries_[i];
+        });
+    y += 48;
     Rule(left, y, inner);
     y += 15;
     struct Operation { const wchar_t* label; const wchar_t* command; Glyph icon; };
@@ -2771,8 +2811,13 @@ class SettingsCenter {
           left + static_cast<int>(i % columns) * (button_width + 10),
           y + static_cast<int>(i / columns) * 44, button_width, 34,
           [this, command = std::wstring(op.command)] { DictOperation(command); });
-      EnableWindow(button, !dictionary_.empty() || std::wstring(op.command) == L"restore");
+      if (std::wstring(op.command) != L"restore")
+        dictionary_buttons_.push_back(button);
+      EnableWindow(button, std::wstring(op.command) == L"restore" || available);
     }
+    // Only this page observes the user directory. Refresh its names, not DB
+    // contents, at a modest cadence while the page is visible.
+    SetTimer(hwnd_, kUserDictionaryRefreshTimer, 2000, nullptr);
     y += static_cast<int>((operations.size() + columns - 1) / columns) * 44 + 4;
     in_card_ = false;
     cards_.push_back({kMargin, top, kMargin + width, y});
@@ -3633,6 +3678,12 @@ class SettingsCenter {
         ScrollTo(position);
         return 0;
       }
+      case WM_TIMER:
+        if (w == kUserDictionaryRefreshTimer) {
+          if (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) RefreshUserDictionaryList();
+          return 0;
+        }
+        break;
       case kDeployStage:
         stage_ = static_cast<DeploymentStage>(w);
         if (stage_label_) SetWindowTextW(stage_label_, StageLabel(stage_));
@@ -3677,6 +3728,7 @@ class SettingsCenter {
         DestroyWindow(hwnd_);
         return 0;
       case WM_DESTROY:
+        KillTimer(hwnd_, kUserDictionaryRefreshTimer);
         if (tooltip_) DestroyWindow(tooltip_);
         tooltip_ = nullptr;
         tips_.clear();
@@ -3746,6 +3798,9 @@ class SettingsCenter {
   std::optional<ResourceRequest> attach_target_;
   std::vector<std::wstring> dictionaries_;
   std::wstring dictionary_;
+  bool dictionary_scan_failed_ = false;
+  HWND dictionary_combo_ = nullptr;
+  std::vector<HWND> dictionary_buttons_;
   std::thread worker_;
   std::function<void(bool)> completion_;
 };
