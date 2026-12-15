@@ -64,6 +64,8 @@ struct RequestHandler {
   virtual ~RequestHandler() {}
   virtual void Initialize() {}
   virtual void Finalize() {}
+  virtual void PrewarmIdleResources(std::atomic<bool>& cancelled) {}
+  virtual void ReleaseIdleResources() {}
   virtual DWORD FindSession(DWORD session_id) { return 0; }
   virtual DWORD AddSession(LPWSTR buffer, EatLine eat = 0) { return 0; }
   virtual DWORD RemoveSession(DWORD session_id) { return 0; }
@@ -86,7 +88,7 @@ struct RequestHandler {
   virtual void FocusIn(DWORD param, DWORD session_id) {}
   virtual void FocusOut(DWORD param, DWORD session_id) {}
   virtual void UpdateInputPosition(RECT const& rc, DWORD session_id) {}
-  virtual void StartMaintenance() {}
+  virtual bool StartMaintenance() { return false; }
   virtual bool EndMaintenance() { return false; }
   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
   virtual bool SelectRuntimeSetting(const std::string&, const std::string&,

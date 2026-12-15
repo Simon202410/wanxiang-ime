@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,7 @@ struct Request {
 const char* Suffix(Kind kind);
 const char* KindName(Kind kind);
 Catalog ReadCatalog();
+void PrepareInactiveDeclarations(const std::set<std::string>& deployed);
 int RefreshDeclarations(Configurator& configurator, std::string& error);
 int Apply(Configurator& configurator, const Request& request, std::string& error);
 // Caller must hold maintenance. Replays the durable rollback journal, if any.

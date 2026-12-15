@@ -323,7 +323,7 @@ function Check-LiveUserDictionaryDiscovery($settings, [IntPtr]$window) {
     }
     # A newly discovered directory must appear while this page stays open.
     # Its exclusive file handle proves the UI does not read DB contents.
-    $name = 'ci-discovery-' + [guid]::NewGuid().ToString('N')
+    $name = '词典-ci-' + [guid]::NewGuid().ToString('N')
     $directory = Join-Path $user ($name + '.userdb')
     New-Item -ItemType Directory -Path $directory | Out-Null
     $lock = $null
@@ -331,6 +331,11 @@ function Check-LiveUserDictionaryDiscovery($settings, [IntPtr]$window) {
         $lock = [IO.File]::Open((Join-Path $directory 'LOCK'), [IO.FileMode]::CreateNew,
             [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         Wait-UserDictionaryItem $settings $window $name $true
+        $listing = Join-Path $env:RUNNER_TEMP 'wanxiang-dictionaries.log'
+        $cli = Start-Process -FilePath (Join-Path $root 'WanxiangDeployer.exe') -ArgumentList '/dict list' -RedirectStandardOutput $listing -PassThru -Wait
+        if ($cli.ExitCode -ne 0 -or [IO.File]::ReadAllLines($listing) -cnotcontains $name) {
+            throw 'CLI could not list the locked database while settings was open'
+        }
         if ((Wait-ServiceReady) -ne $service) { throw 'Discovery restarted the input service' }
     } finally {
         if ($lock) { $lock.Dispose() }
@@ -338,6 +343,113 @@ function Check-LiveUserDictionaryDiscovery($settings, [IntPtr]$window) {
     }
     Wait-UserDictionaryItem $settings $window $name $false
     Write-Host 'Verified live local UserDB discovery without synchronization or engine restart.'
+}
+function Check-UserDictionarySnapshots {
+    $exe = Join-Path $root 'WanxiangDeployer.exe'
+    $owner = Wait-ServiceReady
+    $user = Split-Path $build -Parent
+    $lastBuild = [regex]::Match((Get-Content -LiteralPath (Join-Path $user 'user.yaml') -Raw),
+        '(?m)^[ \t]*last_build_time:[^\r\n]+').Value
+    if (-not $lastBuild) { throw 'Missing native workspace build timestamp' }
+    # Make the user directory newer than the last deployment. Sync must
+    # resume the service without running the implicit modification check.
+    Start-Sleep -Milliseconds 1200
+    [IO.Directory]::SetLastWriteTimeUtc($user, [DateTime]::UtcNow)
+    Run-Silent $exe '/sync'
+    $device = Read-TestSyncId (Join-Path $user 'installation.yaml')
+    $folder = Join-Path (Join-Path $user 'sync') $device
+    # Use a real, schema-referenced DB chosen by the pinned engine.
+    $snapshot = Get-ChildItem -LiteralPath $folder -File -Filter '*.userdb.tsv' | Select-Object -First 1
+    if (-not $snapshot) { throw 'Sync produced no EVO UserDB snapshot after a live input session' }
+    $name = $snapshot.Name.Substring(0, $snapshot.Name.Length - '.userdb.tsv'.Length)
+    $scratch = Join-Path $env:RUNNER_TEMP ('用户词典 ' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $scratch | Out-Null
+    try {
+        $output = Join-Path $scratch 'backup.log'
+        $backup = Start-Process -FilePath $exe -ArgumentList ('/dict backup "' + $name + '"') -RedirectStandardOutput $output -PassThru -Wait
+        if ($backup.ExitCode -ne 0 -or [IO.File]::ReadAllText($output).Trim() -ne $snapshot.FullName) {
+            throw 'Backup failed or reported the wrong TSV path'
+        }
+        $file = Join-Path $scratch $snapshot.Name
+        Run-Silent $exe ('/dict export "' + $name + '" "' + $file + '"')
+        if (-not (Select-String -LiteralPath $file -Pattern '^#@/record_count\t[0-9]+$' -Quiet)) {
+            throw 'Export did not contain an EVO snapshot header'
+        }
+        Run-Silent $exe ('/dict import "' + $name + '" "' + $file + '"')
+        Run-Silent $exe ('/dict restore "' + $snapshot.FullName + '"')
+        if ((Wait-ServiceReady) -ne $owner) { throw 'UserDB operation replaced the service process' }
+        # An export failure must leave the previous snapshot intact.
+        $hash = (Get-FileHash -LiteralPath $file).Hash
+        $locked = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        try {
+            $failed = Start-Process -FilePath $exe -ArgumentList ('/dict export "' + $name + '" "' + $file + '"') -PassThru -Wait
+            if ($failed.ExitCode -eq 0) { throw 'Export unexpectedly replaced a locked snapshot' }
+        } finally { $locked.Dispose() }
+        if ((Get-FileHash -LiteralPath $file).Hash -ne $hash -or (Wait-ServiceReady) -ne $owner) {
+            throw 'Failed export damaged the old snapshot or stranded input'
+        }
+        # Same filename, invalid contents. Exercise recovery after native failure.
+        [IO.File]::WriteAllText($file, 'invalid snapshot')
+        $failed = Start-Process -FilePath $exe -ArgumentList ('/dict import "' + $name + '" "' + $file + '"') -PassThru -Wait
+        if ($failed.ExitCode -eq 0 -or (Wait-ServiceReady) -ne $owner) {
+            throw 'Invalid import succeeded or input service was not restored'
+        }
+        $afterBuild = [regex]::Match((Get-Content -LiteralPath (Join-Path $user 'user.yaml') -Raw),
+            '(?m)^[ \t]*last_build_time:[^\r\n]+').Value
+        if ($afterBuild -ne $lastBuild) { throw 'UserDB maintenance unexpectedly redeployed the workspace' }
+        Write-Host 'Verified EVO UserDB sync, backup, export, import, restore and failure recovery without redeployment.'
+    } finally {
+        Remove-Item -LiteralPath $scratch -Recurse -Force
+    }
+}
+# A full deployment invalidates its old success stamp BEFORE compilation.
+# Absence is therefore normal while the engine is stopped or rebuilding.
+# Wait for a new stamp AND the release of the operation gate (which covers
+# native service resumption), rather than mistaking a transient absence for
+# a test failure or successful compilation for completed activation.
+function Test-DeploymentCompleteAfter([string]$stamp, [DateTime]$before) {
+    try {
+        $current = Get-Item -LiteralPath $stamp -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return $false
+    }
+    if ($current.LastWriteTimeUtc -le $before) { return $false }
+    $active = $null
+    if ([Threading.Mutex]::TryOpenExisting('WanxiangMaintenanceOperationMutex', [ref]$active)) {
+        $active.Dispose()
+        return $false
+    }
+    return $true
+}
+function Check-DeploymentCompletionPolling {
+    $fixture = Join-Path $env:RUNNER_TEMP ("wanxiang-stamp-" + [guid]::NewGuid().ToString("N"))
+    $before = [DateTime]::UtcNow.AddSeconds(-10)
+    try {
+        if (Test-DeploymentCompleteAfter $fixture $before) {
+            throw 'Missing deployment stamp was treated as completion'
+        }
+        Set-Content -LiteralPath $fixture -Value 'CI fixture'
+        [IO.File]::SetLastWriteTimeUtc($fixture, $before)
+        if (Test-DeploymentCompleteAfter $fixture $before) {
+            throw 'Old deployment stamp was treated as completion'
+        }
+        [IO.File]::SetLastWriteTimeUtc($fixture, $before.AddSeconds(1))
+        $gate = [Threading.Mutex]::new($true, 'WanxiangMaintenanceOperationMutex')
+        try {
+            if (Test-DeploymentCompleteAfter $fixture $before) {
+                throw 'Fresh stamp was treated as completion before service resumption'
+            }
+        } finally {
+            $gate.ReleaseMutex()
+            $gate.Dispose()
+        }
+        if (-not (Test-DeploymentCompleteAfter $fixture $before)) {
+            throw 'Fresh deployment stamp was not recognized after maintenance'
+        }
+        Write-Host 'Verified deployment polling: missing, old, in-progress and complete stamps.'
+    } finally {
+        Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
+    }
 }
 function Check-ResourceManagement {
     $exe = Join-Path $root 'WanxiangDeployer.exe'
@@ -419,11 +531,16 @@ function Check-ResourceManagement {
             if ($settings.HasExited -or -not [WanxiangPathCheck]::IsIconic($window)) {
                 throw 'Tray deployment restored or closed the settings window'
             }
-            $complete = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -gt $before
-            if ($complete -and [WanxiangPathCheck]::FindControl($window, 'Button', '数据管理') -ne [IntPtr]::Zero) { break }
+            $complete = (Test-DeploymentCompleteAfter $stamp $before) -and
+                ([WanxiangPathCheck]::FindControl($window, 'Button', '数据管理') -ne [IntPtr]::Zero)
+            if ($complete) { break }
             Start-Sleep -Milliseconds 100
         } while ([DateTime]::UtcNow -lt $deadline)
-        if (-not $complete) { throw 'Background deployment did not finish' }
+        if (-not $complete) { throw 'Background deployment did not finish or settings did not recover' }
+        [void](Wait-ServiceReady)
+        if ($settings.HasExited -or -not [WanxiangPathCheck]::IsIconic($window)) {
+            throw 'Tray deployment restored or closed the settings window after activation'
+        }
         [void][WanxiangPathCheck]::ShowWindowAsync($window, 9)
         [void](Wait-GuideControl $settings $window 'Static' '数据管理')
         [void](Wait-GuideControl $settings $window 'Button' '强制刷新输入法')
@@ -873,17 +990,18 @@ function Check-ServiceRestartAndMenuDeploy {
         } finally { $pipe.Dispose() }
         $deadline = [DateTime]::UtcNow.AddSeconds(300)
         do {
-            $active = $null
-            $held = [Threading.Mutex]::TryOpenExisting('WanxiangMaintenanceOperationMutex', [ref]$active)
-            if ($held) { $active.Dispose() }
             if ([WanxiangPathCheck]::FindSettingsWindow() -ne [IntPtr]::Zero) {
                 throw 'TSF deployment unexpectedly opened settings'
             }
-            if (-not $held -and (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -gt $before) { break }
+            $complete = Test-DeploymentCompleteAfter $stamp $before
+            if ($complete) { break }
             Start-Sleep -Milliseconds 100
         } while ([DateTime]::UtcNow -lt $deadline)
-        if ($held -or (Get-Item -LiteralPath $stamp).LastWriteTimeUtc -le $before) {
+        if (-not $complete) {
             throw 'TSF menu command did not complete deployment'
+        }
+        if ((Wait-ServiceReady) -ne $current) {
+            throw 'TSF menu deployment unexpectedly restarted the input service'
         }
         Write-Host 'Verified native service restart and real IPC menu deployment.'
     } finally {
@@ -902,6 +1020,7 @@ function Run-Silent([string]$exe, [string]$arguments = '/S') {
     Write-Host "Completed: $exe $arguments"
 }
 try {
+    Check-DeploymentCompletionPolling
     $blocked = Join-Path $env:RUNNER_TEMP 'Wanxiang unsafe destination'
     New-Item -ItemType Directory -Force -Path $blocked | Out-Null
     $sentinel = Join-Path $blocked 'other-product.txt'
@@ -941,6 +1060,7 @@ try {
         }
     }
     Check-LiveCandidatePageSize
+    Check-UserDictionarySnapshots
     Check-ServiceRestartAndMenuDeploy
     Check-GuiSubsystemAndHeadlessDeployment
     Check-ResourceManagement

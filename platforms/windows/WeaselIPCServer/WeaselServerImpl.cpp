@@ -2,6 +2,7 @@
 #include "WeaselServerImpl.h"
 #include <RuntimeSettingsWire.h>
 #include <mutex>
+#include <chrono>
 #include <Windows.h>
 #include <resource.h>
 #include <WeaselUtility.h>
@@ -29,6 +30,10 @@ using namespace weasel;
 
 extern CAppModule _Module;
 
+static std::mutex g_api_mutex;
+static constexpr UINT_PTR kRefreshColorTimer = 71;
+static constexpr UINT_PTR kPrewarmExpiryTimer = 72;
+
 ServerImpl::ServerImpl()
     : m_pRequestHandler(NULL),
       m_darkMode(IsUserDarkMode()),
@@ -41,6 +46,7 @@ ServerImpl::~ServerImpl() {
 }
 
 void ServerImpl::_Finailize() {
+  StopPrewarm(true);
   if (pipeThread != nullptr) {
     pipeThread->interrupt();
     pipeThread = nullptr;
@@ -60,14 +66,40 @@ LRESULT ServerImpl::OnColorChange(UINT uMsg,
                                   BOOL& bHandled) {
   const BOOL dark = IsUserDarkMode();
   if (dark != m_darkMode) {
+    // Theme broadcasts arrive on the UI thread, while maintenance/finalize
+    // runs on the pipe worker. Never read Rime concurrently or block the UI
+    // thread waiting for a worker that may be sending it window messages.
+    std::unique_lock lock(g_api_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) {
+      ::SetTimer(m_hWnd, kRefreshColorTimer, 100, nullptr);
+      return 0;
+    }
     m_darkMode = dark;
     if (m_pRequestHandler)
       m_pRequestHandler->UpdateColorTheme(m_darkMode);
   }
+  ::KillTimer(m_hWnd, kRefreshColorTimer);
   // SystemUsesLightTheme can change independently of AppsUseLightTheme.
   // Queue the tray refresh, rather than contacting the shell during broadcast.
   PostMessage(WM_WEASEL_SERVICE_NOTIFY, 1, 0);
   return 0;
+}
+
+LRESULT ServerImpl::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam,
+                           BOOL& bHandled) {
+  if (wParam == kPrewarmExpiryTimer) {
+    std::unique_lock lock(g_api_mutex, std::try_to_lock);
+    if (lock.owns_lock()) {
+      ::KillTimer(m_hWnd, kPrewarmExpiryTimer);
+      if (m_pRequestHandler) m_pRequestHandler->ReleaseIdleResources();
+    }
+    return 0;
+  }
+  if (wParam != kRefreshColorTimer) {
+    bHandled = FALSE;
+    return 0;
+  }
+  return OnColorChange(uMsg, wParam, lParam, bHandled);
 }
 
 LRESULT ServerImpl::OnCreate(UINT uMsg,
@@ -106,6 +138,8 @@ LRESULT ServerImpl::OnEndSystemSession(UINT uMsg,
                                        WPARAM wParam,
                                        LPARAM lParam,
                                        BOOL& bHandled) {
+  if (!wParam) return 0;
+  StopPrewarm(true);
   if (m_pRequestHandler) {
     m_pRequestHandler->Finalize();
     m_pRequestHandler = nullptr;
@@ -185,7 +219,53 @@ int ServerImpl::Stop() {
   return thread && PostThreadMessageW(thread, WM_QUIT, 0, 0) ? 0 : 1;
 }
 
-static std::mutex g_api_mutex;
+void ServerImpl::StopPrewarm(bool shutdown) {
+  std::lock_guard guard(m_prewarm_control);
+  m_prewarm_shutdown |= shutdown;
+  if (m_hWnd) ::KillTimer(m_hWnd, kPrewarmExpiryTimer);
+  m_prewarm_cancel.store(true, std::memory_order_relaxed);
+  if (m_prewarm_worker.joinable())
+    m_prewarm_worker.join();
+}
+
+void ServerImpl::SchedulePrewarm() {
+  std::lock_guard guard(m_prewarm_control);
+  if (m_prewarm_shutdown) return;
+  m_prewarm_cancel.store(true, std::memory_order_relaxed);
+  if (m_prewarm_worker.joinable())
+    m_prewarm_worker.join();
+  m_prewarm_cancel.store(false, std::memory_order_relaxed);
+  try {
+    m_prewarm_worker = std::thread([this] {
+      // Give incoming TSF sessions priority. Never queue behind the API
+      // mutex: the input or maintenance request is already doing real work.
+      for (int i = 0; i < 15; ++i) {
+        if (m_prewarm_cancel.load(std::memory_order_relaxed)) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      std::unique_lock lock(g_api_mutex, std::try_to_lock);
+      if (!lock.owns_lock() || m_prewarm_cancel.load(std::memory_order_relaxed) ||
+          m_foreground_requests.load(std::memory_order_relaxed) != 0)
+        return;
+      if (m_pRequestHandler) {
+        const bool background = SetThreadPriority(GetCurrentThread(),
+                                                   THREAD_MODE_BACKGROUND_BEGIN);
+        try {
+          m_pRequestHandler->PrewarmIdleResources(m_prewarm_cancel);
+        } catch (...) {
+          // Warming is optional; never take down the input service.
+        }
+        if (background)
+          SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+      }
+    });
+    // If no editor ever creates a session (e.g. idle login), discard the
+    // speculative native pins as well. The window timer never blocks on Rime.
+    ::SetTimer(m_hWnd, kPrewarmExpiryTimer, 30000, nullptr);
+  } catch (...) {
+    m_prewarm_cancel.store(true, std::memory_order_relaxed);
+  }
+}
 
 int ServerImpl::Run() {
   // This workaround causes a VC internal error:
@@ -204,16 +284,26 @@ int ServerImpl::Run() {
       resp(::PostMessageW(m_hWnd, WM_COMMAND, msg.wParam, 0) ? 1 : 0);
       return;
     }
+    // Signal cancellation before waiting for the engine lock. The native
+    // prewarm callback observes this flag without calling back into Rime.
+    struct ForegroundRequest {
+      std::atomic<unsigned>& count;
+      explicit ForegroundRequest(std::atomic<unsigned>& value) : count(value) { ++count; }
+      ~ForegroundRequest() { --count; }
+    } request(m_foreground_requests);
+    m_prewarm_cancel.store(true, std::memory_order_relaxed);
     std::lock_guard guard(g_api_mutex);
     HandlePipeMessage(msg, resp);
   };
+  SchedulePrewarm();
   pipeThread = std::make_unique<boost::thread>(
-      [this, &listener]() { channel->Listen(listener); });
+      [this, listener]() { channel->Listen(listener); });
 
   CMessageLoop theLoop;
   _Module.AddMessageLoop(&theLoop);
   int nRet = theLoop.Run();
   _Module.RemoveMessageLoop();
+  StopPrewarm(true);
   return nRet;
 }
 
@@ -327,16 +417,16 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
 DWORD ServerImpl::OnStartMaintenance(WEASEL_IPC_COMMAND uMsg,
                                      DWORD wParam,
                                      DWORD lParam) {
-  if (!m_pRequestHandler)
-    return 0;
-  m_pRequestHandler->StartMaintenance();
-  return 1;
+  StopPrewarm();
+  return m_pRequestHandler && m_pRequestHandler->StartMaintenance() ? 1 : 0;
 }
 
 DWORD ServerImpl::OnEndMaintenance(WEASEL_IPC_COMMAND uMsg,
                                    DWORD wParam,
                                    DWORD lParam) {
-  return m_pRequestHandler && m_pRequestHandler->EndMaintenance() ? 1 : 0;
+  if (!m_pRequestHandler || !m_pRequestHandler->EndMaintenance()) return 0;
+  SchedulePrewarm();
+  return 1;
 }
 
 DWORD ServerImpl::OnCommitComposition(WEASEL_IPC_COMMAND uMsg,
@@ -461,7 +551,7 @@ void PipeServer::Listen(ServerHandler const& handler) {
       boost::this_thread::interruption_point();
       pipe = _ConnectServerPipe(pname);
       boost::thread th(
-          [&handler, pipe, this] { _ProcessPipeThread(pipe, handler); });
+          [handler, pipe, this] { _ProcessPipeThread(pipe, handler); });
     } catch (DWORD ex) {
       _FinalizePipe(pipe);
     }

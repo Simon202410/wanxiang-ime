@@ -90,6 +90,12 @@ int main() {
     assert(fs::create_directory(user_dir));
     assert(weasel::DiscoverLocalUserDictionaries(user_dir)->empty());
     assert(weasel::DiscoverLocalUserDictionaries(root / L"missing")->empty());
+    using weasel::DictionaryFromSnapshot;
+    assert(DictionaryFromSnapshot(user_dir / L"active.userdb.tsv") == L"active");
+    assert(DictionaryFromSnapshot(L"\u8bcd\u5e93.v2.userdb.tsv") == L"\u8bcd\u5e93.v2");
+    for (const auto* invalid : {L"active.userdb.txt", L"active.tsv", L"active.userdb.TSV",
+                                L".userdb.tsv", L".hidden.userdb.tsv", L"active.userdb.tsv.bak"})
+      assert(DictionaryFromSnapshot(invalid).empty());
     const auto first_db = user_dir / L"active.userdb";
     const auto second_db = user_dir / L"\u8bcd\u5e93.userdb";
     assert(fs::create_directory(first_db));
@@ -130,7 +136,7 @@ int main() {
     for (auto phase : {MaintenancePhase::Preparing, MaintenancePhase::Working,
                        MaintenancePhase::Frontend, MaintenancePhase::Resuming,
                        MaintenancePhase::Success, MaintenancePhase::Failure,
-                       MaintenancePhase::Rejected}) {
+                       MaintenancePhase::Rejected, MaintenancePhase::Partial}) {
       MaintenanceKind decoded_kind;
       MaintenancePhase decoded_phase;
       assert(weasel::DecodeMaintenanceNotice(

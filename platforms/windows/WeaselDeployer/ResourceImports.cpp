@@ -3,6 +3,7 @@
 #include "Configurator.h"
 #include <WeaselUtility.h>
 #include <rime_api.h>
+#include <WanxiangDeployment.h>
 
 #define YAML_CPP_STATIC_DEFINE
 #include <yaml-cpp/yaml.h>
@@ -973,6 +974,25 @@ void Verify(const fs::path& root,const fs::path& shared,const Manifest& before,
 }
 }  // namespace
 
+// Like Android, compile declarations only for schemes the workspace did
+// not already process. Never build their dictionaries or change selection.
+void PrepareInactiveDeclarations(const std::set<std::string>& deployed) {
+  try {
+    const auto root=fs::canonical(WeaselUserDataPath());
+    const auto shared=fs::canonical(WeaselSharedDataPath());
+    for (const auto& item : Sources(root,shared)) {
+      if (deployed.count(item.first)) continue;
+      const auto filename=item.first+".schema.yaml";
+      if (!rime_get_api()->deploy_config_file(filename.c_str(),"schema/version"))
+        LOG(WARNING) << "Cannot compile inactive schema declaration: " << filename;
+    }
+  } catch (const std::exception& e) {
+    // ReadCatalog reports incomplete metadata. Do not disable working input
+    // because an unrelated inactive schema could not be read.
+    LOG(WARNING) << "Cannot prepare inactive schema declarations: " << e.what();
+  }
+}
+
 Catalog ReadCatalog() {
   Catalog catalog;
   try {
@@ -1024,6 +1044,9 @@ int RefreshDeclarations(Configurator& configurator,std::string& error) {
       const auto root=fs::canonical(WeaselUserDataPath());
       const auto shared=fs::canonical(WeaselSharedDataPath());
       Recover(root,shared,configurator);
+      const auto partial = weasel::ReadPartialDeployment(root / L"build");
+      Require(partial && !partial->degraded(),
+              "Complete deployment before refreshing resources.");
       Refresh(root,shared,configurator);
       return 0;
     } catch (const std::exception& e) { error=e.what(); return 1; }
@@ -1035,6 +1058,11 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
       const auto root=fs::canonical(WeaselUserDataPath());
       const auto shared=fs::canonical(WeaselSharedDataPath());
       Recover(root,shared,configurator);
+      // A resource transaction must be able to restore a fully usable
+      // baseline on failure. An already degraded workspace cannot guarantee it.
+      const auto partial = weasel::ReadPartialDeployment(root / L"build");
+      Require(partial && !partial->degraded(),
+              "Complete deployment before changing resource attachments.");
       const auto catalog=Documents(root,shared,false);
       if (std::any_of(catalog.begin(),catalog.end(),[](const Document& doc) {
             return !doc.scheme.error.empty();

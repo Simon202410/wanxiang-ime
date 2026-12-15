@@ -2,6 +2,8 @@
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <Winnt.h>   // for security attributes constants
 #include <aclapi.h>  // for ACL
 #include <boost/thread.hpp>
@@ -30,6 +32,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   MESSAGE_HANDLER(WM_SETTINGCHANGE, OnColorChange)
   MESSAGE_HANDLER(WM_THEMECHANGED, OnColorChange)
   MESSAGE_HANDLER(WM_SYSCOLORCHANGE, OnColorChange)
+  MESSAGE_HANDLER(WM_TIMER, OnTimer)
   MESSAGE_HANDLER(WM_COMMAND, OnCommand)
   MESSAGE_HANDLER(WM_WEASEL_SERVICE_NOTIFY, OnServiceNotifyMessage)
   MESSAGE_HANDLER(AppearanceRefreshMessage(), OnServiceNotifyMessage)
@@ -39,6 +42,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
                         WPARAM wParam,
                         LPARAM lParam,
                         BOOL& bHandled);
+  LRESULT OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnClose(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
@@ -101,6 +105,13 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
 
  private:
   void _Finailize();
+  void SchedulePrewarm();
+  void StopPrewarm(bool shutdown = false);
+  std::mutex m_prewarm_control;
+  std::thread m_prewarm_worker;
+  std::atomic<bool> m_prewarm_cancel{true};
+  std::atomic<unsigned> m_foreground_requests{0};
+  bool m_prewarm_shutdown = false;
   template <typename _Resp>
   void HandlePipeMessage(PipeMessage pipe_msg, _Resp resp);
 

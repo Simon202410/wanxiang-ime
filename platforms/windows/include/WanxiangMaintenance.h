@@ -19,14 +19,14 @@ inline constexpr int kMaintenanceNoticeHeightDip = 64;
 inline constexpr int kStartupDeploymentDeferred = 2;
 
 enum class MaintenanceKind : unsigned { None, Deploy, Sync };
-enum class MaintenancePhase : unsigned { Preparing, Working, Frontend, Resuming, Success, Failure, Rejected };
+enum class MaintenancePhase : unsigned { Preparing, Working, Frontend, Resuming, Success, Failure, Rejected, Partial };
 
 inline bool ValidMaintenanceKind(MaintenanceKind kind) {
   return kind == MaintenanceKind::Deploy || kind == MaintenanceKind::Sync;
 }
 inline bool TerminalMaintenancePhase(MaintenancePhase phase) {
   return phase == MaintenancePhase::Success || phase == MaintenancePhase::Failure ||
-         phase == MaintenancePhase::Rejected;
+         phase == MaintenancePhase::Rejected || phase == MaintenancePhase::Partial;
 }
 inline WPARAM EncodeMaintenanceNotice(MaintenanceKind kind, MaintenancePhase phase) {
   return MAKEWPARAM(static_cast<unsigned>(kind), static_cast<unsigned>(phase));
@@ -35,7 +35,7 @@ inline bool DecodeMaintenanceNotice(WPARAM value, MaintenanceKind& kind, Mainten
   kind = static_cast<MaintenanceKind>(LOWORD(value));
   phase = static_cast<MaintenancePhase>(HIWORD(value));
   return ValidMaintenanceKind(kind) &&
-         static_cast<unsigned>(phase) <= static_cast<unsigned>(MaintenancePhase::Rejected);
+         static_cast<unsigned>(phase) <= static_cast<unsigned>(MaintenancePhase::Partial);
 }
 
 class MaintenanceMutex {

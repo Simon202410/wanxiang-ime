@@ -7,6 +7,7 @@
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
 #include <WanxiangSyncResult.h>
+#include <WanxiangUserDictionaries.h>
 #include <WanxiangSyncIdentity.h>
 #include <WanxiangServiceControl.h>
 #include <WeaselIPCData.h>
@@ -15,6 +16,7 @@
 #include <rime_api.h>
 #include <rime_levers_api.h>
 #pragma warning(default : 4005)
+#include <WanxiangDeployment.h>
 #include <algorithm>
 #include <atomic>
 #include <optional>
@@ -34,7 +36,7 @@ bool IsDictCommand(const std::wstring& value, const wchar_t* command) {
 
 RimeLeversApi* GetLeversApi() {
   RimeModule* levers = rime_get_api()->find_module("levers");
-  if (!levers)
+  if (!RIME_PROVIDED(levers, get_api))
     return nullptr;
   return (RimeLeversApi*)levers->get_api();
 }
@@ -44,20 +46,9 @@ void PrintDictCliUsage() {
              << L"Commands:\n"
              << L"  list\n"
              << L"  backup <dict-name>\n"
-             << L"  restore <snapshot-file>\n"
-             << L"  export <dict-name> <text-file>\n"
-             << L"  import <dict-name> <text-file>\n";
-}
-
-std::filesystem::path UserDataSyncDir(RimeApi* rime) {
-  // The EVO API returns the actual device directory (sync_dir/user_id).
-  std::vector<char> dir(32768 * 4 + 1, '\0');
-  rime->get_user_data_sync_dir(dir.data(), dir.size());
-  if (dir.front() == '\0' || std::find(dir.begin(), dir.end(), '\0') == dir.end())
-    return {};
-  std::error_code ec;
-  auto path = std::filesystem::absolute(std::filesystem::path(u8tow(dir.data())), ec);
-  return ec ? std::filesystem::path{} : path;
+             << L"  restore <sync-dir>\\...\\<dict>.userdb.tsv\n"
+             << L"  export <dict-name> <dict>.userdb.tsv\n"
+             << L"  import <dict-name> <dict>.userdb.tsv\n";
 }
 
 std::optional<std::wstring> ReadInstallationString(const char* key) {
@@ -75,6 +66,59 @@ std::optional<std::filesystem::path> ReadConfiguredSyncDirectory() {
   const auto value = ReadInstallationString("sync_dir");
   if (!value) return std::nullopt;
   return std::filesystem::path(*value);
+}
+
+// EVO's narrow Windows path getter uses the system code page. Use the
+// UTF-8 installation setting and the engine's current ID after installation_update.
+std::filesystem::path UserDataSyncDir(RimeApi* rime) {
+  const char* id = rime->get_user_id();
+  const auto device = id ? u8tow(id) : std::wstring{};
+  if (!weasel::ValidSyncId(device)) return {};
+  const auto root = ReadConfiguredSyncDirectory().value_or(WeaselUserDataPath() / L"sync");
+  std::error_code ec;
+  auto path = std::filesystem::absolute(root / device, ec);
+  return ec ? std::filesystem::path{} : path;
+}
+
+// Publish an export only after EVO finishes writing and closes it. A failed
+// export must not truncate a snapshot the user chose to replace.
+int ExportSnapshot(RimeLeversApi* api, const std::string& dict,
+                   const std::filesystem::path& destination) {
+  std::error_code ec;
+  const auto target = std::filesystem::absolute(destination, ec);
+  if (ec) return -1;
+  struct PendingExport {
+    std::filesystem::path path;
+    ~PendingExport() {
+      if (!path.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+      }
+    }
+  } pending;
+  const auto prefix = L".wanxiang-export-" + std::to_wstring(GetCurrentProcessId()) +
+                      L"-" + std::to_wstring(GetTickCount64()) + L"-";
+  for (unsigned i = 0; i < 16; ++i) {
+    const auto file = target.parent_path() /
+        (prefix + std::to_wstring(i) + weasel::kUserDbSnapshotSuffix);
+    HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr,
+                                CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(handle);
+      pending.path = file;
+      break;
+    }
+    if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS)
+      return -1;
+  }
+  if (pending.path.empty()) return -1;
+  const auto file = wtou8(pending.path.wstring());
+  const int count = api->export_user_dict(dict.c_str(), file.c_str());
+  if (count < 0 || !MoveFileExW(pending.path.c_str(), target.c_str(),
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    return -1;
+  pending.path.clear();
+  return count;
 }
 
 bool WriteInstallationId(const std::wstring& expected, const std::wstring& value) {
@@ -148,9 +192,10 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
     ~Lifecycle() {
       if (!finished) PostMaintenanceNotice(kind, MaintenancePhase::Failure);
     }
-    void Finish(bool ok) {
+    void Finish(bool ok, bool partial) {
       finished = true;
-      PostMaintenanceNotice(kind, ok ? MaintenancePhase::Success : MaintenancePhase::Failure);
+      PostMaintenanceNotice(kind, !ok ? MaintenancePhase::Failure :
+                            partial ? MaintenancePhase::Partial : MaintenancePhase::Success);
     }
   } lifecycle(kind);
 
@@ -164,12 +209,14 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
     // Retry the startup race on the worker, never on the settings/UI thread.
     for (int i = 0; !connected && i < 30 &&
          FindWindowW(WEASEL_IPC_WINDOW, nullptr); ++i) {
+      server_expected = true;
       Sleep(100);
       connected = client.Connect();
     }
     server_expected = server_expected || connected;
     // The server must acknowledge that the user's databases are closed.
-    if ((!connected && FindWindowW(WEASEL_IPC_WINDOW, nullptr)) ||
+    // A disappearing service may still be finalizing its databases.
+    if ((!connected && (server_expected || FindWindowW(WEASEL_IPC_WINDOW, nullptr))) ||
         (connected && !client.StartMaintenance())) {
       RecordMaintenanceEvent("Cannot enter input service maintenance.");
     } else {
@@ -192,8 +239,12 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
     // Do not announce success until the service acknowledges activation.
     if (connected || client.Connect()) {
       if (!client.EndMaintenance()) {
-        RecordMaintenanceEvent("Input service did not resume after maintenance.");
-        result = 1;
+        if (result != 0 && WanxiangDeploymentPending())
+          RecordMaintenanceEvent("Input service remains paused until workspace deployment succeeds.");
+        else {
+          RecordMaintenanceEvent("Input service did not resume after maintenance.");
+          result = 1;
+        }
       }
     } else if (server_expected || FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
       RecordMaintenanceEvent("Input service disconnected during maintenance.");
@@ -204,7 +255,9 @@ int Configurator::WithMaintenance(const std::function<int()>& work,
     result = 1;
   }
   if (result == 0) NotifyFrontendAppearance(WEASEL_IPC_WINDOW);
-  lifecycle.Finish(result == 0);
+  const auto partial = kind == MaintenanceKind::Deploy && result == 0
+      ? ReadPartialDeployment(WeaselUserDataPath() / L"build") : std::nullopt;
+  lifecycle.Finish(result == 0, partial && partial->degraded());
   RecordMaintenanceEvent("Maintenance lifecycle finished: kind=" +
       std::to_string(static_cast<unsigned>(kind)) + ", result=" + std::to_string(result));
   return result;
@@ -221,11 +274,12 @@ struct MaintenanceNotifications {
     if (!type || !value || std::strcmp(type, "deploy"))
       return;
     if (!std::strcmp(value, "start")) {
-      state.result = 0;
       if (state.progress && *state.progress)
         (*state.progress)(DeploymentStage::Compiling);
     } else if (!std::strcmp(value, "success")) {
-      state.result = 1;
+      // Once any task fails, a later success must not hide the failure.
+      int pending = 0;
+      state.result.compare_exchange_strong(pending, 1);
     } else if (!std::strcmp(value, "failure")) {
       state.result = -1;
     }
@@ -260,7 +314,7 @@ int Configurator::UpdateWorkspace(bool report_errors,
     if (progress) progress(DeploymentStage::Preparing);
     if (!resource_imports::RecoverPending(*this)) return 1;
     if (prepare && !prepare()) return 1;
-    return DeployWorkspaceInMaintenance(lifecycle_progress);
+    return DeployWorkspaceInMaintenance(lifecycle_progress, true);
   }, report_errors, weasel::MaintenanceKind::Deploy);
   // A deployment launched without a server (CLI or wizard) must also bring
   // up the service. The engine and operation locks have both been released.
@@ -275,26 +329,57 @@ int Configurator::UpdateWorkspace(bool report_errors,
 
 // Caller holds the server maintenance guard. Resource transactions need
 // both deployment and rollback before the input service resumes.
-int Configurator::DeployWorkspaceInMaintenance(const DeploymentProgress& progress) {
+int Configurator::DeployWorkspaceInMaintenance(const DeploymentProgress& progress,
+                                                bool allow_partial) {
+    // A failed compilation may already have replaced some binary files.
+    // Invalidate the old success stamp before entering the compiler.
+    const auto build = WeaselUserDataPath() / L"build";
+    const auto stamp = build / L".wanxiang-deployed";
+    std::error_code ec;
+    std::filesystem::remove(stamp, ec);
+    if (ec) {
+      LOG(ERROR) << "Cannot invalidate previous deployment: " << ec.message();
+      return 1;
+    }
+    ++workspace_revision_;
     RimeApi* rime = rime_get_api();
     bool deployed = false;
+    std::set<std::string> compiled;
+    std::optional<weasel::PartialDeployment> partial;
     if (RIME_API_AVAILABLE(rime, get_deployment_result) &&
-        RIME_API_AVAILABLE(rime, free_deployment_result)) {
+        RIME_API_AVAILABLE(rime, free_deployment_result) &&
+        RIME_API_AVAILABLE(rime, deployment_has_other_failure)) {
       MaintenanceNotifications state;
       state.progress = &progress;
       {
         ScopedNotifications notifications(rime, &state);
         const bool started = rime->start_maintenance(True);
-        if (started)
-          rime->join_maintenance_thread();
+        rime->join_maintenance_thread();
         RimeDeploymentResult result = {};
         if (started && rime->get_deployment_result(&result)) {
-          deployed = result.success && state.result == 1;
+          const bool other = rime->deployment_has_other_failure();
+          deployed = result.success && state.result == 1 && !other;
+          if (allow_partial && !deployed && state.result == -1 &&
+              RIME_API_AVAILABLE(rime, get_initial_schema)) {
+            partial = weasel::KnownPartialDeployment(result, other);
+            RimeConfig unused{};
+            if (partial && !weasel::FilterPartialSchemas(rime, *partial, unused, false))
+              partial.reset();
+          }
+          if (partial) {
+            // The input service validates its actual initial schema after
+            // restoring only this batch's successful schema list.
+            deployed = true;
+            for (const auto& id : partial->failed)
+              LOG(WARNING) << "Schema deployment failed: " << id;
+          }
+          if (deployed) {
+            const auto& schemas = result.schema_ids;
+            for (size_t i = 0; i < schemas.size; ++i)
+              if (schemas.list[i]) compiled.insert(schemas.list[i]);
+          }
           rime->free_deployment_result(&result);
         }
-        if (RIME_API_AVAILABLE(rime, deployment_has_other_failure) &&
-            rime->deployment_has_other_failure())
-          deployed = false;
       }
     } else {
       if (progress)
@@ -305,16 +390,15 @@ int Configurator::DeployWorkspaceInMaintenance(const DeploymentProgress& progres
       if (progress)
         progress(DeploymentStage::Frontend);
       deployed = rime->deploy_config_file("weasel.yaml", "config_version");
+      if (deployed && !partial)
+        resource_imports::PrepareInactiveDeclarations(compiled);
+      if (deployed)
+        deployed = weasel::WritePartialDeployment(build, partial);
     }
-    if (deployed) {
-      const auto stamp = WeaselUserDataPath() / L"build" / L".wanxiang-deployed";
-      std::ofstream done(stamp, std::ios::binary | std::ios::trunc);
-      done << WEASEL_PRODUCT_VERSION << '\n';
-      done.close();
-      if (!done) {
-        LOG(ERROR) << "Cannot record successful installation deployment.";
-        deployed = false;
-      }
+    if (deployed && !weasel::WriteDeploymentStamp(build, WEASEL_PRODUCT_VERSION)) {
+      LOG(ERROR) << "Cannot record successful installation deployment.";
+      std::filesystem::remove(stamp, ec);
+      deployed = false;
     }
     if (progress)
       progress(DeploymentStage::Resuming);
@@ -325,95 +409,100 @@ int Configurator::DictManagement() {
   return RunSettingsCenter(*this, false, true);
 }
 
-int Configurator::DictManagement(const std::vector<std::wstring>& args) {
-  if (args.empty()) {
-    return DictManagement();
+int Configurator::ListDictionaries() {
+  // Listing must also work while settings or the input service owns the DBs.
+  const auto names = weasel::DiscoverLocalUserDictionaries(WeaselUserDataPath());
+  if (!names) {
+    std::wcerr << L"Cannot read the UserDB directory.\n";
+    return 1;
   }
+  for (const auto& name : *names) std::wcout << name << L'\n';
+  return 0;
+}
 
-  const std::wstring& command = args.front();
-  if (IsDictCommand(command, L"help")) {
-    PrintDictCliUsage();
-    return args.size() == 1 ? 0 : kDictCliUsageError;
-  }
-
-  const bool list = IsDictCommand(command, L"list");
+int Configurator::DictManagement(const std::vector<std::wstring>& args,
+                                 DictionaryOutcome* outcome) {
+  if (args.empty()) return DictManagement();
+  if (outcome) *outcome = {};
+  const auto& command = args.front();
   const bool backup = IsDictCommand(command, L"backup");
   const bool restore = IsDictCommand(command, L"restore");
-  const bool export_dict = IsDictCommand(command, L"export");
-  const bool import_dict = IsDictCommand(command, L"import");
-
-  const size_t expected_args =
-      list ? 1 : (backup || restore ? 2 : (export_dict || import_dict ? 3 : 0));
-  if (!expected_args || args.size() != expected_args) {
+  const bool exporting = IsDictCommand(command, L"export");
+  const bool importing = IsDictCommand(command, L"import");
+  const size_t expected = backup || restore ? 2 : exporting || importing ? 3 : 0;
+  if (args.size() != expected) {
     PrintDictCliUsage();
-    return kDictCliUsageError;
+    return args.size() == 1 && IsDictCommand(command, L"help") ? 0 : kDictCliUsageError;
   }
 
-  return WithMaintenance([&] {
-    RimeApi* rime = rime_get_api();
-    RimeLeversApi* api = GetLeversApi();
-    int result = 0;
+  auto fail = [&](const std::wstring& message) {
+    if (outcome) outcome->message = message;
+    else std::wcerr << message << std::endl;
+    RecordMaintenanceEvent("UserDB " + wtou8(command) + ": " + wtou8(message));
+    return 1;
+  };
+  // Name checks do not require opening LevelDB or stopping the service.
+  const auto name = restore ? weasel::DictionaryFromSnapshot(args[1]) : args[1];
+  if (name.empty() || (!backup && weasel::DictionaryFromSnapshot(args.back()) != name))
+    return fail(L"请使用与词典同名的 .userdb.tsv 快照");
+  const auto names = weasel::DiscoverLocalUserDictionaries(WeaselUserDataPath());
+  if (!names) return fail(L"无法读取用户词典目录，请检查目录权限");
+  if (!std::binary_search(names->begin(), names->end(), name))
+    return fail(L"本地没有对应的用户词典：" + name);
+  std::error_code ec;
+  if ((restore || importing) && !std::filesystem::is_regular_file(args.back(), ec))
+    return fail(L"找不到用户词典快照，请重新选择文件");
 
-    if (!api) {
-      LOG(ERROR) << "Rime levers module is unavailable.";
-      result = 1;
-    } else if (RIME_API_AVAILABLE(rime, run_task)) {
-      rime->run_task("installation_update");
+  bool entered = false;
+  bool completed = false;
+  std::wstring output;
+  const int result = WithMaintenance([&] {
+    entered = true;
+    auto* rime = rime_get_api();
+    auto* api = GetLeversApi();
+    if ((backup && !RIME_PROVIDED(api, backup_user_dict)) ||
+        (restore && !RIME_PROVIDED(api, restore_user_dict)) ||
+        (exporting && !RIME_PROVIDED(api, export_user_dict)) ||
+        (importing && !RIME_PROVIDED(api, import_user_dict)))
+      return fail(L"引擎缺少用户词典管理接口");
+    if (!RIME_API_AVAILABLE(rime, run_task) || !rime->run_task("installation_update"))
+      return fail(L"无法读取当前同步配置，请检查 installation.yaml");
+
+    const auto dict = wtou8(name);
+    if (backup) {
+      const auto dir = UserDataSyncDir(rime);
+      if (dir.empty()) return fail(L"无法确认当前设备同步目录");
+      const auto snapshot = dir / (name + weasel::kUserDbSnapshotSuffix);
+      if (!api->backup_user_dict(dict.c_str()) || !std::filesystem::is_regular_file(snapshot, ec))
+        return fail(L"备份失败，请检查词典占用和同步目录权限");
+      output = snapshot.wstring();
+    } else if (restore) {
+      if (!api->restore_user_dict(wtou8(args[1]).c_str()))
+        return fail(L"恢复失败，请检查同步目录内的快照格式和词典占用");
+    } else {
+      const auto file = wtou8(args[2]);
+      const int count = exporting ? ExportSnapshot(api, dict, args[2])
+                                  : api->import_user_dict(dict.c_str(), file.c_str());
+      if (count < 0)
+        return fail(exporting ? L"导出失败，请检查词典占用和文件写入权限"
+                              : L"导入失败，请检查 EVO 快照格式和词典占用");
+      output = std::to_wstring(count);
     }
-
-    if (!result && list) {
-      RimeUserDictIterator iter = {0};
-      if (!api->user_dict_iterator_init(&iter)) {
-        LOG(ERROR) << "Failed to enumerate user dictionaries.";
-        result = 1;
-      } else {
-        while (const char* dict = api->next_user_dict(&iter)) {
-          std::wcout << u8tow(dict) << std::endl;
-        }
-        api->user_dict_iterator_destroy(&iter);
-      }
-    } else if (!result && backup) {
-      const std::string dict_name = wtou8(args[1]);
-      if (!api->backup_user_dict(dict_name.c_str())) {
-        LOG(ERROR) << "Failed to backup user dictionary: " << dict_name;
-        result = 1;
-      } else {
-        const std::filesystem::path snapshot =
-            UserDataSyncDir(rime) / (args[1] + L".userdb.txt");
-        std::wcout << snapshot.wstring() << std::endl;
-      }
-    } else if (!result && restore) {
-      const std::string snapshot = wtou8(args[1]);
-      if (!api->restore_user_dict(snapshot.c_str())) {
-        LOG(ERROR) << "Failed to restore user dictionary: " << snapshot;
-        result = 1;
-      }
-    } else if (!result && export_dict) {
-      const std::string dict_name = wtou8(args[1]);
-      const std::string text_file = wtou8(args[2]);
-      const int count =
-          api->export_user_dict(dict_name.c_str(), text_file.c_str());
-      if (count < 0) {
-        LOG(ERROR) << "Failed to export user dictionary: " << dict_name;
-        result = 1;
-      } else {
-        std::wcout << count << std::endl;
-      }
-    } else if (!result && import_dict) {
-      const std::string dict_name = wtou8(args[1]);
-      const std::string text_file = wtou8(args[2]);
-      const int count =
-          api->import_user_dict(dict_name.c_str(), text_file.c_str());
-      if (count < 0) {
-        LOG(ERROR) << "Failed to import user dictionary: " << dict_name;
-        result = 1;
-      } else {
-        std::wcout << count << std::endl;
-      }
-    }
-
-    return result;
+    completed = true;
+    return 0;
   });
+  if (outcome) outcome->completed = completed;
+  if (result != 0) {
+    if (completed) return fail(L"词典操作已完成，但输入服务恢复失败，请重启输入服务");
+    if (!entered) return fail(L"未能暂停输入服务，未操作用户词典，请稍后重试");
+    return result;
+  }
+  if (!outcome && !output.empty()) std::wcout << output << std::endl;
+  if (outcome) {
+    outcome->message = backup ? L"已备份到 " + output : restore ? L"已恢复词典 " + name :
+        (exporting ? L"已导出 " : L"已导入 ") + output + L" 条记录";
+  }
+  return 0;
 }
 
 std::filesystem::path Configurator::SyncDirectory() const {
@@ -513,12 +602,28 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
   // A sync cannot repair incompatible/missing compiled resources. Say why
   // before touching any user dictionaries, and allow the startup deploy to run.
   if (WanxiangDeploymentPending()) {
+    if (outcome) outcome->error = L"方案尚未部署，请完成部署后同步";
     RecordMaintenanceEvent("Sync refused: workspace deployment is pending.");
     weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
                                   weasel::MaintenancePhase::Rejected);
     return 1;
   }
+  const auto partial = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
+  if (!partial || partial->degraded()) {
+    if (outcome) outcome->error = L"请先修复失败方案并完成部署，再同步用户数据";
+    RecordMaintenanceEvent("Sync refused: the full deployed schema list is not safe.");
+    weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
+                                  weasel::MaintenancePhase::Rejected);
+    return 1;
+  }
   const int result = WithMaintenance([&] {
+    // Recheck under the maintenance gate: another process may have deployed
+    // between the preliminary check and admission.
+    const auto active = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
+    if (!active || active->degraded() || WanxiangDeploymentPending()) {
+      if (outcome) outcome->error = L"请先完成全部方案部署，再同步用户数据";
+      return 1;
+    }
     RimeApi* rime = rime_get_api();
     // EVO uses the deploy notification channel for synchronization too.
     // Its start/terminal events are not a deployment of schemes.
@@ -530,11 +635,12 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
     MaintenanceNotifications state;
     state.progress = &progress;
     ScopedNotifications notifications(rime, &state);
-    if (!rime->sync_user_data()) {
+    const bool started = rime->sync_user_data();
+    rime->join_maintenance_thread();
+    if (!started) {
       RecordMaintenanceEvent("Rime rejected the user-data sync request.");
       return 1;
     }
-    rime->join_maintenance_thread();
     if (state.result != 1) {
       RecordMaintenanceEvent("Rime user-data sync did not report success: " +
                              std::to_string(state.result.load()));
@@ -547,7 +653,7 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
     return 0;
   }, false, weasel::MaintenanceKind::Sync);
   // Only report a completed sync after the service has acknowledged resumption.
-  if (result == 0 && outcome)
+  if (result == 0 && outcome && !outcome->directory.empty())
     outcome->notice_delivered = weasel::SendSyncCompletion(outcome->directory);
   return result;
 }

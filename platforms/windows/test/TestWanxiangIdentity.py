@@ -181,6 +181,12 @@ assert 'L"修改同步 ID"' in center
 discovery = center.split("bool LoadDictionaries()", 1)[1].split("void BuildUserWords(", 1)[0]
 assert "DiscoverLocalUserDictionaries(WeaselUserDataPath())" in discovery
 assert "user_dict_iterator_init" not in discovery and "WithMaintenance(" not in discovery
+assert "user_dict_iterator_init" not in configurator
+listing = configurator.split("int Configurator::ListDictionaries()", 1)[1].split("int Configurator::DictManagement(", 1)[0]
+assert "DiscoverLocalUserDictionaries" in listing and "WithMaintenance" not in listing
+assert '".userdb.txt"' not in configurator and 'L"*.userdb.tsv"' in center
+assert "client.StartMaintenance()" in configurator and "result = work();" in configurator
+assert configurator.index("client.StartMaintenance()") < configurator.index("result = work();")
 assert "kUserDictionaryRefreshTimer" in center and "RefreshUserDictionaryList()" in center
 assert "frontend-maintenance.log" in registry
 assert 'L"WanxiangServer.exe", L"/start"' in configurator
@@ -201,4 +207,14 @@ assert "PostMessageW(server, WM_COMMAND" not in language_bar
 assert 'L"\\\\start_service.bat"' not in language_bar
 assert "FreeLibraryAndExitThread(module, 0)" in language_bar
 assert "MaintenanceMutexExists(weasel::kRimeMaintenanceMutex)" in (ROOT / "RimeWithWeasel/RimeWithWeasel.cpp").read_text(encoding="utf-8-sig")
+handler = (ROOT / "RimeWithWeasel/RimeWithWeasel.cpp").read_text(encoding="utf-8-sig")
+resume = handler.split("bool RimeWithWeaselHandler::EndMaintenance()", 1)[1].split("bool RimeWithWeaselHandler::SelectRuntimeSetting(", 1)[0]
+assert "InitializeRuntime(false)" in resume and "Initialize();" not in resume
+deploy = configurator.split("int Configurator::DeployWorkspaceInMaintenance(", 1)[1].split("int Configurator::DictManagement()", 1)[0]
+assert deploy.index("std::filesystem::remove(stamp, ec)") < deploy.index("rime->start_maintenance(True)")
+assert deploy.index("rime->join_maintenance_thread()") < deploy.index("rime->get_deployment_result")
+schema_view = center.split("void BuildSchemas(", 1)[1].split("void Import()", 1)[0]
+assert "runtime_.find" in schema_view and "&Runtime(schema.id)" not in schema_view
+refresh = center.split("void RefreshAfterResourceOperation(", 1)[1].split("void ReloadResourceCatalog(", 1)[0]
+assert refresh.index("configurator_.WorkspaceRevision()") < refresh.index("RefreshRuntime()")
 print("Windows product identity, resource encoding and installer isolation verified.")

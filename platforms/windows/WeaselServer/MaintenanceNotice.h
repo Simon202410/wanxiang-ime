@@ -164,6 +164,7 @@ class MaintenanceNotice {
       if (phase_ == MaintenancePhase::Failure) return L"同步失败";
       return L"正在同步用户词典";
     }
+    if (phase_ == MaintenancePhase::Partial) return L"部分方案部署成功";
     if (phase_ == MaintenancePhase::Success) return L"部署完成";
     if (phase_ == MaintenancePhase::Failure) return L"部署失败";
     return L"正在部署万象拼音";
@@ -176,6 +177,7 @@ class MaintenanceNotice {
       case MaintenancePhase::Frontend: return L"正在更新前端配置…";
       case MaintenancePhase::Resuming: return L"正在恢复输入服务…";
       case MaintenancePhase::Success: return L"输入服务已恢复";
+      case MaintenancePhase::Partial: return L"仅启用成功方案，请修复后重新部署";
       case MaintenancePhase::Failure: return L"请查看日志后重试";
       case MaintenancePhase::Rejected: return L"请先完成部署、保存设置或等待当前操作结束";
     }

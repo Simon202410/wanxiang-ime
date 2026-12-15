@@ -9,6 +9,7 @@
 #include <vector>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
+#include <WanxiangDeployment.h>
 #include "ResourceImports.h"
 #include "SettingsCenter.h"
 #include <ShellScalingApi.h>
@@ -35,9 +36,9 @@ static int ShowHelp() {
     help.append(
         L"\n\n/dict list - List user dictionaries\n"
         L"/dict backup <dict> - Backup a user dictionary\n"
-        L"/dict restore <file> - Restore a user dictionary snapshot\n"
-        L"/dict export <dict> <file> - Export a user dictionary\n"
-        L"/dict import <dict> <file> - Import a user dictionary\n"
+        L"/dict restore <sync-dir>\\...\\<dict>.userdb.tsv - Restore a user dictionary snapshot\n"
+        L"/dict export <dict> <dict>.userdb.tsv - Export a user dictionary\n"
+        L"/dict import <dict> <dict>.userdb.tsv - Import a user dictionary\n"
         L"/resource <action> <schema> <kind> <symbol> <file> - Manage build resources\n"
         L"/deploy-menu - Redeploy without opening settings\n"
         L"/sync-menu - Synchronize without opening settings");
@@ -51,9 +52,9 @@ static int ShowHelp() {
                L"/dict\t\t- Manage dictionary\n"
                L"/dict list\t\t- List user dictionaries\n"
                L"/dict backup <dict>\t- Backup a user dictionary\n"
-               L"/dict restore <file>\t- Restore a user dictionary snapshot\n"
-               L"/dict export <dict> <file>\t- Export a user dictionary\n"
-               L"/dict import <dict> <file>\t- Import a user dictionary\n"
+               L"/dict restore <sync-dir>\\...\\<dict>.userdb.tsv\t- Restore a user dictionary snapshot\n"
+               L"/dict export <dict> <dict>.userdb.tsv\t- Export a user dictionary\n"
+               L"/dict import <dict> <dict>.userdb.tsv\t- Import a user dictionary\n"
                L"/sync\t\t- Sync user data\n"
                L"/install\t\t- Install Wanxiang Pinyin (Initial deployment)",
                L"Wanxiang Deployer", MB_ICONINFORMATION | MB_OK);
@@ -188,7 +189,15 @@ static int RunApplication(int argc, wchar_t* argv[]) {
   const bool startup = argc == 2 && IsOption(argv[1], L"/startup-deploy");
   if (weasel::ValidMaintenanceKind(menu_kind) && weasel::MaintenanceOperationActive())
     return startup ? weasel::kStartupDeploymentDeferred : RejectMenuMaintenance(menu_kind);
-  if (IsDictionaryCli(argc, argv)) AttachCliOutput();
+  if (IsDictionaryCli(argc, argv)) {
+    AttachCliOutput();
+    if (IsOption(argv[1], L"/dict")) {
+      // UTF-8 for redirected names and paths, including non-ASCII user IDs.
+      if (_fileno(stdout) >= 0) _setmode(_fileno(stdout), _O_U8TEXT);
+      if (argc == 3 && IsOption(argv[2], L"list"))
+        return Configurator::ListDictionaries();
+    }
+  }
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
   LoadWeaselLogLevelFromRegistry();
@@ -329,8 +338,13 @@ static int Run(int argc, wchar_t* argv[], std::optional<fs::path>& sync_result) 
         ? configurator.UpdateWorkspace() : configurator.SyncUserData(&sync_outcome);
     if (startup && result == weasel::kStartupDeploymentDeferred)
       return result;
-    if (menu_kind == weasel::MaintenanceKind::Deploy && offline && !startup && result != 0)
-      MessageBoxW(nullptr, L"部署未完成，请查看日志后重试。", L"万象拼音", MB_OK | MB_ICONWARNING);
+    if (menu_kind == weasel::MaintenanceKind::Deploy && offline && !startup) {
+      const auto partial = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
+      if (result != 0)
+        MessageBoxW(nullptr, L"部署未完成，请查看日志后重试。", L"万象拼音", MB_OK | MB_ICONWARNING);
+      else if (partial && partial->degraded())
+        MessageBoxW(nullptr, L"部分方案部署成功。请修复失败方案后重新部署。", L"万象拼音", MB_OK | MB_ICONWARNING);
+    }
     if (menu_kind == weasel::MaintenanceKind::Sync && offline &&
         !FindWindowW(WEASEL_IPC_WINDOW, nullptr)) {
       if (result == 0) {
@@ -342,7 +356,7 @@ static int Run(int argc, wchar_t* argv[], std::optional<fs::path>& sync_result) 
           return 1;
         }
       } else {
-        MessageBoxW(nullptr, L"维护未完成，请查看日志并重试。",
+        MessageBoxW(nullptr, sync_outcome.error.empty() ? L"维护未完成，请查看日志并重试。" : sync_outcome.error.c_str(),
                     L"万象拼音", MB_OK | MB_ICONWARNING);
       }
     }

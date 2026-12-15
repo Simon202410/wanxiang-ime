@@ -46,6 +46,8 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual ~RimeWithWeaselHandler();
   virtual void Initialize();
   virtual void Finalize();
+  void PrewarmIdleResources(std::atomic<bool>& cancelled) override;
+  void ReleaseIdleResources() override { ReleasePrewarm(); }
   virtual DWORD FindSession(WeaselSessionId ipc_id);
   virtual DWORD AddSession(LPWSTR buffer, EatLine eat = 0);
   virtual DWORD RemoveSession(WeaselSessionId ipc_id);
@@ -63,7 +65,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void FocusIn(DWORD param, WeaselSessionId ipc_id);
   virtual void FocusOut(DWORD param, WeaselSessionId ipc_id);
   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
-  virtual void StartMaintenance();
+  bool StartMaintenance() override;
   bool EndMaintenance() override;
   virtual void SetOption(WeaselSessionId ipc_id,
                          const std::string& opt,
@@ -109,6 +111,11 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   DWORD m_active_session;
   bool m_disabled;
   bool m_initialized = false;
+  bool m_prewarm_attempted = false;
+  bool m_prewarm_pinned = false;
+  RimeConfig m_partial_defaults{};  // runtime-only filtered default configuration
+  void ReleasePrewarm();
+  void InitializeRuntime(bool check_workspace);
   std::string m_last_schema_id;
   std::string m_last_app_name;
   weasel::UIStyle m_base_style;

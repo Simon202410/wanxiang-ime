@@ -19,6 +19,7 @@
 #include <WeaselUtility.h>
 #include <rime_api.h>
 #include <rime_levers_api.h>
+#include <WanxiangDeployment.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellscalingapi.h>
@@ -194,13 +195,27 @@ bool Contains(const std::vector<std::string>& values, const std::string& value) 
   return std::find(values.begin(), values.end(), value) != values.end();
 }
 
+std::wstring PartialDeploymentStatus() {
+  const auto partial = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
+  if (!partial || !partial->degraded()) return {};
+  std::wstring message = L"部分方案部署成功，以下方案暂不可用：";
+  for (const auto& id : partial->failed) {
+    if (message.size() > 100) { message += L"…"; break; }
+    message += u8tow(id) + L" ";
+  }
+  return message;
+}
+
 std::vector<SchemaChoice> CompiledSchemas() {
   std::vector<SchemaChoice> schemas;
+  const auto partial = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
+  if (!partial) return schemas;
   RimeSchemaList list = {};
   if (Rime()->get_schema_list(&list)) {
     for (size_t i = 0; i < list.size; ++i) {
       const auto& item = list.list[i];
-      if (item.schema_id && *item.schema_id)
+      if (item.schema_id && *item.schema_id &&
+          (!partial->degraded() || partial->ContainsInitial(item.schema_id)))
         schemas.push_back({item.schema_id, u8tow(item.name ? item.name : item.schema_id)});
     }
   }
@@ -300,22 +315,25 @@ std::wstring PickPath(HWND owner, bool folder, bool save = false,
     flags |= FOS_PICKFOLDERS;
   else if (!save)
     flags |= FOS_FILEMUSTEXIST;
+  else
+    flags |= FOS_OVERWRITEPROMPT;
   dialog->SetOptions(flags);
+  if (!initial_folder.empty()) {
+    CComPtr<IShellItem> initial;
+    if (SUCCEEDED(SHCreateItemFromParsingName(initial_folder.c_str(), nullptr,
+                                              IID_PPV_ARGS(&initial))))
+      dialog->SetFolder(initial);
+  }
   if (folder) {
     dialog->SetTitle(folder_title.empty() ? L"选择包含输入方案及配套资源的文件夹" : folder_title.c_str());
-    if (!initial_folder.empty()) {
-      CComPtr<IShellItem> initial;
-      if (SUCCEEDED(SHCreateItemFromParsingName(initial_folder.c_str(), nullptr,
-                                                IID_PPV_ARGS(&initial))))
-        dialog->SetFolder(initial);
-    }
   } else {
+    const bool snapshot = resource_filter.empty();
     const COMDLG_FILTERSPEC filters[] = {
-        {resource_filter.empty() ? L"文本文件" : L"构建资源文件",
-         resource_filter.empty() ? L"*.txt" : resource_filter.c_str()},
+        {snapshot ? L"EVO 用户词典快照" : L"构建资源文件",
+         snapshot ? L"*.userdb.tsv" : resource_filter.c_str()},
         {L"所有文件", L"*.*"}};
-    dialog->SetFileTypes(_countof(filters), filters);
-    if (save) dialog->SetDefaultExtension(L"txt");
+    dialog->SetFileTypes(snapshot ? 1 : _countof(filters), filters);
+    if (save && snapshot) dialog->SetDefaultExtension(L"tsv");
     if (!name.empty())
       dialog->SetFileName(name.c_str());
   }
@@ -478,7 +496,7 @@ bool ImportSchemeFolder(const fs::path& source_dir, const fs::path& user_dir) {
     return false;
 
   const std::set<std::wstring> extensions = {
-      L".yaml", L".txt", L".lua", L".json", L".bin", L".dlm", L".gram",
+      L".yaml", L".txt", L".tsv", L".lua", L".json", L".bin", L".dlm",
       L".ico", L".png", L".jpg", L".jpeg", L".svg"};
   std::vector<std::pair<fs::path, fs::path>> files;
   for (fs::recursive_directory_iterator it(source), end; it != end; ++it) {
@@ -486,14 +504,13 @@ bool ImportSchemeFolder(const fs::path& source_dir, const fs::path& user_dir) {
     auto name = path.filename().wstring();
     std::transform(name.begin(), name.end(), name.begin(),
                    [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-    if (it->is_directory()) {
-      if (IsReparse(path) || name == L".git" || name == L"build" ||
-          name == L"sync" || (name.size() >= 7 && name.substr(name.size() - 7) == L".userdb"))
-        it.disable_recursion_pending();
+    // Match Android's scheme payload boundary, including UserDB snapshots.
+    if (IsReparse(path) || name.front() == L'.' || name == L"build" ||
+        name == L"sync" || name.find(L".userdb") != std::wstring::npos) {
+      it.disable_recursion_pending();
       continue;
     }
-    if (!it->is_regular_file() || IsReparse(path) ||
-        name == L"user.yaml" || name == L"installation.yaml")
+    if (!it->is_regular_file() || name == L"user.yaml" || name == L"installation.yaml")
       continue;
     auto extension = path.extension().wstring();
     std::transform(extension.begin(), extension.end(), extension.begin(),
@@ -608,7 +625,7 @@ class SettingsCenter {
   int Run() {
     if (!Levers())
       return 1;
-    ready_ = WorkspaceReady();
+    ready_ = !WanxiangDeploymentPending() && WorkspaceReady();
     install_generation_ = InstallGeneration();
     deployment_pending_ = !ready_ || WanxiangDeploymentPending();
     // Only the installer's /install entry may enter the wizard.
@@ -629,9 +646,12 @@ class SettingsCenter {
       dictionary_view_ = DictionaryView::UserWords;
       LoadDictionaries();
     }
+    const auto partial_status = ready_ ? PartialDeploymentStatus() : std::wstring{};
     SetStatus(deployment_pending_ ? L"方案尚未部署，请部署后使用" :
+              !partial_status.empty() ? partial_status :
               wizard_ ? L"请完成设置引导" : L"部署完成",
-              deployment_pending_ || wizard_ ? StatusKind::Info : StatusKind::Success);
+              deployment_pending_ || wizard_ || !partial_status.empty()
+                  ? StatusKind::Info : StatusKind::Success);
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
     InitCommonControlsEx(&controls);
 
@@ -1762,8 +1782,9 @@ class SettingsCenter {
           [&](const auto& item) { return item.id == schema.id; });
       // Reuse the deployed runtime cache; do not reopen configs for a
       // collapsed card. Unsupported schemes have no invented settings.
-      const auto* runtime = page_ == Page::Schemas && checked && deployed
-          ? &Runtime(schema.id) : nullptr;
+      const auto cached = runtime_.find(schema.id);
+      const auto* runtime = page_ == Page::Schemas && checked && deployed &&
+                            cached != runtime_.end() ? &cached->second : nullptr;
       const bool expandable = runtime && (!runtime->loaded || !runtime->groups.empty());
       const bool expanded = expandable && expanded_schemas_.count(schema.id) != 0;
       const auto summary = runtime ? settings_summary::InputType(*runtime)
@@ -1941,13 +1962,18 @@ class SettingsCenter {
     const bool draft = SchemaDirty();
     const auto draft_selection = selected_;
     background_deploy_ = true;
-    RunJob(L"正在后台部署…", [this] {
-      return configurator_.UpdateWorkspace();
-    }, [this, draft, draft_selection](bool ok) {
+    auto catalog = std::make_shared<resource_imports::Catalog>();
+    const auto revision = configurator_.WorkspaceRevision();
+    RunJob(L"正在后台部署…", [this, catalog, revision] {
+      const int result = configurator_.UpdateWorkspace();
+      if (revision != configurator_.WorkspaceRevision() && !WanxiangDeploymentPending())
+        *catalog = resource_imports::ReadCatalog();
+      return result;
+    }, [this, draft, draft_selection, catalog, revision](bool ok) {
       background_deploy_ = false;
-      ready_ = WorkspaceReady();
+      ready_ = !WanxiangDeploymentPending() && WorkspaceReady();
       deployment_pending_ = !ready_ || WanxiangDeploymentPending();
-      if (ok && !deployment_pending_) {
+      if (!deployment_pending_ && revision != configurator_.WorkspaceRevision()) {
         LoadSchemas();
         if (draft && !close_after_maintenance_) {
           selected_.clear();
@@ -1958,14 +1984,16 @@ class SettingsCenter {
         }
         RefreshRuntime();
         LoadThemes();
-        resource_loaded_ = false;
-        SetStatus(L"部署完成", StatusKind::Success);
-        if (page_ == Page::Dictionaries && dictionary_view_ != DictionaryView::UserWords) {
-          ReloadResourceCatalog(false);
-          return;
-        }
+        resources_ = std::move(*catalog);
+        resource_loaded_ = true;
+        const auto partial_status = PartialDeploymentStatus();
+        SetStatus(!ok ? L"编译已完成，但服务恢复失败，请查看日志" :
+                  partial_status.empty() ? L"部署完成" : partial_status,
+                  !ok ? StatusKind::Error : partial_status.empty()
+                      ? StatusKind::Success : StatusKind::Info);
         if (page_ == Page::Dictionaries) LoadDictionaries();
       } else {
+        if (!ready_) InvalidateDeploymentMetadata();
         SetStatus(L"部署失败，请查看日志后重试", StatusKind::Error);
       }
       BuildPage();
@@ -1985,29 +2013,41 @@ class SettingsCenter {
     RememberPageScroll();
     page_ = Page::Deploy;
     scroll_ = 0;
-    RunJob(L"正在部署…", [this, hwnd, selection, save_selection] {
-      return configurator_.UpdateWorkspace(false,
+    auto catalog = std::make_shared<resource_imports::Catalog>();
+    const auto revision = configurator_.WorkspaceRevision();
+    RunJob(L"正在部署…", [this, hwnd, selection, save_selection, catalog, revision] {
+      const int result = configurator_.UpdateWorkspace(false,
           [hwnd](DeploymentStage stage) {
             PostMessageW(hwnd, kDeployStage, static_cast<WPARAM>(stage), 0);
           }, [selection, save_selection] {
             return !save_selection || SaveSchemaSelection(selection);
           });
-    }, [this, target](bool ok) {
-      ready_ = ok && WorkspaceReady();
+      if (revision != configurator_.WorkspaceRevision() && !WanxiangDeploymentPending())
+        *catalog = resource_imports::ReadCatalog();
+      return result;
+    }, [this, target, catalog, revision](bool ok) {
+      ready_ = !WanxiangDeploymentPending() && WorkspaceReady();
       deployment_pending_ = !ready_ || WanxiangDeploymentPending();
-      if (deployment_pending_) {
-        // Keep the entry mode on failure. Ordinary deployment never starts
-        // an installer guide; the existing retry/return actions remain.
-        SetStatus(L"部署失败，请修正后重试", StatusKind::Error);
+      const bool changed = revision != configurator_.WorkspaceRevision();
+      if (ready_ && changed) {
+        LoadSchemas();
+        RefreshRuntime();
+        LoadThemes();
+        resources_ = std::move(*catalog);
+        resource_loaded_ = true;
+      } else if (!ready_) {
+        InvalidateDeploymentMetadata();
+      }
+      if (!ok || deployment_pending_) {
+        // Keep the entry mode and retry controls on failure.
+        SetStatus(ready_ && changed ? L"编译已完成，但服务恢复失败，请查看日志" :
+                                     L"部署失败，请修正后重试", StatusKind::Error);
         BuildPage();
         return;
       }
-      // Refresh compiled declarations only after successful deployment.
-      LoadSchemas();
-      RefreshRuntime();
-      LoadThemes();
-      resource_loaded_ = false;
-      SetStatus(L"部署完成", StatusKind::Success);
+      const auto partial_status = PartialDeploymentStatus();
+      SetStatus(partial_status.empty() ? L"部署完成" : partial_status,
+                partial_status.empty() ? StatusKind::Success : StatusKind::Info);
       ChangePage(target);
     });
     BuildPage();
@@ -2219,6 +2259,14 @@ class SettingsCenter {
     return runtime_.emplace(schema, std::move(entry)).first->second;
   }
 
+  void InvalidateDeploymentMetadata() {
+    compiled_.clear();
+    runtime_.clear();
+    resources_ = {};
+    resource_loaded_ = false;
+    attach_target_.reset();
+  }
+
   void RefreshRuntime() {
     runtime_.clear();
     for (const auto& schema : compiled_)
@@ -2239,7 +2287,7 @@ class SettingsCenter {
   }
 
   void BuildRuntime(const std::string& schema, int x, int width, int& y) {
-    auto& data = Runtime(schema);
+    auto& data = runtime_.at(schema);
     if (!data.loaded) {
       Label(L"无法读取方案运行时设置。请重新部署或重试。", x, y, width, 36);
       y += 42;
@@ -2481,8 +2529,25 @@ class SettingsCenter {
     }
   }
 
+  // A catalog refresh may compile declarations without deploying the
+  // workspace; asset-only operations may also leave the engine unchanged.
+  void RefreshAfterResourceOperation(size_t revision) {
+    const bool pending = WanxiangDeploymentPending();
+    if (!pending && revision == configurator_.WorkspaceRevision()) return;
+    ready_ = !pending && WorkspaceReady();
+    deployment_pending_ = !ready_;
+    if (ready_) {
+      LoadSchemas();
+      RefreshRuntime();
+      LoadThemes();
+    } else {
+      InvalidateDeploymentMetadata();
+    }
+  }
+
   void ReloadResourceCatalog(bool refresh) {
     if (busy_) return;
+    const auto revision = configurator_.WorkspaceRevision();
     auto result = std::make_shared<resource_imports::Catalog>();
     auto error = std::make_shared<std::string>();
     RunJob(refresh ? L"正在准备构建资源声明…" : L"正在读取词库资源…",
@@ -2490,14 +2555,10 @@ class SettingsCenter {
              const int code = refresh ? resource_imports::RefreshDeclarations(configurator_, *error) : 0;
              *result = resource_imports::ReadCatalog();
              return code || !result->error.empty() ? 1 : 0;
-           }, [this, result, error, refresh](bool ok) {
+           }, [this, result, error, revision](bool ok) {
+             RefreshAfterResourceOperation(revision);
              resources_ = std::move(*result);
              resource_loaded_ = true;
-             if (ok && refresh) {
-               LoadSchemas();
-               RefreshRuntime();
-               LoadThemes();
-             }
              SetStatus(ok ? L"构建资源已读取" :
                        L"构建资源读取失败：" + u8tow(!error->empty() ? *error :
                            !resources_.error.empty() ? resources_.error : "Maintenance unavailable"),
@@ -2511,18 +2572,17 @@ class SettingsCenter {
     auto error = std::make_shared<std::string>();
     auto result = std::make_shared<resource_imports::Catalog>();
     const bool from_library = attach_target_.has_value();
+    const auto revision = configurator_.WorkspaceRevision();
     RunJob(L"正在更新构建资源并部署…",
            [this, request, error, result] {
              const int code = resource_imports::Apply(configurator_, request, *error);
              *result = resource_imports::ReadCatalog();
              return code;
-           }, [this, error, result, from_library](bool ok) {
+           }, [this, error, result, from_library, revision](bool ok) {
+             RefreshAfterResourceOperation(revision);
              resources_ = std::move(*result);
              resource_loaded_ = true;
              if (ok) {
-               LoadSchemas();
-               RefreshRuntime();
-               LoadThemes();
                if (from_library) {
                  dictionary_view_ = DictionaryView::Resources;
                  attach_target_.reset();
@@ -2776,6 +2836,8 @@ class SettingsCenter {
     const bool was_failed = dictionary_scan_failed_;
     dictionary_scan_failed_ = !names.has_value();
     if (!names) {
+      dictionaries_.clear();
+      dictionary_.clear();
       if (!was_failed)
         RecordMaintenanceEvent("Cannot enumerate local UserDB directories.");
       return !was_failed;
@@ -2795,7 +2857,7 @@ class SettingsCenter {
   }
 
   void RefreshUserDictionaryList() {
-    if (busy_ || page_ != Page::Dictionaries ||
+    if (busy_ || !IsWindowEnabled(hwnd_) || page_ != Page::Dictionaries ||
         dictionary_view_ != DictionaryView::UserWords || !dictionary_combo_ ||
         weasel::MaintenanceOperationActive() ||
         SendMessageW(dictionary_combo_, CB_GETDROPPEDSTATE, 0, 0))
@@ -2820,7 +2882,7 @@ class SettingsCenter {
   }
 
   void BuildUserWords(int width, int& y) {
-    Heading(L"用户词管理", L"管理中州韵学习产生的用户词典，支持备份、恢复、导出与导入。", width, y);
+    Heading(L"用户词管理", L"使用「词典名.userdb.tsv」快照。操作词典时会短暂停止输入。", width, y);
     const int top = y, left = kMargin + 16, inner = width - 32;
     in_card_ = true;
     y += 16;
@@ -2883,9 +2945,8 @@ class SettingsCenter {
           left + static_cast<int>(i % columns) * (button_width + 10),
           y + static_cast<int>(i / columns) * 44, button_width, 34,
           [this, command = std::wstring(op.command)] { DictOperation(command); });
-      if (std::wstring(op.command) != L"restore")
-        dictionary_buttons_.push_back(button);
-      EnableWindow(button, std::wstring(op.command) == L"restore" || available);
+      dictionary_buttons_.push_back(button);
+      EnableWindow(button, available);
     }
     // Only this page observes the user directory. Refresh its names, not DB
     // contents, at a modest cadence while the page is visible.
@@ -2948,24 +3009,54 @@ class SettingsCenter {
   }
 
   void DictOperation(const std::wstring& op) {
+    if (busy_ || dictionary_scan_failed_ || dictionary_.empty()) return;
+    const bool restore = op == L"restore";
+    auto target = dictionary_;
     std::vector<std::wstring> args{op};
-    if (op != L"restore") {
-      if (dictionary_.empty()) return;
-      args.push_back(dictionary_);
-    }
+    if (!restore) args.push_back(target);
     if (op != L"backup") {
-      const auto file = PickPath(hwnd_, false, op == L"export", dictionary_ + L".txt");
+      const auto root = restore ? configurator_.SyncDirectory() : fs::path{};
+      const auto expected = target + weasel::kUserDbSnapshotSuffix;
+      const auto file = PickPath(hwnd_, false, op == L"export",
+                                 restore ? L"" : expected, L"", L"", root);
       if (file.empty()) return;
+      const auto name = weasel::DictionaryFromSnapshot(file);
+      if (restore) {
+        if (!std::binary_search(dictionaries_.begin(), dictionaries_.end(), name)) {
+          MessageBoxW(hwnd_, L"请选择与本地词典同名的 .userdb.tsv 快照。",
+                      L"恢复用户词典", MB_OK | MB_ICONWARNING);
+          return;
+        }
+        std::error_code ec;
+        const auto directory = fs::canonical(root, ec);
+        const auto snapshot = fs::canonical(file, ec);
+        if (directory.empty() || ec || !IsWithin(directory, snapshot)) {
+          MessageBoxW(hwnd_, L"恢复仅适用于同步目录内的快照。其他位置的快照请使用「导入」。",
+                      L"恢复用户词典", MB_OK | MB_ICONWARNING);
+          return;
+        }
+        target = name;
+      } else if (name != target) {
+        const auto message = L"当前词典的快照文件名应为 " + expected;
+        MessageBoxW(hwnd_, message.c_str(), L"用户词管理", MB_OK | MB_ICONWARNING);
+        return;
+      }
       args.push_back(file);
+      if (restore || op == L"import") {
+        const auto message = L"将以下快照合并到本地词典「" + target + L"」？\n\n" + file;
+        if (MessageBoxW(hwnd_, message.c_str(), L"用户词管理",
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
+          return;
+      }
     }
-    if ((op == L"restore" || op == L"import") &&
-        MessageBoxW(hwnd_, L"此操作会修改用户词典，确定继续？", L"万象拼音",
-                    MB_YESNO | MB_ICONQUESTION) != IDYES)
-      return;
-    RunJob(L"正在处理用户词典…", [this, args] { return configurator_.DictManagement(args); },
-           [this](bool ok) {
+    auto outcome = std::make_shared<DictionaryOutcome>();
+    RunJob(L"正在处理用户词典…",
+           [this, args, outcome] { return configurator_.DictManagement(args, outcome.get()); },
+           [this, target, outcome](bool ok) {
+             if (outcome->completed) dictionary_ = target;
              LoadDictionaries();
-             SetStatus(ok ? L"词典操作完成" : L"词典操作失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
+             SetStatus(outcome->message.empty() ? L"词典操作失败，请查看日志" : outcome->message,
+                       ok ? StatusKind::Success : StatusKind::Error);
              BuildPage();
            });
   }
@@ -3359,21 +3450,16 @@ class SettingsCenter {
     auto outcome = std::make_shared<SyncOutcome>();
     RunJob(L"正在同步用户数据…", [this, outcome] { return configurator_.SyncUserData(outcome.get()); },
            [this, outcome](bool ok) {
-             if (ok && !outcome->notice_delivered) sync_result_.Show(outcome->directory);
+             if (ok && !outcome->notice_delivered && !outcome->directory.empty())
+               sync_result_.Show(outcome->directory);
              SetStatus(ok ? L"同步完成" : outcome->data_synced
                  ? L"数据已同步，但输入服务恢复失败，请查看日志"
-                 : L"同步失败，请查看日志", ok ? StatusKind::Success : StatusKind::Error);
-             resource_loaded_ = false;
-             if (page_ == Page::Dictionaries) {
-               if (dictionary_view_ == DictionaryView::UserWords) {
-                 LoadDictionaries();
-                 BuildPage();
-               } else if (dictionary_view_ == DictionaryView::Resources ||
-                          dictionary_view_ == DictionaryView::Library) {
-                 ReloadResourceCatalog(false);
-               } else {
-                 BuildPage();
-               }
+                 : outcome->error.empty() ? L"同步失败，请查看日志" : outcome->error,
+                 ok ? StatusKind::Success : StatusKind::Error);
+             // Sync only changes user data. Keep deployment-scoped declarations.
+             if (page_ == Page::Dictionaries && dictionary_view_ == DictionaryView::UserWords) {
+               LoadDictionaries();
+               BuildPage();
              } else if (PageWidth() != built_width_) {
                RebuildLayout();
              } else {

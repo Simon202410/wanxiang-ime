@@ -6,10 +6,12 @@
 #include <WeaselStyleColor.h>
 #include <WeaselUtility.h>
 #include <WanxiangMaintenance.h>
+#include <WanxiangDeployment.h>
 
 #include <filesystem>
 #include <map>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <vector>
 #include <regex>
@@ -104,6 +106,10 @@ void RimeWithWeaselHandler::_Setup() {
 }
 
 void RimeWithWeaselHandler::Initialize() {
+  InitializeRuntime(true);
+}
+
+void RimeWithWeaselHandler::InitializeRuntime(bool check_workspace) {
   if (m_initialized)
     return;
   m_disabled = _IsDeployerRunning() || WanxiangDeploymentPending();
@@ -112,15 +118,83 @@ void RimeWithWeaselHandler::Initialize() {
     return;
   }
 
+  m_disabled = true;
   LOG(INFO) << "Initializing la rime.";
   LOG(INFO) << "calling rime_api->initialize";
   rime_api->initialize(NULL);
   m_initialized = true;
-  LOG(INFO) << "starting Rime maintenance";
-  if (rime_api->start_maintenance(/*full_check = */ False)) {
-    m_disabled = true;
-    LOG(INFO) << "waiting for Rime maintenance";
+  // Restore the installation ID/sync directory after finalize without
+  // treating an ordinary maintenance operation as a workspace deployment.
+  rime_api->deployer_initialize(nullptr);
+  if (!rime_api->run_task("installation_update")) {
+    LOG(ERROR) << "Cannot load Rime installation information.";
+    Finalize();
+    return;
+  }
+  const auto build = WeaselUserDataPath() / L"build";
+  auto partial = ReadPartialDeployment(build);
+  auto reject_workspace = [&] {
+    LOG(ERROR) << "Workspace deployment is not safe to activate.";
+    std::error_code ec;
+    std::filesystem::remove(build / L".wanxiang-deployed", ec);
+    Finalize();
+  };
+  if (!partial) {
+    reject_workspace();
+    return;
+  }
+  // An already-known partial batch must not trigger another expensive
+  // failed compilation on server startup or each UserDB/sync operation.
+  if (check_workspace && !partial->degraded()) {
+    const bool launched = rime_api->start_maintenance(False);
+    std::error_code ec;
+    if (launched) std::filesystem::remove(build / L".wanxiang-deployed", ec);
     rime_api->join_maintenance_thread();
+    if (launched) {
+      if (ec) { reject_workspace(); return; }
+      RimeDeploymentResult result{};
+      const bool has_result = RIME_API_AVAILABLE(rime_api, get_deployment_result) &&
+                              RIME_API_AVAILABLE(rime_api, free_deployment_result) &&
+                              RIME_API_AVAILABLE(rime_api, deployment_has_other_failure);
+      bool deployed = false;
+      std::optional<PartialDeployment> new_partial;
+      if (has_result && rime_api->get_deployment_result(&result)) {
+        const bool other = rime_api->deployment_has_other_failure();
+        deployed = result.success && !other;
+        if (!deployed) new_partial = KnownPartialDeployment(result, other);
+        rime_api->free_deployment_result(&result);
+      }
+      if (new_partial) {
+        char initial[512]{};
+        deployed = RIME_API_AVAILABLE(rime_api, get_initial_schema) &&
+                   rime_api->get_initial_schema(initial, sizeof(initial)) &&
+                   new_partial->ContainsInitial(initial);
+      }
+      if (deployed)
+        deployed = rime_api->deploy_config_file("weasel.yaml", "config_version") &&
+                   WritePartialDeployment(build, new_partial) &&
+                   WriteDeploymentStamp(build, WEASEL_PRODUCT_VERSION);
+      if (!deployed) {
+        reject_workspace();
+        return;
+      }
+      partial = new_partial ? *new_partial : PartialDeployment{};
+    }
+  }
+  // After cross-process maintenance, native deployment results are no longer
+  // present. Use the exact persisted batch to filter the in-memory default
+  // list, not the source/compiled files. Verify the actual native initial
+  // scheme before allowing any TSF session to open databases.
+  if (partial->degraded()) {
+    char initial[512]{};
+    if (!FilterPartialSchemas(rime_api, *partial, m_partial_defaults) ||
+        !RIME_API_AVAILABLE(rime_api, get_initial_schema) ||
+        !rime_api->get_initial_schema(initial, sizeof(initial)) ||
+        !partial->ContainsInitial(initial)) {
+      reject_workspace();
+      return;
+    }
+    LOG(WARNING) << "Activating successful schemes only after partial deployment.";
   }
   m_disabled = false;
 
@@ -156,11 +230,57 @@ void RimeWithWeaselHandler::Initialize() {
   m_last_schema_id.clear();
 }
 
+void RimeWithWeaselHandler::PrewarmIdleResources(std::atomic<bool>& cancelled) {
+  if (!m_initialized || m_disabled || m_prewarm_attempted ||
+      !m_session_status_map.empty() || cancelled.load(std::memory_order_relaxed) ||
+      !RIME_API_AVAILABLE(rime_api, get_initial_schema) ||
+      !RIME_API_AVAILABLE(rime_api, prewarm_schema_interruptible) ||
+      !RIME_API_AVAILABLE(rime_api, free_string_list) ||
+      !RIME_API_AVAILABLE(rime_api, release_prewarm))
+    return;
+  m_prewarm_attempted = true;
+  char schema[512] = {};
+  if (!rime_api->get_initial_schema(schema, sizeof(schema)) || !schema[0])
+    return;
+
+  // Rime opens only read-only resources, not UserDB. Desktop sessions do
+  // not use the mobile code-choice layers. Bound speculative work, and let
+  // any foreground request interrupt it before acquiring the engine lock.
+  struct Budget {
+    std::atomic<bool>& cancelled;
+    std::chrono::steady_clock::time_point deadline;
+  } budget{cancelled, std::chrono::steady_clock::now() + std::chrono::milliseconds(350)};
+  RimeStringList paths{};
+  m_prewarm_pinned = rime_api->prewarm_schema_interruptible(
+      schema, &paths, False, [](void* data) -> Bool {
+        const auto& b = *static_cast<Budget*>(data);
+        return (b.cancelled.load(std::memory_order_relaxed) ||
+                std::chrono::steady_clock::now() >= b.deadline) ? True : False;
+      }, &budget);
+  rime_api->free_string_list(&paths);
+  // A foreground request may have arrived at the final native checkpoint.
+  if (!m_prewarm_pinned) {
+    // Even a failure copying the result paths can leave native pins behind.
+    rime_api->release_prewarm();
+  } else if (cancelled.load(std::memory_order_relaxed)) {
+    ReleasePrewarm();
+  }
+}
+
+void RimeWithWeaselHandler::ReleasePrewarm() {
+  if (m_prewarm_pinned && RIME_API_AVAILABLE(rime_api, release_prewarm))
+    rime_api->release_prewarm();
+  m_prewarm_pinned = false;
+}
+
 void RimeWithWeaselHandler::Finalize() {
   m_active_session = 0;
   m_disabled = true;
   m_session_status_map.clear();
+  m_prewarm_attempted = false;
   if (m_initialized) {
+    ReleasePrewarm();
+    if (m_partial_defaults.ptr) rime_api->config_close(&m_partial_defaults);
     LOG(INFO) << "Finalizing la rime.";
     rime_api->finalize();
     m_initialized = false;
@@ -178,12 +298,17 @@ DWORD RimeWithWeaselHandler::FindSession(WeaselSessionId ipc_id) {
 
 DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
   if (m_disabled) {
+    if (_IsDeployerRunning())
+      return 0;
     DLOG(INFO) << "Trying to resume service.";
     EndMaintenance();
     if (m_disabled)
       return 0;
   }
   RimeSessionId session_id = (RimeSessionId)rime_api->create_session();
+  // The real session now owns its resources. Do not keep an extra pin for
+  // the initial schema throughout the lifetime of a multi-session server.
+  ReleasePrewarm();
   if (!session_id) {
     LOG(ERROR) << "Rime could not create an input session.";
     return 0;
@@ -245,7 +370,7 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
 }
 
 void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
-  if (!m_initialized)
+  if (!m_initialized || m_disabled)
     return;
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
@@ -514,15 +639,19 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.is_last_page = ctx.menu.is_last_page;
 }
 
-void RimeWithWeaselHandler::StartMaintenance() {
-  m_session_status_map.clear();
+bool RimeWithWeaselHandler::StartMaintenance() {
+  // Finalize closes input sessions, UserDBs and read-only prewarm resources.
+  // Only acknowledge the request after it has returned.
   Finalize();
   _UpdateUI(0);
+  return m_disabled && !m_initialized;
 }
 
 bool RimeWithWeaselHandler::EndMaintenance() {
   if (m_disabled) {
-    Initialize();
+    // The deployer has already completed and joined the requested operation.
+    // Rechecking modification times here could launch a second deployment.
+    InitializeRuntime(false);
     _UpdateUI(0);
   }
   return m_initialized && !m_disabled;
@@ -533,6 +662,19 @@ bool RimeWithWeaselHandler::SelectRuntimeSetting(
     const std::vector<std::string>& values) {
   if (m_disabled || !RIME_API_AVAILABLE(rime_api, select_setting))
     return false;
+  // A persisted setting may change the resources selected on first use.
+  ReleasePrewarm();
+  if (m_partial_defaults.ptr) {
+    bool allowed = false;
+    const auto count = rime_api->config_list_size(&m_partial_defaults, "schema_list");
+    for (size_t i = 0; i < count; ++i) {
+      const auto key = "schema_list/@" + std::to_string(i) + "/schema";
+      char id[512]{};
+      if (rime_api->config_get_string(&m_partial_defaults, key.c_str(), id, sizeof(id)) &&
+          schema == id) { allowed = true; break; }
+    }
+    if (!allowed) return false;
+  }
   std::vector<const char*> selected;
   for (const auto& value : values)
     selected.push_back(value.c_str());
@@ -561,16 +703,22 @@ bool RimeWithWeaselHandler::SelectRuntimeSetting(
 void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
                                       const std::string& opt,
                                       bool val) {
-  // from no-session client, not actual typing session
-  if (!ipc_id) {
-    if (m_global_ascii_mode && opt == "ascii_mode") {
-      for (auto& pair : m_session_status_map)
-        rime_api->set_option(to_session_id(pair.first), "ascii_mode", val);
-    } else {
-      rime_api->set_option(to_session_id(m_active_session), opt.c_str(), val);
-    }
+  if (!m_initialized || m_disabled) return;
+  const auto apply = [&](WeaselSessionId id) {
+    const auto found = m_session_status_map.find(id);
+    if (found == m_session_status_map.end() || !found->second.session_id) return;
+    const auto session = found->second.session_id;
+    // Explicit switch selection follows EVO persistence and reset semantics.
+    // The platform ASCII toggle must also work in schemes without an ASCII switch.
+    if (RIME_API_AVAILABLE(rime_api, select_switch) &&
+        rime_api->select_switch(session, opt.c_str(), val))
+      return;
+    if (opt == "ascii_mode") rime_api->set_option(session, opt.c_str(), val);
+  };
+  if (!ipc_id && m_global_ascii_mode && opt == "ascii_mode") {
+    for (const auto& pair : m_session_status_map) apply(pair.first);
   } else {
-    rime_api->set_option(to_session_id(ipc_id), opt.c_str(), val);
+    apply(ipc_id ? ipc_id : m_active_session);
   }
   // refresh UI (and tray icon) so the option change takes effect immediately,
   // e.g. when toggling ascii_mode from the TSF language bar

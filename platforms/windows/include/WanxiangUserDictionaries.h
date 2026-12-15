@@ -10,6 +10,18 @@
 
 namespace weasel {
 
+inline constexpr wchar_t kUserDbSnapshotSuffix[] = L".userdb.tsv";
+
+// EVO validates the basename against /db_name before merging a snapshot.
+inline std::wstring DictionaryFromSnapshot(const std::filesystem::path& file) {
+  const auto name = file.filename().wstring();
+  constexpr size_t suffix = sizeof(kUserDbSnapshotSuffix) / sizeof(wchar_t) - 1;
+  if (name.size() <= suffix || name.front() == L'.' ||
+      name.compare(name.size() - suffix, suffix, kUserDbSnapshotSuffix) != 0)
+    return {};
+  return name.substr(0, name.size() - suffix);
+}
+
 // Local LevelDB UserDBs are directories with the .userdb suffix directly
 // under the Rime user data directory. This is discovery only: the native
 // maintenance APIs still validate the database format/metadata when acting
