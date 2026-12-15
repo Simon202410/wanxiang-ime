@@ -10,6 +10,7 @@
 #include <WeaselConstants.h>
 #include <WeaselIPC.h>
 #include <WanxiangRefresh.h>
+#include <WanxiangServiceControl.h>
 #include <WanxiangSyncResult.h>
 #include <WanxiangSyncIdentity.h>
 #include <WanxiangUserDictionaries.h>
@@ -3220,11 +3221,85 @@ class SettingsCenter {
                 MB_OK | (attempted && !activated ? MB_ICONWARNING : MB_ICONINFORMATION));
   }
 
+  // The deployer and server both bind Rime's paths at startup. Release the
+  // old server first and let a fresh deployer reopen the new workspace.
+  static int SwitchUserDirectory(const fs::path& target, bool reset) {
+    const auto root = WeaselSharedDataPath().parent_path();
+    std::error_code ec;
+    const auto folder = fs::weakly_canonical(target, ec);
+    if (ec || !folder.is_absolute() || folder == folder.root_path() ||
+        target.native().size() >= 240 || folder.native().size() >= 240)
+      return 1;
+    const auto program = fs::canonical(root, ec);
+    if (ec || IsWithin(program, folder) || IsWithin(folder, program)) return 1;
+    fs::create_directories(folder, ec);
+    if (ec || !fs::is_directory(folder, ec)) return 1;
+    {
+      ModelStage probe(folder);
+      if (probe.path.empty()) return 1;
+    }
+
+    weasel::MaintenanceMutex guard(weasel::kMaintenanceOperationMutex);
+    if (!guard) return 1;
+    HWND server = FindWindowW(WEASEL_IPC_WINDOW, nullptr);
+    if (server) {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(server, &pid);
+      HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+      if (!process) return 1;
+      const auto reply = weasel::SendServiceControl(WEASEL_IPC_SHUTDOWN_SERVER, 0, pid);
+      const DWORD wait = WaitForSingleObject(process,
+          reply == weasel::ControlReply::Accepted ? 15000 : 2000);
+      CloseHandle(process);
+      if (wait != WAIT_OBJECT_0) return 1;
+    }
+    const auto status = reset
+        ? RegDeleteKeyValueW(HKEY_CURRENT_USER, kOnboardingKey, L"UserDataDir")
+        : RegSetKeyValueW(HKEY_CURRENT_USER, kOnboardingKey, L"UserDataDir", REG_SZ,
+              target.c_str(), static_cast<DWORD>((target.native().size() + 1) * sizeof(wchar_t)));
+    if (status == ERROR_SUCCESS || (reset && status == ERROR_FILE_NOT_FOUND))
+      return 0;
+    guard.Release();
+    if (server) weasel::LaunchInstalledCommand(root.wstring(), L"WanxiangServer.exe", L"/start");
+    return 1;
+  }
+
+  void ChooseUserDirectory(bool reset) {
+    if (busy_ || weasel::MaintenanceOperationActive()) return;
+    const auto current = WeaselUserDataPath();
+    const auto target = reset ? WanxiangDefaultUserDataPath() :
+        fs::path(PickPath(hwnd_, true, false, L"", L"", L"选择用户数据目录", current));
+    if (target.empty()) return;
+    if (!reset && !_wcsicmp(current.c_str(), target.c_str())) return;
+    const std::wstring prompt = L"将使用以下用户数据目录：\n\n" + target.wstring() +
+        L"\n\n旧目录的文件会保留，不会自动迁移。设置窗口将关闭，输入服务会短暂停止，"
+        L"重新部署后自动启动。是否继续？";
+    if (MessageBoxW(hwnd_, prompt.c_str(), L"切换用户数据目录",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
+    RunJob(L"正在切换用户数据目录…",
+           [target, reset] { return SwitchUserDirectory(target, reset); },
+           [this](bool ok) {
+             if (!ok) {
+               SetStatus(L"切换失败，请检查目录权限、路径长度和输入服务状态", StatusKind::Error);
+               UpdateChrome();
+               return;
+             }
+             RememberPlacement();
+             result_ = kUserDirectoryChanged;
+             DestroyWindow(hwnd_);
+           });
+  }
+
   void BuildData(int width, int& y) {
     Heading(L"数据管理", L"管理方案、语言模型与用户数据。", width, y);
     IconLabel(Glyph::Folder, L"用户数据目录", kMargin, y, width, 26);
     y += 32;
     Label(WeaselUserDataPath().wstring(), kMargin, y, width, 44, false, true, false, true);
+    y += 48;
+    IconButton(Glyph::FolderOpen, L"更改目录", kMargin, y, 118, 34,
+               [this] { ChooseUserDirectory(false); });
+    IconButton(Glyph::Refresh, L"恢复默认目录", kMargin + 128, y, 136, 34,
+               [this] { ChooseUserDirectory(true); });
     y += 48;
     IconButton(Glyph::FolderOpen, L"打开文件夹", kMargin, y, 118, 34, [] {
       ShellExecuteW(nullptr, L"open", WeaselUserDataPath().c_str(), nullptr, nullptr, SW_SHOWNORMAL);

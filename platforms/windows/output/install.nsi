@@ -1,5 +1,8 @@
 ﻿; Wanxiang Pinyin installer. Derived frontend retains the original GPL license.
 !include "LogicLib.nsh"
+!include "nsDialogs.nsh"
+Var UserFolder
+Var UserFolderLabel
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
@@ -42,6 +45,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Based on GPL-3.0 Weasel, RIME Devel
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPagePre
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom UserFolderPage UserFolderLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\WanxiangDeployer.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开万象拼音设置引导"
@@ -286,6 +290,74 @@ Function DirectoryPagePre
   Abort
 FunctionEnd
 
+Function UserFolderPage
+  StrCmp $RegisteredRoot "" +2
+  Abort
+  !insertmacro MUI_HEADER_TEXT "用户数据目录" "在首次部署前选择方案、用户词典和模型的存放位置。"
+  nsDialogs::Create 1018
+  Pop $0
+  StrCmp $0 error 0 +2
+  Abort
+  ${NSD_CreateLabel} 0 0 100% 28u "默认沿用已有设置。新用户使用当前用户的 %APPDATA%\wanxiang-ime。选择其他目录不会迁移旧数据。"
+  Pop $0
+  ${NSD_CreateLabel} 0 36u 100% 44u ""
+  Pop $UserFolderLabel
+  ${NSD_CreateButton} 0 86u 88u 16u "选择文件夹…"
+  Pop $0
+  ${NSD_OnClick} $0 BrowseUserFolder
+  ${NSD_CreateButton} 96u 86u 88u 16u "沿用默认设置"
+  Pop $0
+  ${NSD_OnClick} $0 ResetUserFolder
+  Call ShowUserFolder
+  nsDialogs::Show
+FunctionEnd
+
+Function ShowUserFolder
+  StrCpy $0 $UserFolder
+  StrCmp $0 "" 0 +2
+  StrCpy $0 "沿用已有设置或使用默认目录"
+  ${NSD_SetText} $UserFolderLabel "$0"
+FunctionEnd
+
+Function BrowseUserFolder
+  Pop $0
+  nsDialogs::SelectFolderDialog "选择用户数据目录" "$UserFolder"
+  Pop $0
+  StrCmp $0 error +3
+  StrCpy $UserFolder $0
+  Call ShowUserFolder
+FunctionEnd
+
+Function ResetUserFolder
+  Pop $0
+  StrCpy $UserFolder ""
+  Call ShowUserFolder
+FunctionEnd
+
+Function UserFolderLeave
+  StrCmp $UserFolder "" done
+  !insertmacro NormalizeAbsolutePath "$UserFolder" $4
+  StrLen $0 $4
+  IntCmp $0 3 invalid invalid 0
+  IntCmp $0 240 invalid 0 invalid
+  IfFileExists "$4\*.*" 0 invalid
+  ; Reject nesting in either direction, including a changed program path on Back.
+  StrCpy $1 "$4\"
+  StrCpy $2 "$INSTDIR\"
+  StrLen $3 $1
+  StrCpy $5 $2 $3
+  StrCmp $5 $1 invalid
+  StrLen $3 $2
+  StrCpy $5 $1 $3
+  StrCmp $5 $2 invalid
+  StrCpy $UserFolder $4
+  Return
+invalid:
+  MessageBox MB_OK|MB_ICONEXCLAMATION "请选择独立的用户文件夹，不可与安装目录重叠、使用磁盘根目录或过长路径。"
+  Abort
+done:
+FunctionEnd
+
 Function DirectoryPageLeave
   Call ValidateInstallRoot
   StrCmp $RootOK 1 +3
@@ -448,6 +520,13 @@ data_ready:
   IfErrors install_failed
 
   ClearErrors
+  ; Persist an explicit choice before TSF registration can start the service.
+  ${If} $UserFolder != ""
+    StrCpy $FailureCode 31
+    ExecWait '"$INSTDIR\WanxiangSetup.exe" /desktop-userdir:$UserFolder' $0
+    IfErrors install_failed
+    StrCmp $0 "0" 0 install_failed
+  ${EndIf}
   ReadRegStr $1 HKCU "${PRODUCT_KEY}" "Profile"
   StrCpy $2 "/s"
   ${If} $1 == "hant"

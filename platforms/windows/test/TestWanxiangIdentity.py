@@ -68,6 +68,10 @@ section = installer.split('Section "Wanxiang Pinyin"', 1)[1].split('SectionEnd',
 assert 'WanxiangDeployer.exe" /install' not in section
 assert 'ExecWait \'"$INSTDIR\\WanxiangDeployer.exe" /deploy' not in section
 assert 'Call ValidateInstallRoot' in section
+assert installer.index("Page custom UserFolderPage UserFolderLeave") < installer.index("!insertmacro MUI_PAGE_INSTFILES")
+assert 'StrCmp $RegisteredRoot "" +2' in installer.split("Function UserFolderPage\n")[1].split("FunctionEnd")[0]
+assert section.index('/desktop-userdir:') < section.index('WanxiangSetup.exe" $2')
+assert 'GetShellWindow()' in setup and 'RegSetKeyValueW(HKEY_USERS' in setup
 assert 'kernel32::GetFullPathNameW(w r5,' in installer
 assert not re.search(r'(?m)^\s*GetFullPathName\s', installer), (
     'NSIS GetFullPathName rejects nonexistent custom installation destinations')
@@ -144,6 +148,13 @@ assert "wWinMain(" in deployer and "DetachGuiConsole" not in deployer
 assert "RunDeploymentPanel" not in deployer and "deploy_now_" not in center
 assert "RequestExistingMaintenance(" in deployer
 assert "case kRequestBackgroundMaintenance:" in center
+switch_dir = center.split("static int SwitchUserDirectory(", 1)[1].split("void ChooseUserDirectory(", 1)[0]
+assert switch_dir.index("ModelStage probe") < switch_dir.index("WEASEL_IPC_SHUTDOWN_SERVER")
+assert switch_dir.index("WAIT_OBJECT_0") < switch_dir.index("RegSetKeyValueW")
+assert "RegDeleteKeyValueW" in switch_dir and "IsWithin(program, folder)" in switch_dir
+assert "ChooseUserDirectory(false)" in center and "ChooseUserDirectory(true)" in center
+assert deployer.rindex("CloseHandle(hMutex)") < deployer.index("ret == kUserDirectoryChanged")
+assert 'L"WanxiangDeployer.exe", L"/deploy-menu"' in deployer
 tray = (ROOT / "WeaselServer/WeaselServerApp.cpp").read_text(encoding="utf-8-sig")
 assert 'MaintenanceKind::Deploy' in tray and 'MaintenanceKind::Sync' in tray
 assert 'L"/deploy-ui"' not in tray

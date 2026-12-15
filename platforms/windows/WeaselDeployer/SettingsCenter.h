@@ -2,6 +2,7 @@
 #include <windows.h>
 
 class Configurator;
+inline constexpr int kUserDirectoryChanged = 0x5744;
 
 // Shared by the interactive entry points and the existing window.
 inline constexpr wchar_t kWanxiangSettingsWindowClass[] = L"WanxiangSettingsCenter";

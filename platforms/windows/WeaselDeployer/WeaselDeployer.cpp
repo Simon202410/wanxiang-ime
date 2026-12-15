@@ -253,6 +253,19 @@ static int RunApplication(int argc, wchar_t* argv[]) {
   if (hMutex) {
     CloseHandle(hMutex);
   }
+  // Do not reuse the Rime instance initialized against the previous path.
+  // Release the exclusive owner before launching the background deployer.
+  if (interactive && ret == kUserDirectoryChanged) {
+    const auto root = WeaselSharedDataPath().parent_path().wstring();
+    if (weasel::LaunchInstalledCommand(root, L"WanxiangDeployer.exe", L"/deploy-menu")) {
+      ret = 0;
+    } else {
+      weasel::LaunchInstalledCommand(root, L"WanxiangServer.exe", L"/start");
+      MessageBoxW(nullptr, L"已切换用户目录，未能启动部署，请手动重新部署。",
+                  L"万象拼音", MB_OK | MB_ICONWARNING);
+      ret = 1;
+    }
+  }
   // An offline result must not keep the exclusive settings/deployer owner
   // alive. All engine work and locks have finished before waiting for a click.
   if (ret == 0 && sync_result) {

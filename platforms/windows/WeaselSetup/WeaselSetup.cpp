@@ -6,6 +6,8 @@
 #include "resource.h"
 #include "WeaselUtility.h"
 #include <thread>
+#include <sddl.h>
+#include <vector>
 
 #include "InstallOptionsDlg.h"
 #include "UpgradePreflight.h"
@@ -219,7 +221,39 @@ LPCTSTR GetParamByPrefix(LPCTSTR lpCmdLine, LPCTSTR prefix) {
              : 0;
 }
 
+// The interactive desktop can belong to a different account than the
+// elevated installer. Only write the selected path, never touch its contents
+// as administrator. The desktop user's service opens the directory.
+static int SetDesktopUserDirectory(const wchar_t* path) {
+  if (!path || !*path || wcslen(path) >= 240 || !fs::path(path).is_absolute())
+    return 1;
+  DWORD pid = 0;
+  if (!GetWindowThreadProcessId(GetShellWindow(), &pid) || !pid) return 1;
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return 1;
+  HANDLE token = nullptr;
+  const BOOL opened = OpenProcessToken(process, TOKEN_QUERY, &token);
+  CloseHandle(process);
+  if (!opened) return 1;
+  DWORD length = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &length);
+  std::vector<BYTE> buffer(length);
+  const BOOL read = length && GetTokenInformation(token, TokenUser,
+      buffer.data(), length, &length);
+  CloseHandle(token);
+  if (!read) return 1;
+  LPWSTR sid = nullptr;
+  if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid,
+                             &sid)) return 1;
+  const std::wstring key = std::wstring(sid) + L"\\Software\\Wanxiang\\IME";
+  LocalFree(sid);
+  return RegSetKeyValueW(HKEY_USERS, key.c_str(), L"UserDataDir", REG_SZ, path,
+      static_cast<DWORD>((wcslen(path) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS ? 0 : 1;
+}
+
 static int Run(LPTSTR lpCmdLine) {
+  if (auto path = GetParamByPrefix(lpCmdLine, L"/desktop-userdir:"))
+    return SetDesktopUserDirectory(path);
   constexpr bool silent = true;
   if (!wcscmp(L"/launch-settings", lpCmdLine) ||
       !wcscmp(L"/launch-service", lpCmdLine)) {
