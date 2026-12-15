@@ -6,12 +6,44 @@
 #include <fstream>
 #include "../WeaselServer/MaintenanceNotice.h"
 #include "../WeaselDeployer/SettingsIcons.h"
+#include "../WeaselDeployer/SettingsRuntimeSummary.h"
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <set>
 
 int main() {
+  {
+    struct Value { std::string value; std::wstring label; bool selected, original; };
+    struct Group { std::string id; std::vector<Value> values; };
+    struct Runtime { bool loaded; std::vector<Group> groups; };
+    Runtime runtime{true, {{"aux_types", {{"aux", L"Auxiliary", true, true}}},
+                           {"input_types", {{"pinyin", L"\u5168\u62fc", false, true},
+                                            {"zrm", L"\u81ea\u7136\u7801", true, false}}}}};
+    // A pending selection must not masquerade as the applied input type.
+    auto summary = settings_summary::InputType(runtime);
+    assert(summary.key == "pinyin" && summary.label == L"\u5168\u62fc");
+    runtime.groups[1].values[0].original = false;
+    runtime.groups[1].values[1].original = true;
+    summary = settings_summary::InputType(runtime);
+    assert(summary.key == "zrm" && summary.label == L"\u81ea\u7136\u7801");
+    runtime.groups[1].values[0].original = true;
+    assert(settings_summary::InputType(runtime).label == L"\u5168\u62fc +1");
+    runtime.groups[1].values[0].original = false;
+    runtime.groups[1].values[1].original = false;
+    assert(settings_summary::InputType(runtime).label.empty());
+    runtime.groups.pop_back();
+    assert(settings_summary::InputType(runtime).label.empty());
+    runtime.loaded = false;
+    assert(settings_summary::InputType(runtime).label.empty());
+    const auto pinyin = settings_summary::Colors("pinyin", false, false);
+    const auto zrm = settings_summary::Colors("zrm", false, false);
+    const auto dark = settings_summary::Colors("pinyin", true, false);
+    const auto contrast = settings_summary::Colors("pinyin", false, true);
+    assert(pinyin.background != zrm.background && pinyin.background != dark.background);
+    assert(contrast.background == GetSysColor(COLOR_WINDOW));
+    assert(contrast.foreground == GetSysColor(COLOR_WINDOWTEXT));
+  }
   {
     using weasel::SyncDirectoryRename;
     using weasel::RenameSyncDeviceDirectory;

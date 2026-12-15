@@ -3,6 +3,7 @@
 #include "Configurator.h"
 #include "ResourceImports.h"
 #include "SettingsIcons.h"
+#include "SettingsRuntimeSummary.h"
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
 #include <WeaselConstants.h>
@@ -115,7 +116,7 @@ constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
 enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
 enum class DictionaryView { Resources, UserWords, Library };
-enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, Preview, Disclosure };
+enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, Preview, Disclosure, RuntimeSummary };
 enum class StatusKind { Info, Busy, Success, Error };
 enum class ModelPhase { Idle, Downloading, Cancelling, Installing };
 enum class ModelResult { Success, Cancelled, Network, Http, Length, Space, File, Format, Install };
@@ -1189,6 +1190,7 @@ class SettingsCenter {
     high_contrast_ = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
                      (contrast.dwFlags & HCF_HIGHCONTRASTON);
     const bool dark = !high_contrast_ && IsUserDarkMode() != FALSE;
+    dark_palette_ = dark;
     palette_ = SystemPalette(dark, high_contrast_);
     HBRUSH canvas = CreateSolidBrush(palette_.canvas);
     HBRUSH surface = CreateSolidBrush(palette_.surface);
@@ -1316,6 +1318,7 @@ class SettingsCenter {
     KillTimer(hwnd_, kUserDictionaryRefreshTimer);
     dictionary_combo_ = nullptr;
     dictionary_buttons_.clear();
+    runtime_summary_buttons_.clear();
     for (const auto& child : children_) {
       RemoveTip(child.window);
       actions_.erase(child.window);
@@ -1726,10 +1729,16 @@ class SettingsCenter {
       const bool checked = Contains(selected_, schema.id);
       const bool deployed = std::any_of(compiled_.begin(), compiled_.end(),
           [&](const auto& item) { return item.id == schema.id; });
-      const bool expandable = page_ == Page::Schemas && checked && deployed;
+      // Reuse the deployed runtime cache; do not reopen configs for a
+      // collapsed card. Unsupported schemes have no invented settings.
+      const auto* runtime = page_ == Page::Schemas && checked && deployed
+          ? &Runtime(schema.id) : nullptr;
+      const bool expandable = runtime && (!runtime->loaded || !runtime->groups.empty());
       const bool expanded = expandable && expanded_schemas_.count(schema.id) != 0;
+      const auto summary = runtime ? settings_summary::InputType(*runtime)
+                                   : settings_summary::InputSummary{};
       const int right = x + width - 12;
-      const int status_right = expandable ? right - 44 : right;
+      const int status_right = right;
       Checkbox(schema.name, x + 12, y, (std::max)(80, status_right - x - 116),
                checked, true, [this, id = schema.id](bool value) {
         auto found = std::find(selected_.begin(), selected_.end(), id);
@@ -1746,14 +1755,31 @@ class SettingsCenter {
           BuildPage();
         });
       }
+      // Reuse the existing secondary line: scheme ID on the left, one
+      // input-type capsule and a discoverable expansion link on the right.
+      int detail_right = right;
       if (expandable) {
-        PageButton(expanded ? L"收起方案设置" : L"展开方案设置", right - 36, y, 36, 30,
-            [this, id = schema.id] {
-              if (!expanded_schemas_.erase(id)) expanded_schemas_.insert(id);
-              BuildPage();
-            }, ButtonKind::Disclosure);
+        const auto toggle = [this, id = schema.id] {
+          if (!expanded_schemas_.erase(id)) expanded_schemas_.insert(id);
+          BuildPage();
+        };
+        constexpr int link_width = 100;
+        PageButton(expanded ? L"收起设置" : L"更多设置", right - link_width,
+                   y + 29, link_width, 25, toggle, ButtonKind::Disclosure);
+        detail_right -= link_width + 8;
+        if (!summary.label.empty()) {
+          const int chip_width = (std::min)(170, (std::max)(48, detail_right - (x + 40) - 72));
+          HWND chip = PageButton(summary.label, detail_right - chip_width, y + 29,
+                                 chip_width, 25, toggle, ButtonKind::RuntimeSummary);
+          if (chip) {
+            runtime_summary_buttons_[chip] = schema.id;
+            SetTip(chip, L"输入类型：" + summary.label + L" · 点击展开或收起设置");
+          }
+          detail_right -= chip_width + 8;
+        }
       }
-      Label(u8tow(schema.id), x + 40, y + 30, width - 64, 22, false, true);
+      Label(u8tow(schema.id), x + 40, y + 31,
+            (std::max)(1, detail_right - (x + 40)), 22, false, true);
       y += 54;
       if (page_ == Page::Schemas && checked && !deployed) {
         Label(L"部署后可设置此方案的运行时选项。", x + 40, y, width - 64, 28, false, true);
@@ -2167,6 +2193,19 @@ class SettingsCenter {
       Runtime(schema.id);
   }
 
+  void UpdateRuntimeSummaryButtons() {
+    // Update the confirmed state only, including intermediate acknowledgments
+    // in a queued batch. Never rebuild a focused runtime control for a badge.
+    for (const auto& item : runtime_summary_buttons_) {
+      const auto found = runtime_.find(item.second);
+      if (found == runtime_.end()) continue;
+      const auto summary = settings_summary::InputType(found->second);
+      SetWindowTextW(item.first, summary.label.c_str());
+      SetTip(item.first, L"输入类型：" + summary.label + L" · 点击展开或收起设置");
+      InvalidateRect(item.first, nullptr, FALSE);
+    }
+  }
+
   void BuildRuntime(const std::string& schema, int x, int width, int& y) {
     auto& data = Runtime(schema);
     if (!data.loaded) {
@@ -2317,6 +2356,7 @@ class SettingsCenter {
                                          value.value) != change.values.end();
           }
         }
+        UpdateRuntimeSummaryButtons();
         if (RuntimeDirty()) {
           SaveRuntime(std::move(then));
           return;
@@ -3377,6 +3417,56 @@ class SettingsCenter {
       return TRUE;
     }
     bool disabled = (item.itemState & ODS_DISABLED) != 0;
+    if (info.kind == ButtonKind::RuntimeSummary || info.kind == ButtonKind::Disclosure) {
+      const int length = GetWindowTextLengthW(item.hwndItem);
+      std::wstring label(static_cast<size_t>(length) + 1, L'\0');
+      GetWindowTextW(item.hwndItem, label.data(), length + 1);
+      label.resize(length);
+      const bool hovered = !disabled && hot_ == item.hwndItem;
+      const bool pressed = !disabled && (item.itemState & ODS_SELECTED);
+      Fill(dc, rect, ControlBackground(item.hwndItem));
+      if (info.kind == ButtonKind::RuntimeSummary) {
+        const auto owner = runtime_summary_buttons_.find(item.hwndItem);
+        const auto data = owner != runtime_summary_buttons_.end()
+            ? runtime_.find(owner->second) : runtime_.end();
+        const auto summary = data != runtime_.end()
+            ? settings_summary::InputType(data->second) : settings_summary::InputSummary{};
+        const auto tone = settings_summary::Colors(summary.key,
+            dark_palette_, high_contrast_);
+        auto old = SelectObject(dc, small_);
+        SIZE measured{};
+        GetTextExtentPoint32W(dc, label.c_str(), static_cast<int>(label.size()), &measured);
+        SelectObject(dc, old);
+        const int max_width = static_cast<int>(rect.right - rect.left);
+        const int pill_width = (std::min)(max_width, (std::max)(Px(48), static_cast<int>(measured.cx) + Px(20)));
+        RECT pill{rect.right - pill_width, rect.top + Px(1), rect.right, rect.bottom - Px(1)};
+        const COLORREF background = disabled ? palette_.canvas : pressed ? palette_.pressed : tone.background;
+        const COLORREF foreground = disabled ? palette_.muted : tone.foreground;
+        Rounded(dc, pill, background, hovered || pressed ? tone.foreground :
+                high_contrast_ ? GetSysColor(COLOR_WINDOWTEXT) : background, Px(24));
+        pill.left += Px(9);
+        pill.right -= Px(9);
+        Text(dc, pill, label, small_, foreground, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+      } else {
+        if (hovered || pressed)
+          Rounded(dc, rect, pressed ? palette_.pressed : palette_.hover,
+                  palette_.border, Px(8));
+        const COLORREF color = disabled ? palette_.muted : palette_.heading;
+        RECT text = rect;
+        text.right -= Px(20);
+        Text(dc, text, label, small_, color, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        const int size = Px(14);
+        settings_icons::Draw(dc, !label.empty() && label.front() == L'收'
+            ? Glyph::ChevronUp : Glyph::ChevronDown, rect.right - Px(17),
+            (rect.top + rect.bottom - size) / 2, size, color);
+      }
+      if ((item.itemState & ODS_FOCUS) && !disabled) {
+        RECT focus = item.rcItem;
+        InflateRect(&focus, -2, -2);
+        DrawFocusRect(dc, &focus);
+      }
+      return TRUE;
+    }
     const bool child_nav = info.kind == ButtonKind::NavigationChild;
     const bool navigation = child_nav || info.kind == ButtonKind::Navigation;
     const bool group = !wizard_ && info.kind == ButtonKind::Navigation &&
@@ -3423,7 +3513,7 @@ class SettingsCenter {
         rect.right -= arrow + Px(4);
       }
       align = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
-    } else if (info.icon != Glyph::None && info.kind != ButtonKind::Disclosure) {
+    } else if (info.icon != Glyph::None) {
       // Center the icon and text as a single group, retaining a small gap
       // at either edge even for long translated captions.
       const int size = Px(16), gap = Px(5), margin = Px(6);
@@ -3439,16 +3529,7 @@ class SettingsCenter {
       rect.right -= margin;
       align = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
     }
-    if (info.kind == ButtonKind::Disclosure) {
-      const int cx = (rect.left + rect.right) / 2;
-      const int cy = (rect.top + rect.bottom) / 2;
-      const int size = Px(18);
-      settings_icons::Draw(dc, buffer[0] == L'收' ? Glyph::ChevronUp : Glyph::ChevronDown,
-                           cx - size / 2, cy - size / 2, size,
-                           disabled ? palette_.muted : palette_.accent);
-    } else {
-      Text(dc, rect, buffer, child_nav ? small_ : selected ? section_ : font_, color, align);
-    }
+    Text(dc, rect, buffer, child_nav ? small_ : selected ? section_ : font_, color, align);
     if ((item.itemState & ODS_FOCUS) && !disabled) {
       RECT focus = item.rcItem;
       InflateRect(&focus, -3, -3);
@@ -3746,7 +3827,7 @@ class SettingsCenter {
   bool background_deploy_ = false, close_after_maintenance_ = false;
   std::optional<WPARAM> deferred_settings_action_;
   bool sizing_ = false, runtime_saving_ = false;
-  bool high_contrast_ = false;
+  bool high_contrast_ = false, dark_palette_ = false;
   SettingsPalette palette_;
   HWND tooltip_ = nullptr;
   std::map<HWND, std::wstring> tips_;
@@ -3783,6 +3864,7 @@ class SettingsCenter {
   std::set<HWND> runtime_controls_;
   std::vector<HWND> suspended_controls_;
   std::map<HWND, ButtonInfo> buttons_;
+  std::map<HWND, std::string> runtime_summary_buttons_;
   std::map<HWND, std::function<void(WORD, HWND)>> actions_;
   std::vector<SchemaChoice> schemas_, compiled_;
   std::vector<std::string> selected_, original_selection_;

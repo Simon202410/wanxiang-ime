@@ -119,6 +119,9 @@ assert center.index('dictionary_nav_[0] = Button(hwnd_, L"词库导入"') < cent
 assert 'SettingsDictionaryExpanded' in center and 'dictionary_branch_' in center
 assert 'ToggleDictionaryMenu()' in center
 assert 'SettingsIcons.h' in center and 'IconButton(Glyph::FileIn' in center
+assert 'SettingsRuntimeSummary.h' in center and 'settings_summary::InputType(*runtime)' in center
+assert 'ButtonKind::RuntimeSummary' in center and 'L"更多设置"' in center
+assert 'UpdateRuntimeSummaryButtons();' in center
 refresh = (ROOT / "include/WanxiangRefresh.h").read_text(encoding="utf-8-sig")
 assert "RegisterWindowMessageW" in refresh and "EnumWindows" in refresh
 assert "PostMessageW" in refresh and "HWND_BROADCAST" not in refresh
