@@ -800,7 +800,7 @@ $installErrors = @{
     15 = 'Cannot inspect the installation target'
     20 = 'Cannot create the destination or stop the existing service'
     21 = 'Cannot write the ownership marker, binaries, or licenses'
-    22 = 'Cannot stage or replace shared scheme resources'
+    22 = 'Cannot fully remove or extract shared scheme resources'
     23 = 'Cannot write deployment marker, registration, or uninstaller'
     24 = 'TSF setup/registration failed'
     25 = 'Cannot register service autostart'
@@ -1281,7 +1281,7 @@ try {
     }
     Write-Host 'Verified locked executable blocks upgrade without changing the deployment marker.'
 
-    # A directory held without FILE_SHARE_DELETE also blocks MoveFileEx.
+    # A directory held without FILE_SHARE_DELETE prevents complete removal.
     # An upgrade must detect it before replacing program binaries or scheme files.
     $schemeDir = Join-Path $root 'data'
     $scheme = Join-Path $schemeDir 'wanxiang.schema.yaml'
@@ -1294,12 +1294,12 @@ try {
     try {
         # Self-check the fixture using the same DELETE access as UpgradePreflight.
         # A successful probe here would mean the fixture does not actually lock
-        # the directory against renaming; never mistake that for an installer bug.
+        # the directory against deletion; never mistake that for an installer bug.
         $probe = [WanxiangPathCheck]::CreateFile($schemeDir, 0x10000, 7, [IntPtr]::Zero,
             3, 0x02200000, [IntPtr]::Zero)
-        $canRename = -not $probe.IsInvalid
+        $canDelete = -not $probe.IsInvalid
         $probe.Dispose()
-        if ($canRename) { throw 'Scheme directory lock fixture does not block DELETE access' }
+        if ($canDelete) { throw 'Scheme directory lock fixture does not block DELETE access' }
         $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
         if ($blockedUpgrade.ExitCode -ne 28) {
             throw "Upgrade with locked scheme directory must return 28, got $($blockedUpgrade.ExitCode)"
@@ -1314,9 +1314,31 @@ try {
     }
     Write-Host 'Verified scheme directory lock blocks upgrade before replacement.'
 
-    # Simulate residue from a previous failed upgrade. Some filesystems detect
-    # a locked descendant during the directory probe (28); otherwise cleanup
-    # must fail explicitly (22). Either way the active data must stay intact.
+    # A locked descendant must fail before any part of the active scheme is
+    # deleted, not merely when trying to remove its now nonempty root.
+    $obsoleteDir = Join-Path $schemeDir 'wanxiang-ci-obsolete'
+    New-Item -ItemType Directory -Path $obsoleteDir -Force | Out-Null
+    $obsoleteFile = Join-Path $obsoleteDir 'old-only.lua'
+    Set-Content -LiteralPath $obsoleteFile -Value $token
+    $childLock = [IO.File]::Open($obsoleteFile, [IO.FileMode]::Open,
+        [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($blockedUpgrade.ExitCode -ne 28) {
+            throw "Upgrade with locked scheme descendant must return 28, got $($blockedUpgrade.ExitCode)"
+        }
+        if ((Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc -ne $markerBefore -or
+            (Get-FileHash -LiteralPath $settingsExe).Hash -ne $exeHashBefore -or
+            (Get-FileHash -LiteralPath $scheme).Hash -ne $schemeHash) {
+            throw 'Blocked descendant changed the active installation'
+        }
+    } finally {
+        $childLock.Dispose()
+    }
+    Write-Host 'Verified locked scheme descendant prevents destructive upgrade.'
+
+    # Old failed installers can leave data.next / data.previous. Neither is
+    # ever restored or merged. A busy legacy residue must also block cleanup.
     $stagedDir = Join-Path $root 'data.next'
     New-Item -ItemType Directory -Path $stagedDir -Force | Out-Null
     $stagedFile = Join-Path $stagedDir 'wanxiang-ci-stale.txt'
@@ -1325,21 +1347,20 @@ try {
         [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
         $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
-        if ($blockedUpgrade.ExitCode -notin @(22, 28)) {
-            throw "Upgrade with locked stale scheme file must return 22 or 28, got $($blockedUpgrade.ExitCode)"
+        if ($blockedUpgrade.ExitCode -ne 28) {
+            throw "Upgrade with locked legacy scheme residue must return 28, got $($blockedUpgrade.ExitCode)"
         }
         if ((Get-Item -LiteralPath $deploymentMarker).LastWriteTimeUtc -ne $markerBefore -or
             (Get-FileHash -LiteralPath $scheme).Hash -ne $schemeHash) {
-            throw 'Failed scheme staging modified active scheme or deployment marker'
+            throw 'Busy legacy residue changed active scheme or deployment marker'
         }
     } finally {
         $stageLock.Dispose()
     }
-    # Keep both staging and backup residue for the successful retry below.
     $previousDir = Join-Path $root 'data.previous'
     New-Item -ItemType Directory -Path $previousDir -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $previousDir 'wanxiang-ci-stale.txt') -Value $token
-    Write-Host 'Verified locked staging data preserves active scheme and can be retried.'
+    Write-Host 'Verified locked legacy residue blocks upgrade and can be retried.'
 
     # Preflight may have stopped the service during the deliberately failed upgrade.
     # Recover it before exercising a successful upgrade with a live service.
@@ -1378,9 +1399,11 @@ try {
     Check-InstallRoot
     Check-StartMenu
     Check-Payload
-    if ((Test-Path -LiteralPath $stagedDir) -or (Test-Path -LiteralPath $previousDir)) {
-        throw 'Successful upgrade did not clear staging and backup residue'
+    if ((Test-Path -LiteralPath $stagedDir) -or (Test-Path -LiteralPath $previousDir) -or
+        (Test-Path -LiteralPath $obsoleteDir)) {
+        throw 'Successful upgrade did not completely remove old shared scheme directories'
     }
+    Write-Host 'Verified clean data replacement: no old files or backup directories; manifest matches all new files.'
     $updatedService = Wait-ServiceReady $oldService 300
     if ((Get-Item -LiteralPath $stamp -Force).LastWriteTimeUtc -le $before) {
         throw 'Upgrade did not automatically refresh the workspace'

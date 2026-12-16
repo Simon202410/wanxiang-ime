@@ -11,6 +11,7 @@
 - 进程：WanxiangServer.exe、WanxiangDeployer.exe、WanxiangSetup.exe；TSF：wanxiang.dll / wanxiangx64.dll
 - 用户数据：%APPDATA%\\wanxiang-ime；不读取小狼毫的用户目录和注册表。
 - 安装目录固定为 Program Files\\wanxiang-ime，升级仅替换本产品共享方案资源；卸载保留用户数据。
+- 公共方案 `data/` 随安装包完整分发。升级先结束设置及输入服务并检查整个目录树的占用，再完整删除旧 `data/` 并直接释放新方案；不合并、备份或还原公共方案。仅清理旧版安装遗留的 `data.next/`、`data.previous/`，删除失败则终止，重试仍从清空开始。用户数据目录（含自选位置）不在此操作范围内。
 - 当前保留 `weasel.yaml` 和内部 C++ 工程名称，避免影响已有的方案前端配置以及上游源码同步。
 
 ## 构建

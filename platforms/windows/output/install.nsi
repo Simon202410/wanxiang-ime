@@ -34,7 +34,7 @@ Var RootOK
 Var RootFailure
 Var FailureCode
 Var DataFailureDetail
-Var DataSwapFailure
+Var InstallMaintenanceMutex
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
 VIAddVersionKey /LANG=2052 "ProductName" "万象拼音"
 VIAddVersionKey /LANG=2052 "CompanyName" "Wanxiang IME"
@@ -401,44 +401,9 @@ launch_settings_failed:
 launch_settings_done:
 FunctionEnd
 
-; Keep retries bounded: freshly extracted files can be briefly held by a scanner.
-; $0 is an owned source directory and $1 is its destination; do not replace
-; an existing destination. Report the native error, not just installer code 22.
-Function MoveSchemeDirectory
-  StrCpy $4 0
-move_scheme_retry:
-  System::Call 'kernel32::GetFileAttributesW(w r0) i.r3 ?e'
-  Pop $2
-  StrCmp $3 "-1" move_scheme_failed
-  IntOp $3 $3 & 0x410
-  StrCmp $3 16 0 move_scheme_not_directory
-  System::Call 'kernel32::MoveFileExW(w r0, w r1, i 0) i.r3 ?e'
-  Pop $2
-  StrCmp $3 0 0 move_scheme_ok
-  StrCmp $2 5 move_scheme_wait
-  StrCmp $2 32 move_scheme_wait
-  StrCmp $2 33 move_scheme_wait move_scheme_failed
-move_scheme_wait:
-  IntOp $4 $4 + 1
-  IntCmp $4 20 move_scheme_failed 0 move_scheme_failed
-  Sleep 250
-  Goto move_scheme_retry
-move_scheme_not_directory:
-  StrCpy $DataFailureDetail "方案路径不是普通目录：$0"
-  Goto move_scheme_report
-move_scheme_failed:
-  StrCpy $DataFailureDetail "无法重命名 $0 为 $1（系统错误 $2）。"
-move_scheme_report:
-  DetailPrint "$DataFailureDetail"
-  Return
-move_scheme_ok:
-  StrCpy $DataFailureDetail ""
-  DetailPrint "已重命名：$0 -> $1"
-FunctionEnd
-
-; Only the installer's owned staging/backup directories may be passed in $0.
-; Recheck existence even when RMDir reports success, and never follow a
-; reparse point at the staging root.
+; Only installed, owned shared-scheme directories may be passed in $0.
+; The old directory must be completely absent before opening the new one.
+; Bounded retries allow transient scanner locks to clear.
 Function RemoveSchemeDirectory
   StrCpy $4 0
 remove_scheme_retry:
@@ -461,10 +426,10 @@ remove_scheme_wait:
   Sleep 250
   Goto remove_scheme_retry
 remove_scheme_not_directory:
-  StrCpy $DataFailureDetail "方案暂存路径不是普通目录：$0"
+  StrCpy $DataFailureDetail "方案路径不是普通目录：$0"
   Goto remove_scheme_report
 remove_scheme_failed:
-  StrCpy $DataFailureDetail "无法清理方案暂存目录：$0。请关闭占用该目录的程序后重试。"
+  StrCpy $DataFailureDetail "无法完整删除方案目录：$0。请检查目录权限及文件占用后重试。"
 remove_scheme_report:
   DetailPrint "$DataFailureDetail"
   Return
@@ -473,6 +438,7 @@ remove_scheme_ok:
 FunctionEnd
 
 Section "Wanxiang Pinyin"
+  StrCpy $InstallMaintenanceMutex 0
   SetRegView 32
   ; Also validate silent /D installs before touching the destination.
   Call ValidateInstallRoot
@@ -511,7 +477,16 @@ update_busy:
   SetErrorLevel 28
   Abort
 service_stopped:
+  ; Keep the existing frontend maintenance gate alive while replacing files.
+  ; The old service must already have exited: /q respects this same gate.
+  StrCpy $FailureCode 28
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "WanxiangMaintenanceOperationMutex") p.r0 ?e'
+  Pop $1
+  StrCpy $InstallMaintenanceMutex $0
+  StrCmp $0 0 install_failed
+  StrCmp $1 183 install_failed
   StrCpy $FailureCode 21
+  ClearErrors
   FileOpen $1 "$INSTDIR\${MARKER}" w
   IfErrors install_failed
   FileWrite $1 "WanxiangIME$\r$\n"
@@ -554,68 +529,43 @@ service_stopped:
   IfErrors install_failed
 
   StrCpy $FailureCode 22
-  ; Stage the entire validated scheme, including nested Lua, dicts and Rewrite inputs.
-  ; Only these owned installation directories are replaced; AppData is never removed.
+  ; Shared scheme resources are the installer payload, never user data.
+  ; Do not rename, back up, merge or restore any previous scheme. Clear
+  ; residue from older installers first, then remove the entire active tree.
+  ; A deletion failure must stop installation before extracting any new data.
   StrCpy $DataFailureDetail "无法访问安装目录：$INSTDIR"
   ClearErrors
   SetOutPath "$INSTDIR"
   IfErrors install_failed
-  IfFileExists "$INSTDIR\data.previous" 0 no_previous
-  IfFileExists "$INSTDIR\data" 0 restore_previous
-  DetailPrint "正在清理上次安装的方案备份…"
-  StrCpy $0 "$INSTDIR\data.previous"
-  Call RemoveSchemeDirectory
-  StrCmp $DataFailureDetail "" no_previous install_failed
-restore_previous:
-  DetailPrint "正在恢复上次未完成安装的原方案…"
-  StrCpy $0 "$INSTDIR\data.previous"
-  StrCpy $1 "$INSTDIR\data"
-  Call MoveSchemeDirectory
-  StrCmp $DataFailureDetail "" 0 install_failed
-no_previous:
-  DetailPrint "正在清理方案暂存目录…"
   StrCpy $0 "$INSTDIR\data.next"
   Call RemoveSchemeDirectory
   StrCmp $DataFailureDetail "" 0 install_failed
-  DetailPrint "正在解压新方案…"
-  StrCpy $DataFailureDetail "无法解压新方案到 $INSTDIR\data.next，请检查可用磁盘空间及目录权限。"
+  StrCpy $0 "$INSTDIR\data.previous"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
+  DetailPrint "正在完整清理旧版公共方案…"
+  StrCpy $0 "$INSTDIR\data"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
+  DetailPrint "正在释放新版公共方案…"
   ClearErrors
-  SetOutPath "$INSTDIR\data.next"
-  IfErrors install_failed
+  SetOutPath "$INSTDIR\data"
+  IfErrors data_extract_failed
   File /r "data\*.*"
-  IfErrors install_failed
+  IfErrors data_extract_failed
   StrCpy $DataFailureDetail "无法切回安装目录：$INSTDIR"
   ClearErrors
   SetOutPath "$INSTDIR"
-  IfErrors install_failed
-  IfFileExists "$INSTDIR\data" 0 swap_data
-  DetailPrint "正在备份旧方案目录…"
-  StrCpy $0 "$INSTDIR\data"
-  StrCpy $1 "$INSTDIR\data.previous"
-  Call MoveSchemeDirectory
-  StrCmp $DataFailureDetail "" 0 install_failed
-swap_data:
-  DetailPrint "正在启用新方案目录…"
-  StrCpy $0 "$INSTDIR\data.next"
-  StrCpy $1 "$INSTDIR\data"
-  Call MoveSchemeDirectory
-  StrCmp $DataFailureDetail "" 0 restore_data
-  ; The new data directory is active. A scanner holding the backup must
-  ; not turn a successful activation into an installation failure.
-  StrCpy $0 "$INSTDIR\data.previous"
-  Call RemoveSchemeDirectory
+  IfErrors data_extract_failed
   Goto data_ready
-restore_data:
-  StrCpy $DataSwapFailure "$DataFailureDetail"
-  IfFileExists "$INSTDIR\data.previous" 0 swap_failed
-  DetailPrint "新方案启用失败，正在恢复旧方案…"
-  StrCpy $0 "$INSTDIR\data.previous"
-  StrCpy $1 "$INSTDIR\data"
-  Call MoveSchemeDirectory
-  StrCmp $DataFailureDetail "" swap_failed
-  StrCpy $DataSwapFailure "$DataSwapFailure$\r$\n旧方案保留于 data.previous，请关闭占用程序后重新安装。$\r$\n$DataFailureDetail"
-swap_failed:
-  StrCpy $DataFailureDetail "$DataSwapFailure"
+data_extract_failed:
+  ; Never leave an incomplete new tree intentionally. If cleanup is blocked,
+  ; the next install must still remove the entire tree before extracting.
+  ClearErrors
+  SetOutPath "$INSTDIR"
+  StrCpy $0 "$INSTDIR\data"
+  Call RemoveSchemeDirectory
+  StrCpy $DataFailureDetail "无法完整释放新方案到 $INSTDIR\data，请检查可用磁盘空间及目录权限。$\r$\n$DataFailureDetail"
   Goto install_failed
 data_ready:
   StrCpy $FailureCode 23
@@ -705,8 +655,12 @@ install_failed:
 install_generic_error:
   MessageBox MB_OK|MB_ICONSTOP "万象拼音安装失败（错误 $FailureCode）。请查看安装详情后重试。用户数据不会被安装器删除。"
 install_abort:
+  StrCmp $InstallMaintenanceMutex 0 +2
+  System::Call 'kernel32::CloseHandle(p $InstallMaintenanceMutex)'
   Abort
 install_done:
+  StrCmp $InstallMaintenanceMutex 0 +2
+  System::Call 'kernel32::CloseHandle(p $InstallMaintenanceMutex)'
 SectionEnd
 
 Function un.onInit
