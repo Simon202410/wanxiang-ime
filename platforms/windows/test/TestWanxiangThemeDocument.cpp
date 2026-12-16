@@ -48,5 +48,61 @@ patch:
   bool rejected = false;
   try { theme::Parse("patch: invalid"); } catch (...) { rejected = true; }
   assert(rejected);
+  // RimeSeeMe's root ID and independent style section.
+  const auto web = theme::Import(R"(
+example:
+  name: Example
+  author: Tester
+  color_format: argb
+  back_color: 0xFF123456
+  text_color: 0xFF000000
+style:
+  font_face: Microsoft YaHei
+  font_point: 18
+  horizontal: true
+  layout:
+    hilite_padding: 5
+    corner_radius: 9
+)");
+  assert(web.id == "example");
+  assert(web.theme["name"].as<std::string>() == "Example");
+  assert(web.theme["color_format"].as<std::string>() == "argb");
+  assert(web.style["font_point"].as<int>() == 18);
+  assert(web.style["layout"]["hilite_padding"].as<int>() == 5);
+  // The native exported code round-trips including private style values.
+  const auto roundtrip = theme::Import(theme::Code("new_theme", draft));
+  assert(roundtrip.id == "new_theme");
+  assert(roundtrip.style["font_point"].as<int>() == 18);
+  assert(roundtrip.theme["back_color"].as<std::string>() == "0x00234567");
+  const auto flat = theme::Import(R"(
+patch:
+  preset_color_schemes/+:
+    other:
+      name: Other
+      back_color: 0xFFFFFF
+      style:
+        layout:
+          corner_radius: 4
+  style/font_point: 22
+  style/layout/corner_radius: 10
+  style/layout/margin_x: 11
+  app_options/example.exe/full_shape: true
+)");
+  assert(flat.id == "other");
+  assert(flat.style["font_point"].as<int>() == 22);
+  assert(flat.style["layout"]["corner_radius"].as<int>() == 4);
+  assert(flat.style["layout"]["margin_x"].as<int>() == 11);
+  assert(!theme::Member(flat.style, "app_options").IsDefined());
+  const auto bare = theme::Import("name: Bare\nback_color: 0x00000000\n");
+  assert(bare.id.empty() && bare.theme["name"].as<std::string>() == "Bare");
+  for (const std::string invalid : {
+        "patch: invalid", "style: {font_point: 18}",
+        "preset_color_schemes: {a: {back_color: 0xFFFFFF}, b: {back_color: 0x000000}}",
+        "id: bad/id\nback_color: 0xFFFFFF",
+        "x: {back_color: 0xFFFFFF, style: invalid}"}) {
+    bool rejected_import = false;
+    try { theme::Import(invalid); } catch (...) { rejected_import = true; }
+    assert(rejected_import);
+  }
   std::cout << "Verified independent theme creation, copy, removal, color alpha and unrelated custom settings\n";
 }

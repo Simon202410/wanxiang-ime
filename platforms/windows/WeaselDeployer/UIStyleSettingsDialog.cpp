@@ -389,6 +389,61 @@ LRESULT UIStyleSettingsDialog::OnCopy(WORD, WORD, HWND, BOOL&) {
   Finish(false, true); return 0;
 }
 
+LRESULT UIStyleSettingsDialog::OnPaste(WORD, WORD, HWND, BOOL&) {
+  std::wstring code;
+  if (::OpenClipboard(m_hWnd)) {
+    HGLOBAL data = ::GetClipboardData(CF_UNICODETEXT);
+    if (data && GlobalSize(data) <= 512 * 1024 + sizeof(wchar_t)) {
+      const auto* start = static_cast<const wchar_t*>(GlobalLock(data));
+      if (start) {
+        const auto* limit = start + GlobalSize(data) / sizeof(wchar_t);
+        const auto* end = std::find(start, limit, L'\0');
+        if (end != limit) code.assign(start, end);
+        GlobalUnlock(data);
+      }
+    }
+    ::CloseClipboard();
+  }
+  if (code.empty()) {
+    MessageBox(L"请先复制一套主题 YAML 代码到剪贴板。", L"粘贴主题", MB_ICONWARNING);
+    return 0;
+  }
+  ColorSchemeInfo imported;
+  std::string error;
+  if (!settings_->ImportTheme(wtou8(code), rgb_, &imported, &error)) {
+    const auto message = L"无法载入主题代码，原有编辑内容没有修改。请粘贴单套主题。\n\n" + u8tow(error);
+    MessageBox(message.c_str(), L"粘贴主题", MB_ICONWARNING);
+    return 0;
+  }
+
+  // A paste edits the current draft, not a different existing theme. New
+  // themes can reuse the pasted ID only if it is not already registered.
+  if (create_) {
+    auto id = imported.color_scheme_id;
+    if (id.empty() || std::any_of(preset_.begin(), preset_.end(), [&](const ColorSchemeInfo& theme) {
+          return theme.color_scheme_id == id;
+        })) {
+      id = FreshId();
+    }
+    SetDlgItemText(IDC_THEME_ID, u8tow(id).c_str());
+  } else {
+    SetDlgItemText(IDC_THEME_ID, u8tow(source_).c_str());
+  }
+  if (!imported.name.empty())
+    SetDlgItemText(IDC_THEME_NAME, u8tow(imported.name).c_str());
+  else if (!imported.color_scheme_id.empty())
+    SetDlgItemText(IDC_THEME_NAME, u8tow(imported.color_scheme_id).c_str());
+  SetDlgItemText(IDC_THEME_AUTHOR, u8tow(imported.author).c_str());
+  PopulateColorSettings();
+  PopulateStyleKeys();
+  UpdatePreview();
+  color_list_.Invalidate(FALSE);
+  RefreshStyleList();
+  SetWindowText(L"编辑主题（已载入，未保存）");
+  return 0;
+}
+
+
 LRESULT UIStyleSettingsDialog::OnSelectFont(WORD, WORD, HWND, BOOL&) {
   FontSettingDialog dialog(settings_, m_hWnd);
   if (dialog.ShowDialog() == IDOK) {

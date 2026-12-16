@@ -227,10 +227,13 @@ bool UIStyleSettings::SetFontPoint(const std::string& key,
 bool UIStyleSettings::LoadPreviewStyle(weasel::UIStyle* style) const {
   if (!style)
     return false;
-  RimeConfig config = {0};
-  if (!api_->settings_get_config(settings_, &config))
-    return false;
-  LoadWeaselUIStyle(&config, *style, true, preview_color_scheme_);
+  if (imported_style_) {
+    *style = *imported_style_;
+  } else {
+    RimeConfig config = {0};
+    if (!api_->settings_get_config(settings_, &config)) return false;
+    LoadWeaselUIStyle(&config, *style, true, preview_color_scheme_);
+  }
   const auto apply_font_override = [&](const char* key, std::wstring* face,
                                        int* point) {
     const auto override_value = preview_style_overrides_.find(key);
@@ -679,6 +682,149 @@ bool UserTheme(const YAML::Node& custom, const YAML::Node& bundled,
   return marked || presets.IsMap();
 }
 }  // namespace
+
+bool UIStyleSettings::ImportTheme(const std::string& code, bool rgb, ColorSchemeInfo* info,
+                                    std::string* error) {
+  if (!info || !error) return false;
+  try {
+    using weasel::theme::Member;
+    const auto imported = weasel::theme::Import(code);
+    ColorSchemeInfo metadata;
+    metadata.color_scheme_id = imported.id;
+    auto metadata_value = [&](const char* key) {
+      const auto value = Member(imported.theme, key);
+      if (!value.IsDefined()) return std::string();
+      if (!value.IsScalar() || value.Scalar().size() > 1024)
+        throw std::runtime_error(std::string("Invalid ") + key);
+      return value.Scalar();
+    };
+    metadata.name = metadata_value("name");
+    metadata.author = metadata_value("author");
+
+    auto format = metadata_value("color_format");
+    weasel::ColorFormat color_format = rgb ? weasel::COLOR_ARGB : weasel::COLOR_ABGR;
+    if (format == "argb" || format == "rgb") color_format = weasel::COLOR_ARGB;
+    else if (format == "rgba") color_format = weasel::COLOR_RGBA;
+    else if (format == "abgr" || format == "bgr") color_format = weasel::COLOR_ABGR;
+    else if (!format.empty())
+      throw std::runtime_error("Invalid color_format");
+    YAML::Node config(YAML::NodeType::Map);
+    config["preset_color_schemes"]["clipboard"]["color_format"] = "abgr";
+    auto scheme = config["preset_color_schemes"]["clipboard"];
+    size_t colors = 0;
+    for (const auto* key : weasel::GetColorKeys()) {
+      const auto value = Member(imported.theme, key);
+      if (!value.IsDefined()) continue;
+      unsigned int color = 0;
+      if (!value.IsScalar() || !weasel::ParseColorValue(value.Scalar(), color_format, &color))
+        throw std::runtime_error(std::string("Invalid ") + key);
+      scheme[key] = weasel::theme::ColorHex(color);
+      ++colors;
+    }
+    if (!colors) throw std::runtime_error("No supported color fields");
+
+    // Only the native editor's recognized style keys and legacy layout aliases
+    // can reach the native parser. Never apply arbitrary clipboard config.
+    config["style"] = YAML::Node(YAML::NodeType::Map);
+    auto local = config["style"];
+    local["layout"] = YAML::Node(YAML::NodeType::Map);
+    auto layout = local["layout"];
+    const auto incoming_layout = Member(imported.style, "layout");
+    if (incoming_layout.IsDefined() && !incoming_layout.IsMap())
+      throw std::runtime_error("Invalid layout");
+    auto validate = [](const YAML::Node& value, const std::string& key,
+                       weasel::StyleValueType type, const weasel::StyleKeyInfo* definition,
+                       int minimum, int maximum) -> std::string {
+      if (!value.IsScalar() || value.Scalar().size() > 1024)
+        throw std::runtime_error("Invalid " + key);
+      auto text = value.Scalar();
+      if (type == weasel::StyleValueType::Boolean)
+        return value.as<bool>() ? "true" : "false";
+      if (type == weasel::StyleValueType::Int) {
+        size_t end = 0;
+        const long number = std::stol(text, &end);
+        if (end != text.size() || number < minimum || number > maximum)
+          throw std::runtime_error("Invalid " + key);
+        return std::to_string(number);
+      }
+      if (type == weasel::StyleValueType::Enum && definition) {
+        bool known = false;
+        for (size_t i = 0; i < definition->choice_count; ++i)
+          if (text == definition->choices[i].value) known = true;
+        if (!known) throw std::runtime_error("Invalid " + key);
+      }
+      return text;
+    };
+    using Type = weasel::StyleValueType;
+    for (const auto& field : weasel::GetStyleKeys()) {
+      if (field.type == Type::Theme) continue;
+      std::string key = std::string(field.key).substr(6);
+      const bool is_layout = key.rfind("layout/", 0) == 0;
+      if (is_layout) key = key.substr(7);
+      const auto value = Member(is_layout ? incoming_layout : imported.style, key);
+      if (!value.IsDefined()) continue;
+      auto target = is_layout ? layout : local;
+      target[key] = validate(value, key, field.type, &field, -2048, 4096);
+    }
+    for (const char* key : {"font_face", "label_font_face", "comment_font_face"}) {
+      const auto value = Member(imported.style, key);
+      if (value.IsDefined()) local[key] = validate(value, key, Type::Str, nullptr, 0, 0);
+    }
+    for (const char* key : {"font_point", "label_font_point", "comment_font_point"}) {
+      const auto value = Member(imported.style, key);
+      if (value.IsDefined()) local[key] = validate(value, key, Type::Int, nullptr,
+                                                 std::string(key) == "font_point" ? 1 : 0, 200);
+    }
+    for (const char* key : {"horizontal", "fullscreen", "vertical_text"}) {
+      const auto value = Member(imported.style, key);
+      if (value.IsDefined()) local[key] = validate(value, key, Type::Boolean, nullptr, 0, 0);
+    }
+    const auto orientation = Member(imported.style, "text_orientation");
+    if (orientation.IsDefined()) {
+      const auto value = validate(orientation, "text_orientation", Type::Str, nullptr, 0, 0);
+      if (!value.empty() && value != "horizontal" && value != "vertical")
+        throw std::runtime_error("Invalid text_orientation");
+      local["text_orientation"] = value;
+    }
+    for (const char* key : {"border_width", "hilite_padding", "round_corner"}) {
+      const auto value = Member(incoming_layout, key);
+      if (value.IsDefined()) layout[key] = validate(value, key, Type::Int, nullptr, 0, 4096);
+    }
+
+    // Resolve only after full validation; this uses exactly the same aliases,
+    // color fallbacks and geometry normalization as the actual input service.
+    auto* rime = rime_get_api();
+    RimeConfig base = {};
+    if (!api_->settings_get_config(settings_, &base))
+      throw std::runtime_error("Cannot read current theme");
+    weasel::UIStyle resolved;
+    LoadWeaselUIStyle(&base, resolved, true, preview_color_scheme_);
+    struct ConfigGuard {
+      RimeApi* api;
+      RimeConfig config = {};
+      ~ConfigGuard() { if (config.ptr) api->config_close(&config); }
+    } scratch{rime};
+    if (!RIME_API_AVAILABLE(rime, config_load_string) ||
+        !rime->config_load_string(&scratch.config, YAML::Dump(config).c_str()))
+      throw std::runtime_error("Cannot resolve theme");
+    LoadWeaselUIStyle(&scratch.config, resolved, false, "clipboard");
+
+    // Commit the complete draft as a single operation. Failure above leaves
+    // the previous draft, font settings and preview untouched.
+    imported_style_ = std::move(resolved);
+    preview_color_overrides_.clear();
+    preview_style_overrides_.clear();
+    InitFontSettings();
+    *info = std::move(metadata);
+    return true;
+  } catch (const std::exception& e) {
+    *error = e.what();
+    return false;
+  } catch (...) {
+    *error = "Invalid theme code";
+    return false;
+  }
+}
 
 std::string UIStyleSettings::ThemeCode(const std::string& id,
                                         const std::string& name,

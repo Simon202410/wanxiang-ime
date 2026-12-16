@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <optional>
 #include <rime_levers_api.h>
 #include <WeaselIPCData.h>
 #include <WeaselStyleKeys.h>
@@ -44,6 +45,8 @@ class UIStyleSettings {
                      const std::string& value);
   bool UnsetStyleValue(const std::string& key);
   std::string GetDarkColorScheme();
+  // Resolve clipboard code into an isolated, editable preview; no disk writes.
+  bool ImportTheme(const std::string& code, bool rgb, ColorSchemeInfo* info, std::string* error);
   // Produce the complete independent theme, without modifying the active config.
   std::string ThemeCode(const std::string& id, const std::string& name,
                         const std::string& author, bool custom) const;
@@ -69,6 +72,7 @@ class UIStyleSettings {
   RimeLeversApi* api_;
   RimeCustomSettings* settings_;
   std::string preview_color_scheme_;
+  std::optional<weasel::UIStyle> imported_style_;
   std::map<std::string, std::map<std::string, std::string>>
       preview_color_overrides_;
   // In-memory overrides for style/... keys edited this session. They drive

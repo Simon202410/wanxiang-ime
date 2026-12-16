@@ -275,3 +275,9 @@ assert "Finish(true, false)" in theme_editor and "Finish(false, true)" in theme_
 assert "CF_UNICODETEXT" in theme_editor and "ChooseColorW" in theme_editor
 assert "weasel::theme::Store(root, id, value)" in theme_store
 assert "weasel::theme::RemoveOwnPatch(root, id)" in theme_store
+
+assert "IDC_THEME_PASTE" in (ROOT / "WeaselDeployer/UIStyleSettingsDialog.h").read_text(encoding="utf-8-sig") and "GetClipboardData(CF_UNICODETEXT)" in theme_editor
+assert "ImportTheme(wtou8(code), rgb_" in theme_editor
+paste = theme_editor.split("UIStyleSettingsDialog::OnPaste", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "PopulateColorSettings()" in paste and "PopulateStyleKeys()" in paste and "UpdatePreview()" in paste
+assert "WriteTheme(" not in paste and "EndDialog(" not in paste

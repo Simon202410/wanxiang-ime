@@ -67,6 +67,7 @@
 #define IDC_THEME_PICK_COLOR            1025
 #define IDC_THEME_FORMAT                1026
 #define IDC_THEME_COUNT                 1027
+#define IDC_THEME_PASTE                 1028
 
 #define IDD_DIALOG_FONT          1999
 #define IDC_CBB_FONTPICKER       2000
