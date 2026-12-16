@@ -269,7 +269,8 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
     $snapshots = @{}
     foreach ($file in @(Get-ChildItem -LiteralPath $from -File -Filter '*.userdb.tsv')) {
         $contents = [IO.File]::ReadAllText($file.FullName)
-        if ($contents -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($old) + '?$')) {
+        if ($contents -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($old) + '
+?$')) {
             throw 'Original snapshot owner is not the device ID'
         }
         $snapshots[$file.Name] = $contents
@@ -660,7 +661,23 @@ function Check-ResourceManagement {
             if ($compiled.Contains($reference) -ne $expected) { throw "Wrong shared attachment state in $id" }
         }
     }
-    Run-Silent $exe ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '"')
+    $secondFile = 'wanxiang_ci_second_pack.dict.yaml'
+    $secondInput = Join-Path $env:RUNNER_TEMP $secondFile
+    $secondAsset = Join-Path $user "resource_imports/dictionary/$secondFile"
+    $secondReference = 'resource_imports/dictionary/wanxiang_ci_second_pack'
+    [IO.File]::WriteAllText($secondInput, $data.Replace('wanxiang_ci_pack','wanxiang_ci_second_pack').Replace('wanxiangcitest','wanxiangcitesttwo'), [Text.UTF8Encoding]::new($false))
+    # A nonexistent second selection must not publish the valid first file.
+    $missing = Join-Path $env:RUNNER_TEMP ('missing-' + [guid]::NewGuid() + '.dict.yaml')
+    $rejected = Start-Process -FilePath $exe -ArgumentList ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '" "' + $missing + '"') -Wait -PassThru
+    if ($rejected.ExitCode -eq 0 -or (Test-Path -LiteralPath $asset)) { throw 'Invalid batch partially imported a file' }
+    Run-Silent $exe ('/resource import wanxiang dictionary $wanxiang_english "' + $input + '" "' + $secondInput + '"')
+    if ((Get-FileHash -LiteralPath $secondInput).Hash -ne (Get-FileHash -LiteralPath $secondAsset).Hash) {
+        throw 'Second imported dictionary bytes differ'
+    }
+    foreach ($id in @('wanxiang','wanxiang_english')) {
+        $compiled = Get-Content -LiteralPath (Join-Path $build "$id.schema.yaml") -Raw -Encoding utf8
+        if (-not $compiled.Contains($secondReference)) { throw "Second batch dictionary not attached in $id" }
+    }
     if ((Get-FileHash -LiteralPath $input).Hash -ne (Get-FileHash -LiteralPath $asset).Hash) {
         throw 'Imported dictionary bytes differ'
     }
@@ -686,7 +703,10 @@ function Check-ResourceManagement {
         (Test-Path -LiteralPath (Join-Path $user 'resource_imports/.windows-transaction/journal.json'))) {
         throw 'Resource deletion did not finish'
     }
-    Write-Host 'Verified resource manager UI, Android-compatible manifest, shared dictionary import, disable, enable, remove and delete.'
+    Run-Silent $exe ('/resource remove wanxiang dictionary $wanxiang_english ' + $secondFile)
+    Run-Silent $exe "/resource delete dictionary $secondFile"
+    if (Test-Path -LiteralPath $secondAsset) { throw 'Second batch dictionary was not removed' }
+    Write-Host 'Verified atomic multi-file resource import, shared dictionary attachment, disable, enable, remove and delete.'
 }
 function Check-Original {
     if ((Get-ItemPropertyValue $oldReg 'WanxiangCISentinel') -ne $token -or

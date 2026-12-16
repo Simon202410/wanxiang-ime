@@ -303,6 +303,43 @@ std::wstring PickPath(HWND owner, bool folder, bool save = false,
   return selected;
 }
 
+// Only additive build resources get a multi-select picker. The single-file
+// dialog remains unchanged for auxiliary replacements, snapshots and folders.
+std::vector<fs::path> PickResourcePaths(HWND owner, const std::wstring& filter, bool multiple) {
+  if (!multiple) {
+    auto path = PickPath(owner, false, false, L"", filter);
+    return path.empty() ? std::vector<fs::path>{} : std::vector<fs::path>{fs::path(path)};
+  }
+  CComPtr<IFileOpenDialog> dialog;
+  if (FAILED(dialog.CoCreateInstance(CLSID_FileOpenDialog))) return {};
+  DWORD flags=0;
+  if (FAILED(dialog->GetOptions(&flags)) ||
+      FAILED(dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT))) return {};
+  const COMDLG_FILTERSPEC filters[]={{L"构建资源文件",filter.c_str()},{L"所有文件",L"*.*"}};
+  dialog->SetFileTypes(_countof(filters),filters);
+  dialog->SetTitle(L"选择要导入的词库文件（支持多选）");
+  if (FAILED(dialog->Show(owner))) return {};
+  CComPtr<IShellItemArray> results;
+  DWORD count=0;
+  if (FAILED(dialog->GetResults(&results)) || FAILED(results->GetCount(&count))) return {};
+  if (count>resource_imports::kMaxImportFiles) {
+    MessageBoxW(owner,L"一次最多导入 128 个文件。",L"词库导入",MB_OK | MB_ICONWARNING);
+    return {};
+  }
+  std::vector<fs::path> paths;
+  paths.reserve(count);
+  for (DWORD i=0;i<count;++i) {
+    CComPtr<IShellItem> item;
+    PWSTR path=nullptr;
+    if (FAILED(results->GetItemAt(i,&item)) ||
+        FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))) return {};
+    paths.emplace_back(path);
+    CoTaskMemFree(path);
+  }
+  return paths;
+}
+
 bool IsReparse(const fs::path& path) {
   DWORD attributes = GetFileAttributesW(path.c_str());
   return attributes != INVALID_FILE_ATTRIBUTES &&
@@ -2823,21 +2860,24 @@ class SettingsCenter {
 
   void ImportResource(const std::string& scheme, const resource_imports::Resource& resource,
                       const std::string& replace_file = {}) {
-    const auto path = PickPath(hwnd_, false, false, L"",
-                               L"*" + u8tow(std::string(resource_imports::Suffix(resource.kind))));
-    if (path.empty()) return;
-    const fs::path input(path);
-    const auto file = input.filename().u8string();
+    const auto paths = PickResourcePaths(hwnd_,
+        L"*" + u8tow(std::string(resource_imports::Suffix(resource.kind))),
+        replace_file.empty() && resource.kind != ResourceKind::Auxiliary);
+    if (paths.empty()) return;
+    const auto file = paths.front().filename().u8string();
     if (!replace_file.empty() && file != replace_file) {
       MessageBoxW(hwnd_, L"重新导入请选择原文件名。不同文件名请使用新增资源。",
                   L"词库导入", MB_OK | MB_ICONINFORMATION);
       return;
     }
-    const auto message = L"将所选文件加入资源库，并挂载到 " + u8tow(resource.label) +
-        L"。同名构建资源由所有声明它的方案共享；操作将触发部署，失败时恢复原文件。";
+    const auto message = L"将所选 " + std::to_wstring(paths.size()) + L" 个文件加入资源库，并挂载到 " +
+        u8tow(resource.label) + L"。同名构建资源由所有声明它的方案共享；整批只部署一次，失败时恢复原文件。";
     if (MessageBoxW(hwnd_, message.c_str(), L"词库导入", MB_YESNO | MB_ICONQUESTION) != IDYES)
       return;
-    RunResourceRequest({ResourceAction::Import, resource.kind, scheme, resource.symbol, file, input});
+    ResourceRequest request{ResourceAction::Import, resource.kind, scheme, resource.symbol, file, paths.front()};
+    if (paths.size()>1)
+      for (const auto& path : paths) request.imports.push_back({path.filename().u8string(),path});
+    RunResourceRequest(std::move(request));
   }
 
   void BuildResourceImports(int width, int& y) {
