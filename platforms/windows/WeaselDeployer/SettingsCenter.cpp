@@ -72,7 +72,7 @@ constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
 enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate, Data, About };
 enum class DictionaryView { Resources, UserWords, Library };
-enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, Preview, Disclosure, RuntimeSummary };
+enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, ThemeAction, Preview, Disclosure, RuntimeSummary };
 enum class StatusKind { Info, Busy, Success, Error };
 enum class ModelPhase { Idle, Downloading, Cancelling, Ready, Installing };
 enum class ModelResult { Success, Cancelled, Network, Http, Length, Space, File, Format, Install };
@@ -2243,11 +2243,15 @@ class SettingsCenter {
         dark_theme_ ? ButtonKind::Primary : ButtonKind::Normal);
     (void)light; (void)dark;
     if (width < 372) y += 44;
-    IconButton(Glyph::Edit, L"编辑主题…", kMargin + width - 118, y, 118, 34,
-               [this] { SaveThemes([this] { OpenThemeEditor(); }); });
+    IconButton(Glyph::Edit, L"新建主题", kMargin + width - 118, y, 118, 34,
+               [this] {
+                 const auto active = SelectedTheme();
+                 OpenThemeEditor(active < themes_.size() ? themes_[active].info.color_scheme_id :
+                     themes_.empty() ? std::string() : themes_.front().info.color_scheme_id, true);
+               });
     y += 48;
     if (themes_.empty()) {
-      Label(L"当前前端配置没有预设主题。可以在编辑模式中调整样式。", kMargin, y, width, 42);
+      Label(L"当前前端配置没有预设主题。", kMargin, y, width, 42);
       y += 50;
       return;
     }
@@ -2262,17 +2266,43 @@ class SettingsCenter {
     }
     const int cols = width >= 570 ? 3 : 2;
     const int card_width = (width - (cols - 1) * 12) / cols;
-    for (size_t i = 0; i < themes_.size(); ++i) {
-      auto choose = [this, i] {
-        themes_selected_[dark_theme_ ? 1 : 0] = themes_[i].info.color_scheme_id;
-        BuildPage();
-      };
-      HWND card = Button(page_hwnd_, u8tow(themes_[i].info.name),
-                         ButtonKind::ThemeCard, choose, Page::Theme, i);
-      Add(card, kMargin + static_cast<int>(i % cols) * (card_width + 12),
-          y + static_cast<int>(i / cols) * 106, card_width, 94);
+    for (bool custom : {false, true}) {
+      Label(custom ? L"自定义主题" : L"预设主题", kMargin, y, width, 24, false, true);
+      y += 28;
+      size_t position = 0;
+      for (size_t i = 0; i < themes_.size(); ++i) {
+        if (themes_[i].info.custom != custom) continue;
+        const auto id = themes_[i].info.color_scheme_id;
+        const auto name = u8tow(themes_[i].info.name);
+        const int x = kMargin + static_cast<int>(position % cols) * (card_width + 12);
+        const int top = y + static_cast<int>(position / cols) * 106;
+        HWND card = Button(page_hwnd_, name, ButtonKind::ThemeCard, [this, id] {
+          themes_selected_[dark_theme_ ? 1 : 0] = id;
+          BuildPage();
+        }, Page::Theme, i);
+        SetWindowLongPtrW(card, GWL_STYLE, GetWindowLongPtrW(card, GWL_STYLE) | WS_CLIPSIBLINGS);
+        Add(card, x, top, card_width, 94);
+        auto action = [&](Glyph glyph, const std::wstring& label, int offset,
+                          std::function<void()> callback) {
+          HWND child = Button(page_hwnd_, label, ButtonKind::ThemeAction,
+                              std::move(callback), Page::Theme, i, glyph);
+          SetWindowLongPtrW(child, GWL_STYLE, GetWindowLongPtrW(child, GWL_STYLE) | WS_CLIPSIBLINGS);
+          Add(child, x + card_width - 33, top + offset, 27, 26);
+          SetTip(child, label);
+          SetWindowPos(child, HWND_TOP, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        };
+        action(Glyph::Edit, L"编辑 " + name, 7, [this, id] { OpenThemeEditor(id, false); });
+        if (custom)
+          action(Glyph::Trash, L"删除 " + name, 62, [this, id] { RemoveTheme(id); });
+        ++position;
+      }
+      if (position == 0 && custom) {
+        Label(L"新建或另存的主题在这里显示。", kMargin, y, width, 30);
+        y += 38;
+      }
+      y += static_cast<int>((position + cols - 1) / cols) * 106;
     }
-    y += static_cast<int>((themes_.size() + cols - 1) / cols) * 106;
   }
 
   void SaveThemes(std::function<void()> then) {
@@ -2310,28 +2340,66 @@ class SettingsCenter {
     });
   }
 
-  void OpenThemeEditor() {
+  void RestoreThemeDraft(const std::array<std::string, 2>& draft) {
+    LoadThemes();
+    for (size_t i = 0; i < draft.size(); ++i)
+      if (std::any_of(themes_.begin(), themes_.end(), [&](const ThemeChoice& item) {
+            return item.info.color_scheme_id == draft[i];
+          })) themes_selected_[i] = draft[i];
+  }
+
+  void OpenThemeEditor(const std::string& source, bool create) {
     auto* api = Levers();
     if (!api) return;
-    auto settings = std::make_shared<UIStyleSettings>();
-    if (!LoadOptionalCustomization(api, settings->settings(), L"weasel.custom.yaml")) {
+    UIStyleSettings settings;
+    if (!LoadOptionalCustomization(api, settings.settings(), L"weasel.custom.yaml")) {
       SetStatus(L"读取主题配置失败", StatusKind::Error);
       UpdateChrome();
       return;
     }
-    settings->InitFontSettings();
-    UIStyleSettingsDialog editor(settings.get(), dark_theme_);
-    if (editor.DoModal(hwnd_) != IDOK || !api->settings_is_modified(settings->settings()))
-      return;
-    RunJob(L"正在保存主题编辑…", [this, settings] {
+    UIStyleSettingsDialog editor(&settings, source, create);
+    if (editor.DoModal(hwnd_) != IDOK || editor.saved_code.empty()) return;
+    const auto draft = themes_selected_;
+    RunJob(L"正在保存主题…", [this, id = editor.saved_id, code = editor.saved_code,
+                              create = editor.created] {
       return configurator_.WithMaintenance([&] {
-        auto* api = Levers();
-        return api && api->save_settings(settings->settings()) &&
+        return UIStyleSettings::WriteTheme(id, code, create) &&
                Rime()->deploy_config_file("weasel.yaml", "config_version") ? 0 : 1;
       });
-    }, [this](bool ok) {
-      if (ok) LoadThemes();
-      SetStatus(ok ? L"主题已更新" : L"主题保存失败", ok ? StatusKind::Success : StatusKind::Error);
+    }, [this, draft](bool ok) {
+      if (ok) RestoreThemeDraft(draft);
+      SetStatus(ok ? L"主题已保存" : L"主题保存或部署失败，请查看日志",
+                ok ? StatusKind::Success : StatusKind::Error);
+      BuildPage();
+    });
+  }
+
+  void RemoveTheme(const std::string& id) {
+    auto entry = std::find_if(themes_.begin(), themes_.end(), [&](const ThemeChoice& item) {
+      return item.info.color_scheme_id == id && item.info.custom;
+    });
+    if (entry == themes_.end()) return;
+    auto fallback = std::find_if(themes_.begin(), themes_.end(), [&](const ThemeChoice& item) {
+      return !item.info.custom && item.info.color_scheme_id != id;
+    });
+    if (fallback == themes_.end()) fallback = std::find_if(themes_.begin(), themes_.end(),
+        [&](const ThemeChoice& item) { return item.info.color_scheme_id != id; });
+    if (fallback == themes_.end()) return;
+    const auto replacement = fallback->info.color_scheme_id;
+    if (MessageBoxW(hwnd_, (L"删除自定义主题「" + u8tow(entry->info.name) +
+          L"」？如果正在使用，将切换到其他可用主题。").c_str(),
+          L"删除主题", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    auto draft = themes_selected_;
+    for (auto& selected : draft) if (selected == id) selected = replacement;
+    RunJob(L"正在删除主题…", [this, id, replacement] {
+      return configurator_.WithMaintenance([&] {
+        return UIStyleSettings::DeleteTheme(id, replacement) &&
+               Rime()->deploy_config_file("weasel.yaml", "config_version") ? 0 : 1;
+      });
+    }, [this, draft](bool ok) {
+      if (ok) RestoreThemeDraft(draft);
+      SetStatus(ok ? L"自定义主题已删除" : L"删除主题失败，请查看日志",
+                ok ? StatusKind::Success : StatusKind::Error);
       BuildPage();
     });
   }
@@ -3729,7 +3797,7 @@ class SettingsCenter {
     Rounded(dc, rect, palette_.surface, selected || focus ? palette_.accent : palette_.border, Px(12));
     RECT sample = rect;
     InflateRect(&sample, -Px(8), -Px(8));
-    if (!preview) sample.bottom -= Px(25);
+    if (!preview) { sample.bottom -= Px(25); sample.right -= Px(30); }
     Rounded(dc, sample, bg, bg, Px(8));
     RECT line = sample;
     line.left += Px(9);
@@ -3748,15 +3816,10 @@ class SettingsCenter {
     Text(dc, line, preview ? L"2 万象    3 拼音" : L"2 拼音", small_, text);
     if (!preview) {
       RECT caption = rect;
-      caption.left += Px(10); caption.right -= Px(10);
+      caption.left += Px(10); caption.right -= Px(theme.info.custom ? 36 : 10);
       caption.top = rect.bottom - Px(30); caption.bottom -= Px(3);
       Text(dc, caption, (selected ? L"✓ " : L"") + u8tow(theme.info.name),
            small_, selected ? palette_.heading : palette_.ink);
-    }
-    if (focus) {
-      RECT focus_rect = rect;
-      InflateRect(&focus_rect, -2, -2);
-      DrawFocusRect(dc, &focus_rect);
     }
   }
 
@@ -3786,6 +3849,17 @@ class SettingsCenter {
       return TRUE;
     }
     bool disabled = (item.itemState & ODS_DISABLED) != 0;
+    if (info.kind == ButtonKind::ThemeAction) {
+      const auto bg = disabled ? palette_.surface : (item.itemState & ODS_SELECTED)
+          ? palette_.pressed : hot_ == item.hwndItem ? palette_.hover : palette_.surface;
+      Fill(dc, rect, palette_.surface);
+      Rounded(dc, rect, bg, (item.itemState & ODS_FOCUS) ? palette_.accent : bg, Px(6));
+      const int size = Px(16);
+      settings_icons::Draw(dc, info.icon, (rect.left + rect.right - size) / 2,
+                           (rect.top + rect.bottom - size) / 2, size,
+                           disabled ? palette_.muted : palette_.ink);
+      return TRUE;
+    }
     if (info.kind == ButtonKind::RuntimeSummary || info.kind == ButtonKind::Disclosure) {
       const int length = GetWindowTextLengthW(item.hwndItem);
       std::wstring label(static_cast<size_t>(length) + 1, L'\0');

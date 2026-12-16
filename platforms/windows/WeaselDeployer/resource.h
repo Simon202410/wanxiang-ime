@@ -59,6 +59,14 @@
 #define IDC_STYLE_VALUE_COMBO           1016
 #define IDC_STYLE_VALUE_EDIT            1017
 #define IDC_SET_STYLE                   1018
+#define IDC_THEME_ID                    1020
+#define IDC_THEME_NAME                  1021
+#define IDC_THEME_AUTHOR                1022
+#define IDC_THEME_SAVE_AS               1023
+#define IDC_THEME_COPY                  1024
+#define IDC_THEME_PICK_COLOR            1025
+#define IDC_THEME_FORMAT                1026
+#define IDC_THEME_COUNT                 1027
 
 #define IDD_DIALOG_FONT          1999
 #define IDC_CBB_FONTPICKER       2000

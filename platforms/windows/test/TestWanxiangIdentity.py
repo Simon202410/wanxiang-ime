@@ -266,3 +266,12 @@ assert "runtime_.find" in schema_view and "&Runtime(schema.id)" not in schema_vi
 refresh = center.split("void RefreshAfterResourceOperation(", 1)[1].split("void ReloadResourceCatalog(", 1)[0]
 assert refresh.index("configurator_.WorkspaceRevision()") < refresh.index("RefreshRuntime()")
 print("Windows product identity, resource encoding and installer isolation verified.")
+
+theme_editor = (ROOT / "WeaselDeployer/UIStyleSettingsDialog.cpp").read_text(encoding="utf-8-sig")
+theme_store = (ROOT / "WeaselDeployer/UIStyleSettings.cpp").read_text(encoding="utf-8-sig")
+assert 'L"新建主题"' in center and 'L"自定义主题"' in center
+assert "Glyph::Edit" in center and "RemoveTheme(id)" in center
+assert "Finish(true, false)" in theme_editor and "Finish(false, true)" in theme_editor
+assert "CF_UNICODETEXT" in theme_editor and "ChooseColorW" in theme_editor
+assert "weasel::theme::Store(root, id, value)" in theme_store
+assert "weasel::theme::RemoveOwnPatch(root, id)" in theme_store

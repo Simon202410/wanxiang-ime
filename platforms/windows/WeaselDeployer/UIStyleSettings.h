@@ -11,6 +11,7 @@ struct ColorSchemeInfo {
   std::string color_scheme_id;
   std::string name;
   std::string author;
+  bool custom = false;
 };
 
 struct ColorSettingInfo {
@@ -43,10 +44,12 @@ class UIStyleSettings {
                      const std::string& value);
   bool UnsetStyleValue(const std::string& key);
   std::string GetDarkColorScheme();
-  bool ApplyColorPatches(
-      const std::map<std::string, std::vector<ColorSettingInfo>>& originals,
-      const std::string& original_color_scheme, bool dark = false);
-  bool ApplyStylePatches();
+  // Produce the complete independent theme, without modifying the active config.
+  std::string ThemeCode(const std::string& id, const std::string& name,
+                        const std::string& author, bool custom) const;
+  static bool WriteTheme(const std::string& id, const std::string& code,
+                         bool create);
+  static bool DeleteTheme(const std::string& id, const std::string& fallback);
 
   RimeCustomSettings* settings() { return settings_; }
   std::wstring font_face;
