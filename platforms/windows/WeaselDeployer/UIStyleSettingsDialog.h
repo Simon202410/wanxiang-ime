@@ -27,8 +27,7 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   COMMAND_ID_HANDLER(IDOK, OnOK)
   COMMAND_ID_HANDLER(IDCANCEL, OnCancel)
   COMMAND_ID_HANDLER(IDC_THEME_SAVE_AS, OnSaveAs)
-  COMMAND_ID_HANDLER(IDC_THEME_COPY, OnCopy)
-  COMMAND_ID_HANDLER(IDC_THEME_PASTE, OnPaste)
+  COMMAND_ID_HANDLER(IDC_THEME_PREVIEW, OnTogglePreview)
   COMMAND_ID_HANDLER(IDC_THEME_PICK_COLOR, OnPickColor)
   COMMAND_HANDLER(IDC_THEME_FORMAT, CBN_SELCHANGE, OnFormatChange)
   COMMAND_HANDLER(IDC_THEME_COUNT, CBN_SELCHANGE, OnCountChange)
@@ -49,12 +48,16 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   LRESULT OnSelectFont(WORD, WORD code, HWND, BOOL&);
   LRESULT OnCancel(WORD, WORD, HWND, BOOL&);
   LRESULT OnSaveAs(WORD, WORD, HWND, BOOL&);
-  LRESULT OnCopy(WORD, WORD, HWND, BOOL&);
-  LRESULT OnPaste(WORD, WORD, HWND, BOOL&);
+  LRESULT OnTogglePreview(WORD, WORD, HWND, BOOL&);
   LRESULT OnPickColor(WORD, WORD, HWND, BOOL&);
   LRESULT OnFormatChange(WORD, WORD, HWND, BOOL&);
   LRESULT OnCountChange(WORD, WORD, HWND, BOOL&);
-  bool Finish(bool save_as, bool copy);
+  bool Finish(bool save_as);
+  bool CommitVisualEdits();
+  bool LoadCodeDraft();
+  bool ShowCode();
+  void SetPreviewMode(bool preview);
+  std::string ReadText(int control) const;
   bool CommitColor();
   std::string FreshId() const;
   void SetCandidateCount(int count);
@@ -80,6 +83,9 @@ class UIStyleSettingsDialog : public CDialogDpiAware<UIStyleSettingsDialog> {
   bool create_;
   bool source_custom_ = false;
   bool rgb_ = false;
+  bool preview_mode_ = true;
+  std::wstring code_snapshot_;
+  CEdit code_edit_;
   std::vector<ColorSchemeInfo> preset_;
   std::vector<ColorSettingInfo> color_settings_;
 

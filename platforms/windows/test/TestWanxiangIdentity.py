@@ -271,13 +271,28 @@ theme_editor = (ROOT / "WeaselDeployer/UIStyleSettingsDialog.cpp").read_text(enc
 theme_store = (ROOT / "WeaselDeployer/UIStyleSettings.cpp").read_text(encoding="utf-8-sig")
 assert 'L"新建主题"' in center and 'L"自定义主题"' in center
 assert "Glyph::Edit" in center and "RemoveTheme(id)" in center
-assert "Finish(true, false)" in theme_editor and "Finish(false, true)" in theme_editor
-assert "CF_UNICODETEXT" in theme_editor and "ChooseColorW" in theme_editor
+assert "Finish(true)" in theme_editor and "Finish(false)" in theme_editor
+assert "ChooseColorW" in theme_editor
 assert "weasel::theme::Store(root, id, value)" in theme_store
 assert "weasel::theme::RemoveOwnPatch(root, id)" in theme_store
 
-assert "IDC_THEME_PASTE" in (ROOT / "WeaselDeployer/UIStyleSettingsDialog.h").read_text(encoding="utf-8-sig") and "GetClipboardData(CF_UNICODETEXT)" in theme_editor
+# Custom themes precede bundled themes; code is an alternate editable view.
+theme_page = center.split("void BuildThemes(", 1)[1].split("void SaveThemes(", 1)[0]
+assert "for (bool custom : {true, false})" in theme_page
+theme_header = (ROOT / "WeaselDeployer/UIStyleSettingsDialog.h").read_text(encoding="utf-8-sig")
+assert "bool preview_mode_ = true" in theme_header
+assert "IDC_THEME_PREVIEW, OnTogglePreview" in theme_header
+assert "IDC_THEME_PASTE" not in theme_header and "IDC_THEME_COPY" not in theme_header
 assert "ImportTheme(wtou8(code), rgb_" in theme_editor
-paste = theme_editor.split("UIStyleSettingsDialog::OnPaste", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
-assert "PopulateColorSettings()" in paste and "PopulateStyleKeys()" in paste and "UpdatePreview()" in paste
-assert "WriteTheme(" not in paste and "EndDialog(" not in paste
+code_load = theme_editor.split("UIStyleSettingsDialog::LoadCodeDraft", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "code == code_snapshot_" in code_load
+assert "PopulateColorSettings()" in code_load and "PopulateStyleKeys()" in code_load
+assert "WriteTheme(" not in code_load and "EndDialog(" not in code_load
+mode = theme_editor.split("UIStyleSettingsDialog::SetPreviewMode", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "code_edit_.ShowWindow(preview ? SW_HIDE : SW_SHOW)" in mode
+assert "preview_ui_->Hide()" in mode and "UpdatePreview()" in mode
+save = theme_editor.split("UIStyleSettingsDialog::Finish", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "!LoadCodeDraft()" in save and save.index("!LoadCodeDraft()") < save.index("ThemeCode(")
+theme_rc = (ROOT / "WeaselDeployer/WeaselDeployer.rc").read_text(encoding="utf-16")
+assert theme_rc.count("IDC_THEME_CODE_TEXT") == 3 and theme_rc.count("IDC_THEME_PREVIEW") == 3
+assert "IDC_THEME_PASTE" not in theme_rc and "IDC_THEME_COPY" not in theme_rc

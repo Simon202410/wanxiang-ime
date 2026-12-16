@@ -2266,7 +2266,7 @@ class SettingsCenter {
     }
     const int cols = width >= 570 ? 3 : 2;
     const int card_width = (width - (cols - 1) * 12) / cols;
-    for (bool custom : {false, true}) {
+    for (bool custom : {true, false}) {
       Label(custom ? L"自定义主题" : L"预设主题", kMargin, y, width, 24, false, true);
       y += 28;
       size_t position = 0;

@@ -46,6 +46,29 @@ void PaintEditorRow(HDC dc, const RECT& rect, bool selected) {
   SetTextColor(dc, selected ? palette.selected_text : palette.ink);
 }
 
+// The regular Windows multiline editor handles copy/paste and undo. Add
+// select-all for older EDIT implementations, without intercepting IME input.
+LRESULT CALLBACK ThemeCodeEditProc(HWND hwnd, UINT message, WPARAM wparam,
+                                    LPARAM lparam, UINT_PTR id, DWORD_PTR) {
+  if (message == WM_KEYDOWN && wparam == 'A' &&
+      (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+    SendMessageW(hwnd, EM_SETSEL, 0, -1);
+    return 0;
+  }
+  if (message == WM_NCDESTROY) RemoveWindowSubclass(hwnd, ThemeCodeEditProc, id);
+  return DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
+std::wstring EditLineEndings(const std::wstring& text) {
+  std::wstring result;
+  result.reserve(text.size() + text.size() / 30);
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == L'\n' && (i == 0 || text[i - 1] != L'\r')) result += L'\r';
+    result += text[i];
+  }
+  return result;
+}
+
 void DrawColorSwatch(HDC hdc, const RECT& rc, int color) {
   const int alpha = (color >> 24) & 0xFF;
   const int red = color & 0xFF;
@@ -116,6 +139,40 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
   DRAWITEMSTRUCT* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
   if (!dis)
     return 0;
+
+  if (dis->CtlID == IDC_THEME_PREVIEW) {
+    auto dc = dis->hDC;
+    auto rect = dis->rcItem;
+    const COLORREF background = GetSysColor(COLOR_BTNFACE);
+    const bool dark = GetRValue(background) + GetGValue(background) +
+                          GetBValue(background) < 3 * 128;
+    const auto palette = weasel::NativeSettingsPalette(dark, weasel::ChromeHighContrast());
+    FillRect(dc, &rect, GetSysColorBrush(COLOR_BTNFACE));
+    const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+    const auto fill = preview_mode_ ? (pressed ? palette.accent_pressed : palette.accent)
+                                    : (pressed ? palette.pressed : palette.surface);
+    const auto border = (dis->itemState & ODS_FOCUS) ? palette.field_border
+                       : preview_mode_ ? fill : palette.border;
+    HBRUSH brush = CreateSolidBrush(fill);
+    HPEN pen = CreatePen(PS_SOLID, 1, border);
+    auto old_brush = SelectObject(dc, brush);
+    auto old_pen = SelectObject(dc, pen);
+    const LONG radius = rect.bottom - rect.top;
+    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(pen);
+    DeleteObject(brush);
+    const auto text = u8tow(weasel::Localize(preview_mode_
+        ? weasel::LocalizedLabel{"预览：开", "預覽：開", "Preview: On"}
+        : weasel::LocalizedLabel{"预览：关", "預覽：關", "Preview: Off"}));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, preview_mode_ ? palette.on_accent : palette.ink);
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &rect,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    bHandled = TRUE;
+    return TRUE;
+  }
 
   if (dis->CtlID == IDC_STYLE_LIST) {
     const auto& keys = weasel::GetStyleKeys();
@@ -252,6 +309,11 @@ void UIStyleSettingsDialog::Populate() {
 }
 
 LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
+  code_edit_.Attach(GetDlgItem(IDC_THEME_CODE_TEXT));
+  code_edit_.LimitText(256 * 1024);
+  SetWindowSubclass(code_edit_, ThemeCodeEditProc, 1, 0);
+  code_edit_.ShowWindow(SW_HIDE);
+  ::ShowWindow(GetDlgItem(IDC_THEME_CODE_LABEL), SW_HIDE);
   format_.Attach(GetDlgItem(IDC_THEME_FORMAT));
   count_.Attach(GetDlgItem(IDC_THEME_COUNT));
   color_list_.Attach(GetDlgItem(IDC_COLOR_LIST));
@@ -283,7 +345,7 @@ LRESULT UIStyleSettingsDialog::OnInitDialog(UINT, WPARAM, LPARAM, BOOL&) {
     preview_ui_.reset();
 
   Populate();
-  UpdatePreview();
+  SetPreviewMode(true);
 
   InitCtrlRects();
   CenterWindow();
@@ -296,7 +358,7 @@ LRESULT UIStyleSettingsDialog::OnWindowPosChanged(UINT,
                                                   LPARAM lParam,
                                                   BOOL&) {
   LRESULT result = ::DefWindowProc(m_hWnd, WM_WINDOWPOSCHANGED, wParam, lParam);
-  if (preview_ui_)
+  if (preview_mode_ && preview_ui_)
     preview_ui_->RepositionPreview();
   return result;
 }
@@ -306,27 +368,136 @@ LRESULT UIStyleSettingsDialog::OnClose(UINT, WPARAM, LPARAM, BOOL&) {
   return 0;
 }
 
-bool UIStyleSettingsDialog::Finish(bool save_as, bool copy) {
+std::string UIStyleSettingsDialog::ReadText(int control) const {
+  CString value;
+  CEdit(GetDlgItem(control)).GetWindowText(value);
+  return wtou8(std::wstring(value.GetString()));
+}
+
+bool UIStyleSettingsDialog::CommitVisualEdits() {
   if (!CommitColor()) return false;
   const auto* style_key = SelectedStyleKey();
   if (style_key && (style_key->type == weasel::StyleValueType::Int ||
                     style_key->type == weasel::StyleValueType::Str)) {
-    CString current;
-    style_value_edit_.GetWindowText(current);
-    if (!ApplyStyleValue(*style_key, wtou8(std::wstring(current.GetString())))) {
+    if (!ApplyStyleValue(*style_key, ReadText(IDC_STYLE_VALUE_EDIT))) {
       MessageBox(L"当前布局参数无效。", L"主题", MB_ICONWARNING);
       return false;
     }
   }
-  auto read = [&](int control) {
-    CString value;
-    CEdit(GetDlgItem(control)).GetWindowText(value);
-    return wtou8(std::wstring(value.GetString()));
+  return true;
+}
+
+void UIStyleSettingsDialog::SetPreviewMode(bool preview) {
+  preview_mode_ = preview;
+  const int visual[] = {
+      IDC_THEME_COLOR_LABEL, IDC_THEME_FORMAT_LABEL, IDC_THEME_STYLE_LABEL,
+      IDC_THEME_COUNT_LABEL, IDC_THEME_FORMAT, IDC_THEME_COUNT, IDC_COLOR_LIST,
+      IDC_COLOR_VALUE, IDC_SET_COLOR, IDC_THEME_PICK_COLOR, IDC_STYLE_LIST,
+      IDC_STYLE_VALUE_COMBO, IDC_STYLE_VALUE_EDIT, IDC_SET_STYLE, IDC_SELECT_FONT
   };
-  auto id = read(IDC_THEME_ID);
-  auto name = read(IDC_THEME_NAME);
-  auto author = read(IDC_THEME_AUTHOR);
-  const bool is_new = create_ || save_as || (copy && id != source_);
+  for (int id : visual) ::ShowWindow(GetDlgItem(id), preview ? SW_SHOW : SW_HIDE);
+  ::ShowWindow(GetDlgItem(IDC_THEME_CODE_LABEL), preview ? SW_HIDE : SW_SHOW);
+  code_edit_.ShowWindow(preview ? SW_HIDE : SW_SHOW);
+  for (int id : {IDC_THEME_ID, IDC_THEME_NAME, IDC_THEME_AUTHOR})
+    ::EnableWindow(GetDlgItem(id), preview);
+  const auto text = u8tow(weasel::Localize(preview
+      ? weasel::LocalizedLabel{"预览：开", "預覽：開", "Preview: On"}
+      : weasel::LocalizedLabel{"预览：关", "預覽：關", "Preview: Off"}));
+  SetDlgItemText(IDC_THEME_PREVIEW, text.c_str());
+  ::InvalidateRect(GetDlgItem(IDC_THEME_PREVIEW), nullptr, TRUE);
+  if (preview) {
+    UpdateStyleValue();
+    UpdateColorValue();
+    UpdatePreview();
+    color_list_.Invalidate(FALSE);
+    RefreshStyleList();
+  } else if (preview_ui_) {
+    preview_ui_->Hide();
+  }
+}
+
+bool UIStyleSettingsDialog::ShowCode() {
+  if (!CommitVisualEdits()) return false;
+  const auto id = ReadText(IDC_THEME_ID);
+  const auto name = ReadText(IDC_THEME_NAME);
+  if (!weasel::theme::ValidId(id) || name.empty()) {
+    MessageBox(L"请先填写有效的主题 ID 和名称。", L"主题", MB_ICONWARNING);
+    return false;
+  }
+  const auto code = settings_->ThemeCode(id, name, ReadText(IDC_THEME_AUTHOR),
+                                         create_ || source_custom_ || id != source_);
+  if (code.empty()) {
+    MessageBox(L"生成主题代码失败。", L"主题", MB_ICONWARNING);
+    return false;
+  }
+  const auto text = EditLineEndings(u8tow(code));
+  code_edit_.SetWindowText(text.c_str());
+  // Read the actual edit-control value so CRLF normalization doesn't cause an
+  // unchanged round-trip to be mistaken for a newly pasted theme.
+  CString current;
+  code_edit_.GetWindowText(current);
+  code_snapshot_ = current.GetString();
+  SetPreviewMode(false);
+  code_edit_.SetFocus();
+  code_edit_.SetSel(0, -1);
+  return true;
+}
+
+bool UIStyleSettingsDialog::LoadCodeDraft() {
+  CString value;
+  code_edit_.GetWindowText(value);
+  const std::wstring code(value.GetString());
+  if (code == code_snapshot_) return true;
+  ColorSchemeInfo imported;
+  std::string error;
+  if (!settings_->ImportTheme(wtou8(code), rgb_, &imported, &error)) {
+    const auto message = L"无法载入主题代码，原有编辑内容没有修改。请检查单套主题的 YAML。\n\n" + u8tow(error);
+    MessageBox(message.c_str(), L"主题代码", MB_ICONWARNING);
+    code_edit_.SetFocus();
+    return false;
+  }
+  // Keep edits attached to their original card. A new theme can use the
+  // pasted ID only if that ID isn't already present.
+  if (create_) {
+    auto id = imported.color_scheme_id;
+    if (id.empty() || std::any_of(preset_.begin(), preset_.end(), [&](const ColorSchemeInfo& theme) {
+          return theme.color_scheme_id == id;
+        })) id = FreshId();
+    SetDlgItemText(IDC_THEME_ID, u8tow(id).c_str());
+  } else {
+    SetDlgItemText(IDC_THEME_ID, u8tow(source_).c_str());
+  }
+  if (!imported.name.empty())
+    SetDlgItemText(IDC_THEME_NAME, u8tow(imported.name).c_str());
+  else if (!imported.color_scheme_id.empty())
+    SetDlgItemText(IDC_THEME_NAME, u8tow(imported.color_scheme_id).c_str());
+  SetDlgItemText(IDC_THEME_AUTHOR, u8tow(imported.author).c_str());
+  PopulateColorSettings();
+  PopulateStyleKeys();
+  code_snapshot_ = code;
+  // PopulateStyleKeys may show its input controls; keep the text view exclusive.
+  SetPreviewMode(preview_mode_);
+  SetWindowText(L"编辑主题（已载入，未保存）");
+  return true;
+}
+
+LRESULT UIStyleSettingsDialog::OnTogglePreview(WORD, WORD, HWND, BOOL&) {
+  if (preview_mode_) {
+    ShowCode();
+  } else if (LoadCodeDraft()) {
+    SetPreviewMode(true);
+    ::SetFocus(GetDlgItem(IDC_THEME_PREVIEW));
+  }
+  return 0;
+}
+
+bool UIStyleSettingsDialog::Finish(bool save_as) {
+  // Saving works directly in either mode, including unparsed text edits.
+  if (preview_mode_ ? !CommitVisualEdits() : !LoadCodeDraft()) return false;
+  auto id = ReadText(IDC_THEME_ID);
+  auto name = ReadText(IDC_THEME_NAME);
+  auto author = ReadText(IDC_THEME_AUTHOR);
+  const bool is_new = create_ || save_as;
   if (save_as && id == source_) {
     id = FreshId();
     name += wtou8(L"（副本）");
@@ -351,24 +522,6 @@ bool UIStyleSettingsDialog::Finish(bool save_as, bool copy) {
     MessageBox(L"生成主题配置失败。", L"主题", MB_ICONWARNING);
     return false;
   }
-  if (copy) {
-    auto content = u8tow(code);
-    const size_t bytes = (content.size() + 1) * sizeof(wchar_t);
-    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (!data) return false;
-    auto* target = GlobalLock(data);
-    if (!target) { GlobalFree(data); return false; }
-    memcpy(target, content.c_str(), bytes);
-    GlobalUnlock(data);
-    if (!::OpenClipboard(m_hWnd)) { GlobalFree(data); return false; }
-    ::EmptyClipboard();
-    const bool copied = ::SetClipboardData(CF_UNICODETEXT, data) != nullptr;
-    ::CloseClipboard();
-    if (!copied) GlobalFree(data);
-    MessageBox(copied ? L"已复制完整主题配置。" : L"无法复制到剪贴板。", L"主题",
-               copied ? MB_ICONINFORMATION : MB_ICONWARNING);
-    return copied;
-  }
   saved_id = std::move(id);
   saved_code = std::move(code);
   created = is_new;
@@ -377,70 +530,13 @@ bool UIStyleSettingsDialog::Finish(bool save_as, bool copy) {
 }
 
 LRESULT UIStyleSettingsDialog::OnOK(WORD, WORD, HWND, BOOL&) {
-  Finish(false, false); return 0;
+  Finish(false); return 0;
 }
 LRESULT UIStyleSettingsDialog::OnCancel(WORD, WORD, HWND, BOOL&) {
   EndDialog(IDCANCEL); return 0;
 }
 LRESULT UIStyleSettingsDialog::OnSaveAs(WORD, WORD, HWND, BOOL&) {
-  Finish(true, false); return 0;
-}
-LRESULT UIStyleSettingsDialog::OnCopy(WORD, WORD, HWND, BOOL&) {
-  Finish(false, true); return 0;
-}
-
-LRESULT UIStyleSettingsDialog::OnPaste(WORD, WORD, HWND, BOOL&) {
-  std::wstring code;
-  if (::OpenClipboard(m_hWnd)) {
-    HGLOBAL data = ::GetClipboardData(CF_UNICODETEXT);
-    if (data && GlobalSize(data) <= 512 * 1024 + sizeof(wchar_t)) {
-      const auto* start = static_cast<const wchar_t*>(GlobalLock(data));
-      if (start) {
-        const auto* limit = start + GlobalSize(data) / sizeof(wchar_t);
-        const auto* end = std::find(start, limit, L'\0');
-        if (end != limit) code.assign(start, end);
-        GlobalUnlock(data);
-      }
-    }
-    ::CloseClipboard();
-  }
-  if (code.empty()) {
-    MessageBox(L"请先复制一套主题 YAML 代码到剪贴板。", L"粘贴主题", MB_ICONWARNING);
-    return 0;
-  }
-  ColorSchemeInfo imported;
-  std::string error;
-  if (!settings_->ImportTheme(wtou8(code), rgb_, &imported, &error)) {
-    const auto message = L"无法载入主题代码，原有编辑内容没有修改。请粘贴单套主题。\n\n" + u8tow(error);
-    MessageBox(message.c_str(), L"粘贴主题", MB_ICONWARNING);
-    return 0;
-  }
-
-  // A paste edits the current draft, not a different existing theme. New
-  // themes can reuse the pasted ID only if it is not already registered.
-  if (create_) {
-    auto id = imported.color_scheme_id;
-    if (id.empty() || std::any_of(preset_.begin(), preset_.end(), [&](const ColorSchemeInfo& theme) {
-          return theme.color_scheme_id == id;
-        })) {
-      id = FreshId();
-    }
-    SetDlgItemText(IDC_THEME_ID, u8tow(id).c_str());
-  } else {
-    SetDlgItemText(IDC_THEME_ID, u8tow(source_).c_str());
-  }
-  if (!imported.name.empty())
-    SetDlgItemText(IDC_THEME_NAME, u8tow(imported.name).c_str());
-  else if (!imported.color_scheme_id.empty())
-    SetDlgItemText(IDC_THEME_NAME, u8tow(imported.color_scheme_id).c_str());
-  SetDlgItemText(IDC_THEME_AUTHOR, u8tow(imported.author).c_str());
-  PopulateColorSettings();
-  PopulateStyleKeys();
-  UpdatePreview();
-  color_list_.Invalidate(FALSE);
-  RefreshStyleList();
-  SetWindowText(L"编辑主题（已载入，未保存）");
-  return 0;
+  Finish(true); return 0;
 }
 
 
@@ -568,7 +664,7 @@ void UIStyleSettingsDialog::UpdateColorValue() {
 }
 
 void UIStyleSettingsDialog::UpdatePreview() {
-  if (!preview_ui_)
+  if (!preview_mode_ || !preview_ui_)
     return;
   weasel::UIStyle style;
   if (!settings_->LoadPreviewStyle(&style))
