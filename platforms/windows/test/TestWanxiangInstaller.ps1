@@ -1286,10 +1286,20 @@ try {
     $schemeDir = Join-Path $root 'data'
     $scheme = Join-Path $schemeDir 'wanxiang.schema.yaml'
     $schemeHash = (Get-FileHash -LiteralPath $scheme).Hash
-    $dirLock = [WanxiangPathCheck]::CreateFile($schemeDir, 0x80, 3, [IntPtr]::Zero,
+    # FILE_LIST_DIRECTORY (0x0001), not FILE_READ_ATTRIBUTES: metadata-only
+    # handles do not enforce the read/write/delete sharing restrictions.
+    $dirLock = [WanxiangPathCheck]::CreateFile($schemeDir, 0x0001, 3, [IntPtr]::Zero,
         3, 0x02000000, [IntPtr]::Zero)
     if ($dirLock.IsInvalid) { $dirLock.Dispose(); throw 'Cannot open scheme directory lock fixture' }
     try {
+        # Self-check the fixture using the same DELETE access as UpgradePreflight.
+        # A successful probe here would mean the fixture does not actually lock
+        # the directory against renaming; never mistake that for an installer bug.
+        $probe = [WanxiangPathCheck]::CreateFile($schemeDir, 0x10000, 7, [IntPtr]::Zero,
+            3, 0x02200000, [IntPtr]::Zero)
+        $canRename = -not $probe.IsInvalid
+        $probe.Dispose()
+        if ($canRename) { throw 'Scheme directory lock fixture does not block DELETE access' }
         $blockedUpgrade = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
         if ($blockedUpgrade.ExitCode -ne 28) {
             throw "Upgrade with locked scheme directory must return 28, got $($blockedUpgrade.ExitCode)"
