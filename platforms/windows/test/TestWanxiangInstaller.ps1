@@ -769,7 +769,8 @@ $installErrors = @{
     26 = 'Cannot create the settings shortcut'
     27 = 'Cannot remove obsolete shortcuts'
     28 = 'Settings, deployment, or another program still holds an installed file'
-    29 = 'Upgrade preflight could not verify or inspect the installed programs'
+    29 = 'Upgrade/uninstall preflight could not verify or inspect the installed programs'
+    30 = 'Cannot unregister the Windows input method'
 }
 function Check-GuiSubsystemAndHeadlessDeployment {
     $exe = Join-Path $root 'WanxiangDeployer.exe'
@@ -1149,6 +1150,20 @@ try {
         throw "Nonempty destination was not correctly rejected: exit code $($rejected.ExitCode)"
     }
     Write-Host 'Verified unrelated nonempty directory rejected (14).'
+    # A stale registration must never authorize taking over another directory.
+    New-Item -Path $reg -Force | Out-Null
+    try {
+        New-ItemProperty -Path $reg -Name InstallDir -Value $blocked -PropertyType String -Force | Out-Null
+        $rejected = Start-Process -FilePath $Installer -ArgumentList '/S' -Wait -PassThru
+        if ($rejected.ExitCode -ne 12 -or
+            (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne $token -or
+            (Test-Path (Join-Path $blocked 'wanxiang-install.marker'))) {
+            throw "Unowned registered destination was not correctly rejected: $($rejected.ExitCode)"
+        }
+        Write-Host 'Verified registered but unowned nonempty directory rejected (12).'
+    } finally {
+        Remove-Item -LiteralPath $reg -Recurse -Force
+    }
     Remove-Item -LiteralPath $sentinel -Force
     Remove-Item -LiteralPath $blocked
     # This directory deliberately does not exist: normalization must not
@@ -1273,11 +1288,75 @@ try {
     }
     Check-IncompleteGuide $updatedService
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Upgrade removed user data' }
-    Run-Silent (Join-Path $root 'uninstall.exe')
+    # Reproduce a failed language-profile cleanup. Neither architecture of
+    # the registered system DLL may be removed by the failed attempt.
+    $languageScript = Join-Path $root 'WanxiangLanguageProfile.ps1'
+    $hiddenScript = "$languageScript.ci-hidden"
+    $systemDlls = @((Join-Path $env:WINDIR 'SysWOW64/wanxiang.dll'),
+                    (Join-Path $env:WINDIR 'System32/wanxiang.dll'))
+    $systemHashes = @($systemDlls | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash })
+    Move-Item -LiteralPath $languageScript -Destination $hiddenScript
+    try {
+        # _?= executes the uninstaller directly so its real failure exit
+        # code, rather than the NSIS self-copy launcher, is observable.
+        $failed = Start-Process -FilePath (Join-Path $root 'uninstall.exe') -ArgumentList "/S _?=$root" -Wait -PassThru
+        if ($failed.ExitCode -ne 30 -or -not (Test-Path $reg)) {
+            throw "Failed unregistration did not preserve installation: $($failed.ExitCode)"
+        }
+        for ($i = 0; $i -lt $systemDlls.Count; $i++) {
+            if ((Get-FileHash -LiteralPath $systemDlls[$i]).Hash -ne $systemHashes[$i]) {
+                throw "Failed language cleanup modified system DLL $($systemDlls[$i])"
+            }
+        }
+        Write-Host 'Verified failed language cleanup retains both TSF libraries and the registration.'
+    } finally {
+        Move-Item -LiteralPath $hiddenScript -Destination $languageScript
+    }
+
+    # An earlier uninstall or external cleanup can leave one system DLL
+    # missing while the other architecture and product registration remain.
+    $missingDll = $systemDlls[0]
+    $savedDll = "$missingDll.ci-$token"
+    Move-Item -LiteralPath $missingDll -Destination $savedDll
+    try {
+        Run-Silent (Join-Path $root 'uninstall.exe')
+        if (Test-Path $reg) { throw 'Uninstall retry did not remove product registration' }
+        Write-Host 'Verified uninstaller falls back to the installed TSF DLL of the missing architecture.'
+    } finally {
+        if (Test-Path $reg) {
+            if (-not (Test-Path -LiteralPath $missingDll)) {
+                Move-Item -LiteralPath $savedDll -Destination $missingDll
+            }
+        } else {
+            Remove-Item -LiteralPath $savedDll -Force -ErrorAction SilentlyContinue
+        }
+    }
     Check-Original
     if (Test-Path $reg) { throw 'Product registration remains after uninstall' }
     if (Test-Path -LiteralPath $startMenu) { throw 'Start menu folder remains after uninstall' }
     if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) { throw 'Uninstall removed user data' }
+    # Recreate the residual registry state of a manually deleted install.
+    # Use a new nonexistent custom path so this also verifies that a stale
+    # registration is repaired in place rather than falling back to Program Files.
+    $root = Join-Path $env:ProgramFiles "Wanxiang CI Recovery $token"
+    if (Test-Path -LiteralPath $root) { throw 'Recovery directory unexpectedly exists' }
+    New-Item -Path $reg -Force | Out-Null
+    New-ItemProperty -Path $reg -Name InstallDir -Value $root -PropertyType String -Force | Out-Null
+    New-ItemProperty -Path $reg -Name WanxiangRoot -Value $root -PropertyType String -Force | Out-Null
+    Run-Silent $Installer
+    Check-InstallRoot
+    Check-StartMenu
+    [void](Wait-ServiceReady 0 300)
+    if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) {
+        throw 'Recovery installation removed user data'
+    }
+    Run-Silent (Join-Path $root 'uninstall.exe')
+    if (Test-Path $reg) { throw 'Product registration remains after recovery uninstall' }
+    Check-Original
+    if ((Get-Content -LiteralPath $ourFile -Raw).Trim() -ne $token) {
+        throw 'Recovery uninstall removed user data'
+    }
+    Write-Host 'Verified reinstall over missing registered directory, live input and preservation of user data.'
     Write-Host 'Install, redeploy, reinstall, uninstall and original namespace isolation passed.'
 } finally {
     # Remove just the test sentinels, not existing input-method data.

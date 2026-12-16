@@ -117,7 +117,7 @@ Function .onInit
 invalid_registered_root:
   SetErrorLevel $RootFailure
   IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "已有安装目录无法验证（错误 $RootFailure），请检查原安装位置。"
+  MessageBox MB_OK|MB_ICONSTOP "无法安全验证原安装目录（错误 $RootFailure）：$\r$\n$RegisteredRoot$\r$\n请检查目录是否可访问、是否含有其他文件。用户数据未被删除。"
   Abort
 init_done:
 FunctionEnd
@@ -224,7 +224,11 @@ Function ValidateInstallRoot
   StrCmp $RootOK 1 0 validate_done
   StrCmp $RegisteredRoot "" new_root
   Call CheckOwnedRoot
-  Return
+  StrCmp $RootOK 1 validate_done
+  ; A manual removal can leave an entirely missing or empty registered
+  ; directory. Repair in place, but apply every fresh-target safety check.
+  ; Never adopt a populated directory without the ownership marker.
+  StrCmp $INSTDIR $RegisteredRoot 0 validate_done
 new_root:
   ; Never install program files into an existing or future user workspace.
   SetShellVarContext current
@@ -266,6 +270,8 @@ scan_existing:
   FindFirst $1 $2 "$INSTDIR\*"
   IfErrors validate_done
   StrCpy $RootFailure 14
+  StrCmp $RegisteredRoot "" +2
+  StrCpy $RootFailure 12
 scan_root:
   StrCmp $2 "" scan_empty
   StrCmp $2 "." scan_next
@@ -437,7 +443,16 @@ service_stopped:
   IfErrors install_failed
   FileWrite $1 "WanxiangIME$\r$\n"
   FileClose $1
+  IfErrors install_failed
 
+  ; Record the now-owned location before extracting the large payload, so a
+  ; failed first installation can be retried without rejecting its own files.
+  StrCpy $FailureCode 23
+  ClearErrors
+  WriteRegStr HKLM "${PRODUCT_KEY}" "InstallDir" "$INSTDIR"
+  IfErrors install_failed
+
+  StrCpy $FailureCode 21
   SetOverwrite on
   ClearErrors
   File "LICENSE.txt"
@@ -506,7 +521,6 @@ data_ready:
   FileClose $1
   IfErrors install_failed
   ; Leave a usable uninstaller even if registration fails.
-  WriteRegStr HKLM "${PRODUCT_KEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_TITLE}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Wanxiang IME"
@@ -579,7 +593,7 @@ data_ready:
 install_failed:
   SetErrorLevel $FailureCode
   IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "Wanxiang installation failed (error $FailureCode). See the log and retry."
+  MessageBox MB_OK|MB_ICONSTOP "万象拼音安装失败（错误 $FailureCode）。请查看安装详情后重试。用户数据不会被安装器删除。"
   Abort
 install_done:
 SectionEnd
@@ -597,6 +611,8 @@ Function un.onInit
   StrCmp $RootOK 1 accepted
 reject:
   SetErrorLevel $RootFailure
+  IfSilent +2
+  MessageBox MB_OK|MB_ICONSTOP "无法安全验证卸载目录（错误 $RootFailure）。请使用安装包修复原安装后再卸载，不要手动删除用户数据。"
   Abort
 accepted:
 FunctionEnd
@@ -606,6 +622,7 @@ Section "Uninstall"
   ClearErrors
   ; The installed helper can safely wait for settings and the server, but
   ; cannot probe its own running executable. Use a private temporary copy.
+  StrCpy $FailureCode 29
   InitPluginsDir
   CopyFiles /SILENT "$INSTDIR\WanxiangSetup.exe" "$PLUGINSDIR"
   IfErrors uninstall_failed
@@ -621,6 +638,7 @@ un_busy:
   SetErrorLevel 28
   Abort
 un_prepared:
+  StrCpy $FailureCode 30
   ClearErrors
   ExecWait '"$INSTDIR\WanxiangSetup.exe" /u' $0
   IfErrors uninstall_failed
@@ -659,9 +677,14 @@ un_prepared:
   ; Retain HKCU settings and the entire user data directory.
   Goto uninstall_done
 uninstall_failed:
-  SetErrorLevel 1
-  IfSilent +2
-  MessageBox MB_OK|MB_ICONSTOP "Could not unregister Wanxiang. No user data has been deleted; retry uninstall."
+  SetErrorLevel $FailureCode
+  IfSilent uninstall_abort
+  StrCmp $FailureCode 29 0 unregister_failed
+  MessageBox MB_OK|MB_ICONSTOP "无法准备卸载（错误 29）。请确认程序文件完整，必要时先使用安装包修复，再重新卸载。用户数据未被删除。"
+  Goto uninstall_abort
+unregister_failed:
+  MessageBox MB_OK|MB_ICONSTOP "无法注销万象拼音的系统输入法注册（错误 30）。请重启 Windows 后重试卸载；若仍失败，请先使用安装包修复后重试。用户数据未被删除。"
+uninstall_abort:
   Abort
 uninstall_done:
 SectionEnd
