@@ -33,6 +33,8 @@ Var RegisteredRoot
 Var RootOK
 Var RootFailure
 Var FailureCode
+Var DataFailureDetail
+Var DataSwapFailure
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
 VIAddVersionKey /LANG=2052 "ProductName" "万象拼音"
 VIAddVersionKey /LANG=2052 "CompanyName" "Wanxiang IME"
@@ -399,6 +401,77 @@ launch_settings_failed:
 launch_settings_done:
 FunctionEnd
 
+; Keep retries bounded: freshly extracted files can be briefly held by a scanner.
+; $0 is an owned source directory and $1 is its destination; do not replace
+; an existing destination. Report the native error, not just installer code 22.
+Function MoveSchemeDirectory
+  StrCpy $4 0
+move_scheme_retry:
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r3 ?e'
+  Pop $2
+  StrCmp $3 "-1" move_scheme_failed
+  IntOp $3 $3 & 0x410
+  StrCmp $3 16 0 move_scheme_not_directory
+  System::Call 'kernel32::MoveFileExW(w r0, w r1, i 0) i.r3 ?e'
+  Pop $2
+  StrCmp $3 0 0 move_scheme_ok
+  StrCmp $2 5 move_scheme_wait
+  StrCmp $2 32 move_scheme_wait
+  StrCmp $2 33 move_scheme_wait move_scheme_failed
+move_scheme_wait:
+  IntOp $4 $4 + 1
+  IntCmp $4 20 move_scheme_failed 0 move_scheme_failed
+  Sleep 250
+  Goto move_scheme_retry
+move_scheme_not_directory:
+  StrCpy $DataFailureDetail "方案路径不是普通目录：$0"
+  Goto move_scheme_report
+move_scheme_failed:
+  StrCpy $DataFailureDetail "无法重命名 $0 为 $1（系统错误 $2）。"
+move_scheme_report:
+  DetailPrint "$DataFailureDetail"
+  Return
+move_scheme_ok:
+  StrCpy $DataFailureDetail ""
+  DetailPrint "已重命名：$0 -> $1"
+FunctionEnd
+
+; Only the installer's owned staging/backup directories may be passed in $0.
+; Recheck existence even when RMDir reports success, and never follow a
+; reparse point at the staging root.
+Function RemoveSchemeDirectory
+  StrCpy $4 0
+remove_scheme_retry:
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r3 ?e'
+  Pop $2
+  StrCmp $3 "-1" remove_scheme_missing
+  IntOp $3 $3 & 0x410
+  StrCmp $3 16 0 remove_scheme_not_directory
+  ClearErrors
+  RMDir /r "$0"
+  System::Call 'kernel32::GetFileAttributesW(w r0) i.r3 ?e'
+  Pop $2
+  StrCmp $3 "-1" remove_scheme_missing remove_scheme_wait
+remove_scheme_missing:
+  StrCmp $2 2 remove_scheme_ok
+  StrCmp $2 3 remove_scheme_ok remove_scheme_wait
+remove_scheme_wait:
+  IntOp $4 $4 + 1
+  IntCmp $4 20 remove_scheme_failed 0 remove_scheme_failed
+  Sleep 250
+  Goto remove_scheme_retry
+remove_scheme_not_directory:
+  StrCpy $DataFailureDetail "方案暂存路径不是普通目录：$0"
+  Goto remove_scheme_report
+remove_scheme_failed:
+  StrCpy $DataFailureDetail "无法清理方案暂存目录：$0。请关闭占用该目录的程序后重试。"
+remove_scheme_report:
+  DetailPrint "$DataFailureDetail"
+  Return
+remove_scheme_ok:
+  StrCpy $DataFailureDetail ""
+FunctionEnd
+
 Section "Wanxiang Pinyin"
   SetRegView 32
   ; Also validate silent /D installs before touching the destination.
@@ -434,7 +507,7 @@ prepare_update:
 update_busy:
   StrCpy $FailureCode 28
   IfSilent install_failed
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "万象拼音设置窗口、部署任务或程序文件仍在使用。请关闭设置窗口并等待部署、同步等操作完成，然后重试。安装器不会强制结束进程。" IDRETRY prepare_update
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "万象拼音设置窗口、部署任务、程序文件或方案目录仍在使用。请关闭设置窗口并等待部署、同步等操作完成，然后重试。安装器不会强制结束进程。" IDRETRY prepare_update
   SetErrorLevel 28
   Abort
 service_stopped:
@@ -483,33 +556,66 @@ service_stopped:
   StrCpy $FailureCode 22
   ; Stage the entire validated scheme, including nested Lua, dicts and Rewrite inputs.
   ; Only these owned installation directories are replaced; AppData is never removed.
+  StrCpy $DataFailureDetail "无法访问安装目录：$INSTDIR"
+  ClearErrors
   SetOutPath "$INSTDIR"
-  IfFileExists "$INSTDIR\data.previous\*.*" 0 no_previous
-  IfFileExists "$INSTDIR\data\*.*" 0 restore_previous
-  RMDir /r "$INSTDIR\data.previous"
-  Goto no_previous
-restore_previous:
-  Rename "$INSTDIR\data.previous" "$INSTDIR\data"
   IfErrors install_failed
+  IfFileExists "$INSTDIR\data.previous" 0 no_previous
+  IfFileExists "$INSTDIR\data" 0 restore_previous
+  DetailPrint "正在清理上次安装的方案备份…"
+  StrCpy $0 "$INSTDIR\data.previous"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" no_previous install_failed
+restore_previous:
+  DetailPrint "正在恢复上次未完成安装的原方案…"
+  StrCpy $0 "$INSTDIR\data.previous"
+  StrCpy $1 "$INSTDIR\data"
+  Call MoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
 no_previous:
-  RMDir /r "$INSTDIR\data.next"
+  DetailPrint "正在清理方案暂存目录…"
+  StrCpy $0 "$INSTDIR\data.next"
+  Call RemoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
+  DetailPrint "正在解压新方案…"
+  StrCpy $DataFailureDetail "无法解压新方案到 $INSTDIR\data.next，请检查可用磁盘空间及目录权限。"
   ClearErrors
   SetOutPath "$INSTDIR\data.next"
+  IfErrors install_failed
   File /r "data\*.*"
   IfErrors install_failed
+  StrCpy $DataFailureDetail "无法切回安装目录：$INSTDIR"
+  ClearErrors
   SetOutPath "$INSTDIR"
-  IfFileExists "$INSTDIR\data\*.*" 0 swap_data
-  ClearErrors
-  Rename "$INSTDIR\data" "$INSTDIR\data.previous"
   IfErrors install_failed
+  IfFileExists "$INSTDIR\data" 0 swap_data
+  DetailPrint "正在备份旧方案目录…"
+  StrCpy $0 "$INSTDIR\data"
+  StrCpy $1 "$INSTDIR\data.previous"
+  Call MoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 install_failed
 swap_data:
-  ClearErrors
-  Rename "$INSTDIR\data.next" "$INSTDIR\data"
-  IfErrors restore_data
-  RMDir /r "$INSTDIR\data.previous"
+  DetailPrint "正在启用新方案目录…"
+  StrCpy $0 "$INSTDIR\data.next"
+  StrCpy $1 "$INSTDIR\data"
+  Call MoveSchemeDirectory
+  StrCmp $DataFailureDetail "" 0 restore_data
+  ; The new data directory is active. A scanner holding the backup must
+  ; not turn a successful activation into an installation failure.
+  StrCpy $0 "$INSTDIR\data.previous"
+  Call RemoveSchemeDirectory
   Goto data_ready
 restore_data:
-  Rename "$INSTDIR\data.previous" "$INSTDIR\data"
+  StrCpy $DataSwapFailure "$DataFailureDetail"
+  IfFileExists "$INSTDIR\data.previous" 0 swap_failed
+  DetailPrint "新方案启用失败，正在恢复旧方案…"
+  StrCpy $0 "$INSTDIR\data.previous"
+  StrCpy $1 "$INSTDIR\data"
+  Call MoveSchemeDirectory
+  StrCmp $DataFailureDetail "" swap_failed
+  StrCpy $DataSwapFailure "$DataSwapFailure$\r$\n旧方案保留于 data.previous，请关闭占用程序后重新安装。$\r$\n$DataFailureDetail"
+swap_failed:
+  StrCpy $DataFailureDetail "$DataSwapFailure"
   Goto install_failed
 data_ready:
   StrCpy $FailureCode 23
@@ -592,8 +698,13 @@ data_ready:
   Goto install_done
 install_failed:
   SetErrorLevel $FailureCode
-  IfSilent +2
+  IfSilent install_abort
+  StrCmp $FailureCode 22 0 install_generic_error
+  MessageBox MB_OK|MB_ICONSTOP "万象拼音安装失败（错误 22）。$\r$\n$DataFailureDetail$\r$\n请关闭占用程序后重试。用户数据不会被安装器删除。"
+  Goto install_abort
+install_generic_error:
   MessageBox MB_OK|MB_ICONSTOP "万象拼音安装失败（错误 $FailureCode）。请查看安装详情后重试。用户数据不会被安装器删除。"
+install_abort:
   Abort
 install_done:
 SectionEnd

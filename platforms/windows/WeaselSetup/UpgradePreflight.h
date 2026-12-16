@@ -138,6 +138,25 @@ inline bool CanReplaceFile(const fs::path& path) {
   return static_cast<bool>(file);
 }
 
+inline bool CanReplaceSchemeDirectory(const fs::path& path) {
+  const DWORD attrs = GetFileAttributesW(path.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    const DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+  }
+  if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
+      (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+    return false;
+  // Renaming requires DELETE access. This detects a conflicting directory
+  // handle before changing any program files; transient locks acquired later
+  // are handled by the installer's bounded rename/cleanup retries.
+  Handle directory(CreateFileW(
+      path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      nullptr, OPEN_EXISTING,
+      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  return static_cast<bool>(directory);
+}
+
 inline int PrepareUpdate(const fs::path& root) {
   std::vector<Process> settings, server, setup;
   if (!CollectProcesses(root, L"WanxiangDeployer.exe", settings) ||
@@ -172,6 +191,8 @@ inline int PrepareUpdate(const fs::path& root) {
                            L"WanxiangSetup.exe", L"rime.dll", L"wanxiang.dll",
                            L"wanxiangx64.dll"})
     if (!CanReplaceFile(root / name)) return kBusy;
+  for (const auto* name : {L"data", L"data.next", L"data.previous"})
+    if (!CanReplaceSchemeDirectory(root / name)) return kBusy;
   return 0;
 }
 
