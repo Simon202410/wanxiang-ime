@@ -14,6 +14,7 @@
 #include <WanxiangServiceControl.h>
 #include <WanxiangSyncResult.h>
 #include <WanxiangSyncIdentity.h>
+#include <WanxiangModelResume.h>
 #include <WanxiangUserDictionaries.h>
 #include <shlobj.h>
 #include <WeaselUtility.h>
@@ -64,7 +65,8 @@ constexpr int kMaxWidth = 1000, kMaxHeight = 800;
 constexpr UINT kJobDone = WM_APP + 51;
 constexpr UINT kDeployStage = WM_APP + 52;
 constexpr UINT kModelProgress = WM_APP + 55;
-constexpr UINT kModelPhaseChanged = WM_APP + 56;
+constexpr UINT kModelDownloadDone = WM_APP + 56;
+constexpr UINT_PTR kModelInstallTimer = 8;
 constexpr UINT_PTR kUserDictionaryRefreshTimer = 7;
 constexpr wchar_t kPageClass[] = L"WanxiangSettingsPage";
 
@@ -72,7 +74,7 @@ enum class Page { Prepare, Deploy, Theme, Schemas, Dictionaries, WanxiangUpdate,
 enum class DictionaryView { Resources, UserWords, Library };
 enum class ButtonKind { Normal, Primary, Navigation, NavigationChild, ThemeCard, Preview, Disclosure, RuntimeSummary };
 enum class StatusKind { Info, Busy, Success, Error };
-enum class ModelPhase { Idle, Downloading, Cancelling, Installing };
+enum class ModelPhase { Idle, Downloading, Cancelling, Ready, Installing };
 enum class ModelResult { Success, Cancelled, Network, Http, Length, Space, File, Format, Install };
 
 struct SchemaChoice {
@@ -311,7 +313,6 @@ bool IsReparse(const fs::path& path) {
 // and WanxiangPayload.evoModel. Never accept the legacy .gram file.
 constexpr wchar_t kEvoModelName[] = L"wanxiang-lts-zh-hans.dlm";
 constexpr char kEvoModelMagic[] = "Rime::EvoGrammar/2";
-constexpr std::uint64_t kMaxModelBytes = 2ULL * 1024 * 1024 * 1024;
 
 struct HttpHandle {
   HINTERNET handle = nullptr;
@@ -340,16 +341,92 @@ class ModelStage {
   fs::path path;
 };
 
-ModelResult DownloadEvoModelFrom(const fs::path& output,
+struct ModelPartial {
+  fs::path part;
+  fs::path checkpoint;
+  fs::path temp;
+  ModelPartial(const fs::path& dir, const wchar_t* source)
+      : part(dir / (std::wstring(source) + L".part")),
+        checkpoint(dir / (std::wstring(source) + L".resume")),
+        temp(dir / (std::wstring(source) + L".resume.tmp")) {}
+
+  static bool SafeFile(const fs::path& path) {
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES)
+      return weasel::MissingSyncPath(GetLastError());
+    return !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+  }
+
+  bool Safe() const { return SafeFile(part) && SafeFile(checkpoint) && SafeFile(temp); }
+
+  static bool Delete(const fs::path& path) {
+    return DeleteFileW(path.c_str()) || weasel::MissingSyncPath(GetLastError());
+  }
+
+  bool Reset() const {
+    // Invalidate the old validator BEFORE touching its bytes.
+    return Safe() && Delete(checkpoint) && Delete(temp) && Delete(part);
+  }
+
+  std::uint64_t Read(std::wstring& etag, std::uint64_t& total) const {
+    etag.clear();
+    total = 0;
+    std::error_code ec;
+    if (!Safe() || fs::file_size(checkpoint, ec) > 2048 || ec) return 0;
+    std::ifstream input(checkpoint, std::ios::binary);
+    std::string tag, size;
+    if (!std::getline(input, tag) || !std::getline(input, size)) return 0;
+    etag.assign(tag.begin(), tag.end());
+    const std::wstring number(size.begin(), size.end());
+    if (!weasel::model_resume::StrongETag(etag) ||
+        !weasel::model_resume::Number(number, total) ||
+        total < weasel::model_resume::kMinBytes) return 0;
+    const auto bytes = fs::file_size(part, ec);
+    return !ec && bytes <= total ? bytes : 0;
+  }
+
+  bool Save(const std::wstring& etag, std::uint64_t total) const {
+    if (!weasel::model_resume::StrongETag(etag)) return true;
+    if (!Safe()) return false;
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    out << std::string(etag.begin(), etag.end()) << '\n' << total << '\n';
+    out.close();
+    return out.good() && MoveFileExW(temp.c_str(), checkpoint.c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+  }
+};
+
+std::wstring ModelHeader(HINTERNET request, DWORD query) {
+  wchar_t value[2048]{};
+  DWORD length = sizeof(value);
+  if (!WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX,
+                           value, &length, WINHTTP_NO_HEADER_INDEX))
+    return {};
+  return std::wstring(value, length / sizeof(wchar_t));
+}
+
+ModelResult DownloadEvoModelFrom(const ModelPartial& files,
                                  const wchar_t* host,
                                  const wchar_t* resource,
                                  const std::function<bool()>& cancelled,
-                                 const std::function<void(DWORD, DWORD)>& progress) {
+                                 const std::function<void(DWORD, DWORD)>& progress,
+                                 bool allow_restart = true) {
   if (cancelled()) return ModelResult::Cancelled;
+  if (!files.Safe()) return ModelResult::File;
+  std::wstring validator;
+  std::uint64_t expected = 0;
+  auto offset = files.Read(validator, expected);
+  std::error_code ec;
+  if (offset && offset == expected) {
+    // A previous run reached EOF but did not publish. Revalidate the last
+    // byte with If-Range instead of requesting an unsatisfiable range.
+    --offset;
+    fs::resize_file(files.part, offset, ec);
+    if (ec) return ModelResult::File;
+  }
+  if (!offset && !files.Reset()) return ModelResult::File;
   HttpHandle session(WinHttpOpen(L"WanxiangIME/Windows", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-  // Cooperative cancellation: never close a synchronous WinHTTP handle
-  // from another thread. Bound individual network waits instead.
   if (!session || !WinHttpSetTimeouts(session.handle, 15000, 15000, 15000, 15000))
     return ModelResult::Network;
   HttpHandle connection(WinHttpConnect(session.handle, host,
@@ -359,35 +436,60 @@ ModelResult DownloadEvoModelFrom(const fs::path& output,
   HttpHandle request(WinHttpOpenRequest(connection.handle, L"GET",
       resource, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
   if (!request) return ModelResult::Network;
+  std::wstring headers = L"Accept-Encoding: identity\r\n";
+  if (offset) headers += L"Range: bytes=" + std::to_wstring(offset) +
+                         L"-\r\nIf-Range: " + validator + L"\r\n";
   DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
   if (!WinHttpSetOption(request.handle, WINHTTP_OPTION_REDIRECT_POLICY,
                         &redirect_policy, sizeof(redirect_policy)) ||
-      !WinHttpSendRequest(request.handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+      !WinHttpSendRequest(request.handle, headers.c_str(), static_cast<DWORD>(headers.size()),
                           WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
       !WinHttpReceiveResponse(request.handle, nullptr))
     return cancelled() ? ModelResult::Cancelled : ModelResult::Network;
   if (cancelled()) return ModelResult::Cancelled;
   DWORD status = 0, length = sizeof(status);
   if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                           WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX) ||
-      status != 200)
+                           WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX))
     return ModelResult::Http;
-  DWORD expected = 0;
-  length = sizeof(expected);
-  if (!WinHttpQueryHeaders(request.handle, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                           WINHTTP_HEADER_NAME_BY_INDEX, &expected, &length, WINHTTP_NO_HEADER_INDEX) ||
-      expected < 88 || expected > kMaxModelBytes)
+  const auto restart = [&]() {
+    if (!files.Reset()) return ModelResult::File;
+    return allow_restart && offset
+        ? DownloadEvoModelFrom(files, host, resource, cancelled, progress, false)
+        : ModelResult::Length;
+  };
+  if (status == 416 && offset) return restart();
+  if (status != 200 && status != 206) return ModelResult::Http;
+  const auto encoding = ModelHeader(request.handle, WINHTTP_QUERY_CONTENT_ENCODING);
+  if (!encoding.empty() && _wcsicmp(encoding.c_str(), L"identity") != 0)
+    return ModelResult::Format;
+  const auto tag = ModelHeader(request.handle, WINHTTP_QUERY_ETAG);
+  std::uint64_t body_bytes = 0;
+  if (!weasel::model_resume::Number(ModelHeader(request.handle, WINHTTP_QUERY_CONTENT_LENGTH), body_bytes))
     return ModelResult::Length;
-  progress(0, expected);
-  std::error_code ec;
-  const auto space = fs::space(output.parent_path(), ec);
-  if (ec || space.available < static_cast<std::uint64_t>(expected) + 32ULL * 1024 * 1024)
+  if (status == 206) {
+    if (!weasel::model_resume::ValidTail(ModelHeader(request.handle, WINHTTP_QUERY_CONTENT_RANGE),
+                                       offset, expected, body_bytes) ||
+        (!tag.empty() && tag != validator))
+      return restart();
+  } else {
+    // Range ignored or model changed: discard old bytes and consume this
+    // complete response, never concatenate representations.
+    if (body_bytes < weasel::model_resume::kMinBytes) return ModelResult::Length;
+    if (!files.Reset()) return ModelResult::File;
+    expected = body_bytes;
+    offset = 0;
+    validator = tag;
+  }
+
+  progress(static_cast<DWORD>(offset), static_cast<DWORD>(expected));
+  const auto space = fs::space(files.part.parent_path(), ec);
+  if (ec || space.available < expected - offset + 32ULL * 1024 * 1024)
     return ModelResult::Space;
   if (cancelled()) return ModelResult::Cancelled;
-  std::ofstream stream(output, std::ios::binary | std::ios::trunc);
-  if (!stream) return ModelResult::File;
+  std::ofstream stream(files.part, std::ios::binary | (offset ? std::ios::app : std::ios::trunc));
+  if (!stream || !files.Save(validator, expected)) return ModelResult::File;
   std::array<char, 64 * 1024> buffer{};
-  std::uint64_t written = 0;
+  std::uint64_t written = offset;
   ULONGLONG last_report = GetTickCount64();
   for (;;) {
     if (cancelled()) return ModelResult::Cancelled;
@@ -397,53 +499,77 @@ ModelResult DownloadEvoModelFrom(const fs::path& output,
       return cancelled() ? ModelResult::Cancelled : ModelResult::Network;
     if (cancelled()) return ModelResult::Cancelled;
     if (!received) break;
-    written += received;
-    if (written > expected) return ModelResult::Length;
+    if (received > expected - written) {
+      stream.close();
+      return files.Reset() ? ModelResult::Length : ModelResult::File;
+    }
     stream.write(buffer.data(), received);
     if (!stream) return ModelResult::File;
+    written += received;
     const auto now = GetTickCount64();
     if (now - last_report >= 150 || written == expected) {
-      progress(static_cast<DWORD>(written), expected);
+      progress(static_cast<DWORD>(written), static_cast<DWORD>(expected));
       last_report = now;
     }
   }
   stream.close();
   if (!stream) return ModelResult::File;
-  if (written != expected || fs::file_size(output, ec) != expected || ec)
-    return ModelResult::Length;
+  if (written != expected || fs::file_size(files.part, ec) != expected || ec)
+    return ModelResult::Network;  // retain a valid prefix after interrupted EOF
   if (cancelled()) return ModelResult::Cancelled;
-  std::ifstream file(output, std::ios::binary);
+  std::ifstream file(files.part, std::ios::binary);
   char magic[sizeof(kEvoModelMagic)] = {};
-  if (!file.read(magic, sizeof(magic)) ||
-      std::memcmp(magic, kEvoModelMagic, sizeof(magic)) != 0)
-    return ModelResult::Format;
+  const bool valid = file.read(magic, sizeof(magic)) &&
+                     std::memcmp(magic, kEvoModelMagic, sizeof(magic)) == 0;
+  file.close();
+  if (!valid) return files.Reset() ? ModelResult::Format : ModelResult::File;
   return cancelled() ? ModelResult::Cancelled : ModelResult::Success;
 }
 
-ModelResult DownloadEvoModel(const fs::path& output,
+ModelResult DownloadEvoModel(const fs::path& cache, fs::path& output,
                              const std::function<bool()>& cancelled,
                              const std::function<void(DWORD, DWORD)>& progress) {
-  const auto result = DownloadEvoModelFrom(output, L"cnb.cool",
-      L"/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm",
-      cancelled, progress);
+  const ModelPartial primary(cache, L"cnb"), mirror(cache, L"github");
+  auto download = [&](const ModelPartial& partial, const wchar_t* host, const wchar_t* resource) {
+    auto result = DownloadEvoModelFrom(partial, host, resource, cancelled, progress);
+    if (result == ModelResult::Network && !cancelled()) {
+      // Try the same origin once before switching mirrors, using its saved prefix.
+      std::wstring etag;
+      std::uint64_t total = 0;
+      if (partial.Read(etag, total)) {
+        progress(0, 0);
+        result = DownloadEvoModelFrom(partial, host, resource, cancelled, progress);
+      }
+    }
+    if (result == ModelResult::Success) output = partial.part;
+    else {
+      // Unvalidated bytes cannot be reused; keep only actual resumable prefixes.
+      std::wstring etag;
+      std::uint64_t total = 0;
+      if (result != ModelResult::File && !partial.Read(etag, total)) partial.Reset();
+    }
+    return result;
+  };
+  auto cnb = [&] { return download(primary, L"cnb.cool",
+      L"/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm"); };
+  auto github = [&] { return download(mirror, L"github.com",
+      L"/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm"); };
+  // Prefer CNB for a new download, but continue a larger, previously saved
+  // mirror prefix rather than downloading the same model again from zero.
+  std::wstring etag;
+  std::uint64_t total = 0;
+  const auto primary_bytes = primary.Read(etag, total);
+  const bool resume_mirror = mirror.Read(etag, total) > primary_bytes;
+  const auto result = resume_mirror ? github() : cnb();
   if (cancelled()) return ModelResult::Cancelled;
-  // Only server/transfer/format failures warrant a mirror retry. Do not
-  // retry a cancelled download or a local storage failure.
   switch (result) {
     case ModelResult::Network:
     case ModelResult::Http:
     case ModelResult::Length:
     case ModelResult::Format:
       progress(0, 0);
-      // Release rejected bytes before checking free space on the backup.
-      {
-        std::error_code ec;
-        fs::resize_file(output, 0, ec);
-        if (ec) return ModelResult::File;
-      }
-      return DownloadEvoModelFrom(output, L"github.com",
-          L"/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm",
-          cancelled, progress);
+      // Never use one origin's checkpoint or bytes against another origin.
+      return resume_mirror ? cnb() : github();
     default:
       return result;
   }
@@ -623,6 +749,10 @@ class SettingsCenter {
       : configurator_(configurator), installing_(installing),
         dictionary_page_(dictionary_page), dark_theme_(IsUserDarkMode() != FALSE) {}
   ~SettingsCenter() {
+    if (model_worker_.joinable()) {
+      model_phase_.store(ModelPhase::Cancelling);
+      model_worker_.join();
+    }
     if (worker_.joinable())
       worker_.join();
     if (font_) DeleteObject(font_);
@@ -1453,6 +1583,8 @@ class SettingsCenter {
     SendMessageW(page_hwnd_, WM_SETREDRAW, TRUE, 0);
     RedrawWindow(page_hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     UpdateChrome();
+    if (page_ == Page::WanxiangUpdate && model_phase_.load() != ModelPhase::Idle)
+      UpdateDownloadUi();
   }
 
   void Heading(const std::wstring& heading, const std::wstring& subtitle, int width, int& y) {
@@ -1559,10 +1691,10 @@ class SettingsCenter {
     const auto phase = model_phase_.load();
     shown_model_phase_ = phase;
     const bool show_cancel = page_ == Page::WanxiangUpdate &&
-        (phase == ModelPhase::Downloading || phase == ModelPhase::Cancelling);
+        (phase == ModelPhase::Downloading || phase == ModelPhase::Cancelling || phase == ModelPhase::Ready);
     ShowWindow(cancel_, show_cancel ? SW_SHOW : SW_HIDE);
-    EnableWindow(cancel_, show_cancel && phase == ModelPhase::Downloading);
-    SetWindowTextW(cancel_, phase == ModelPhase::Cancelling ? L"正在取消…" : L"取消下载");
+    EnableWindow(cancel_, show_cancel && (phase == ModelPhase::Downloading || phase == ModelPhase::Ready));
+    SetWindowTextW(cancel_, phase == ModelPhase::Cancelling ? L"正在取消…" : L"停止下载");
     if (normal) {
       // Keep the deployment action in the same footer slot on every page.
       buttons_[deploy_].kind = CurrentDirty() ? ButtonKind::Normal : ButtonKind::Primary;
@@ -3079,8 +3211,8 @@ class SettingsCenter {
   static std::wstring ModelFeedback(ModelResult result) {
     switch (result) {
       case ModelResult::Success: return L"DLM 模型文件已更新。";
-      case ModelResult::Cancelled: return L"下载已取消，原模型未被替换。";
-      case ModelResult::Network: return L"网络连接或读取超时，请检查网络后重试。";
+      case ModelResult::Cancelled: return L"下载已停止，原模型未被替换；有效断点已保留。";
+      case ModelResult::Network: return L"网络连接或读取超时，重试时将继续有效断点。";
       case ModelResult::Http: return L"发布服务器未返回可下载的模型，请检查发布页。";
       case ModelResult::Length: return L"下载文件长度不完整或不符合要求，请重试。";
       case ModelResult::Space: return L"磁盘可用空间不足或无法读取。";
@@ -3124,12 +3256,11 @@ class SettingsCenter {
       SendMessageW(model_progress_, PBM_SETBARCOLOR, 0, palette_.accent);
       SendMessageW(model_progress_, PBM_SETBKCOLOR, 0, palette_.border);
       y += 28;
-      Label(L"下载期间可以继续输入，安装阶段才短暂暂停输入服务。",
+      Label(L"下载可在后台继续，关闭窗口将最小化；安装时才短暂暂停输入服务。",
             x, y, inner_width, 40, false, true);
       y += 46;
     } else {
-      const bool retry = model_has_result_ && model_result_ != ModelResult::Success &&
-                         model_result_ != ModelResult::Cancelled;
+      const bool retry = model_has_result_ && model_result_ != ModelResult::Success;
       IconButton(retry ? Glyph::Refresh : Glyph::Download, retry ? L"重试更新" : L"更新语言模型", x, y, 144, 34,
                  [this] { UpdateEvoModel(); }, ButtonKind::Primary);
       IconButton(Glyph::External, L"查看发布页", x + 154, y, 118, 34, [] {
@@ -3164,6 +3295,8 @@ class SettingsCenter {
     std::wstring text;
     if (phase == ModelPhase::Cancelling) {
       text = L"正在取消，等待当前网络请求结束…";
+    } else if (phase == ModelPhase::Ready) {
+      text = L"下载完成，等待其他维护任务结束后安装…";
     } else if (phase == ModelPhase::Installing) {
       text = L"下载及格式检查完成，正在安全替换模型…";
     } else if (!model_total_) {
@@ -3175,8 +3308,12 @@ class SettingsCenter {
       swprintf_s(detail, _countof(detail), L"%.1f / %.1f MiB   ·   %u%%   ·   %.1f MiB/s",
                  model_written_ / mib, model_total_ / mib,
                  static_cast<unsigned>(static_cast<std::uint64_t>(model_written_) * 100 / model_total_),
-                 model_written_ / mib / seconds);
+                 (model_written_ - model_start_written_) / mib / seconds);
       text = detail;
+    }
+    if (model_taskbar_) {
+      model_taskbar_->SetProgressState(hwnd_, model_total_ ? TBPF_NORMAL : TBPF_INDETERMINATE);
+      if (model_total_) model_taskbar_->SetProgressValue(hwnd_, model_written_, model_total_);
     }
     if (model_label_) SetWindowTextW(model_label_, text.c_str());
     if (model_progress_) {
@@ -3184,14 +3321,20 @@ class SettingsCenter {
           static_cast<int>(static_cast<std::uint64_t>(model_written_) * 1000 / model_total_) : 0;
       SendMessageW(model_progress_, PBM_SETPOS, position, 0);
     }
-    if (phase == ModelPhase::Cancelling)
-      SetStatus(L"正在取消模型下载…", StatusKind::Busy);
-    else if (phase == ModelPhase::Installing)
-      SetStatus(L"正在安装模型…", StatusKind::Busy);
-    else if (model_total_)
-      SetStatus(L"正在下载模型 · " +
-                std::to_wstring(static_cast<std::uint64_t>(model_written_) * 100 / model_total_) + L"%",
-                StatusKind::Busy);
+    if (page_ == Page::WanxiangUpdate && (!busy_ || phase == ModelPhase::Installing)) {
+      if (phase == ModelPhase::Cancelling)
+        SetStatus(L"正在停止模型下载…", StatusKind::Busy);
+      else if (phase == ModelPhase::Ready)
+        SetStatus(L"模型下载完成，等待安装", StatusKind::Busy);
+      else if (phase == ModelPhase::Installing)
+        SetStatus(L"正在安装模型…", StatusKind::Busy);
+      else if (model_total_)
+        SetStatus(L"正在下载模型 · " +
+                  std::to_wstring(static_cast<std::uint64_t>(model_written_) * 100 / model_total_) + L"%",
+                  StatusKind::Busy);
+      else
+        SetStatus(L"正在连接模型发布服务器…", StatusKind::Busy);
+    }
     if (phase != shown_model_phase_) UpdateChrome();
     else {
       RECT footer{};
@@ -3201,81 +3344,147 @@ class SettingsCenter {
     }
   }
 
+  void FinishModel() {
+    KillTimer(hwnd_, kModelInstallTimer);
+    model_phase_.store(ModelPhase::Idle);
+    model_has_result_ = true;
+    model_gate_.reset();
+    if (model_taskbar_) model_taskbar_->SetProgressState(hwnd_, TBPF_NOPROGRESS);
+    if (!busy_) {
+      SetStatus(ModelFeedback(model_result_),
+                model_result_ == ModelResult::Success ? StatusKind::Success :
+                model_result_ == ModelResult::Cancelled ? StatusKind::Info : StatusKind::Error);
+    }
+    if (page_ == Page::WanxiangUpdate) BuildPage();
+    else UpdateChrome();
+    if (IsIconic(hwnd_)) {
+      FLASHWINFO flash{sizeof(flash), hwnd_, FLASHW_TRAY, 3, 0};
+      FlashWindowEx(&flash);
+    }
+  }
+
   bool RequestModelCancel() {
     ModelPhase expected = ModelPhase::Downloading;
-    if (!model_phase_.compare_exchange_strong(expected, ModelPhase::Cancelling))
-      return expected == ModelPhase::Cancelling;
+    if (model_phase_.compare_exchange_strong(expected, ModelPhase::Cancelling)) {
+      UpdateDownloadUi();
+      return true;
+    }
+    if (expected == ModelPhase::Ready) {
+      model_result_ = ModelResult::Cancelled;
+      FinishModel();
+      return true;
+    }
+    return expected == ModelPhase::Cancelling;
+  }
+
+  void QueueModelInstall() {
+    model_phase_.store(ModelPhase::Ready);
     UpdateDownloadUi();
-    return true;
+    // The download owner is independent of settings/maintenance. Wait for
+    // a running deployment, sync, or modal dialog before entering maintenance.
+    if (!SetTimer(hwnd_, kModelInstallTimer, 500, nullptr)) {
+      model_result_ = ModelResult::Install;
+      FinishModel();
+    }
+  }
+
+  void FinishModelDownload() {
+    if (model_worker_.joinable()) model_worker_.join();
+    if (model_phase_.load() == ModelPhase::Cancelling)
+      model_result_ = ModelResult::Cancelled;
+    if (model_result_ == ModelResult::Success) QueueModelInstall();
+    else FinishModel();
+  }
+
+  void TryInstallModel() {
+    if (model_phase_.load() != ModelPhase::Ready || busy_ ||
+        !IsWindowEnabled(hwnd_) || weasel::MaintenanceOperationActive()) return;
+    KillTimer(hwnd_, kModelInstallTimer);
+    model_phase_.store(ModelPhase::Installing);
+    model_result_ = ModelResult::Install;
+    model_install_deferred_ = false;
+    UpdateDownloadUi();
+    const auto target = model_root_ / kEvoModelName;
+    const auto cache = model_root_ / L".wanxiang-model-download";
+    const auto staged = model_staged_;
+    RunJob(L"正在安全替换模型…", [this, target, cache, staged] {
+      const int result = configurator_.WithMaintenance([&] {
+        std::error_code ec;
+        if (fs::canonical(WeaselUserDataPath(), ec) != target.parent_path() || ec) return 1;
+        if (IsReparse(cache) || IsReparse(target) || !ModelPartial::SafeFile(staged)) return 1;
+        DWORD attributes = GetFileAttributesW(target.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+          return 1;
+        if (!MoveFileExW(staged.c_str(), target.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+        return 0;
+      }, false);
+      // Another process may have won the maintenance gate after our check.
+      model_install_deferred_ = result == weasel::kStartupDeploymentDeferred;
+      if (result == 0) {
+        ModelPartial(cache, L"cnb").Reset();
+        ModelPartial(cache, L"github").Reset();
+        model_result_ = ModelResult::Success;
+      }
+      return result;
+    }, [this](bool ok) {
+      if (model_install_deferred_) {
+        QueueModelInstall();
+        return;
+      }
+      if (!ok) model_result_ = ModelResult::Install;
+      FinishModel();
+    });
   }
 
   void UpdateEvoModel() {
-    if (busy_) return;
-    if (MessageBoxW(hwnd_, L"下载官方 DLM 模型并替换当前用户模型？下载期间可继续使用输入法。",
+    if (busy_ || model_phase_.load() != ModelPhase::Idle) return;
+    if (MessageBoxW(hwnd_, L"下载官方 DLM 模型并替换当前用户模型？下载期间可继续使用输入法和设置，关闭窗口将最小化并继续下载。",
                     L"万象更新", MB_YESNO | MB_ICONQUESTION) != IDYES)
       return;
+    // Held by the UI owner until download AND publication are finished.
+    model_gate_ = std::make_unique<weasel::MaintenanceMutex>(L"WanxiangModelDownloadMutex");
+    if (!*model_gate_) {
+      model_gate_.reset();
+      SetStatus(L"已有模型下载任务正在运行", StatusKind::Info);
+      return;
+    }
     const auto user = WeaselUserDataPath();
     const HWND window = hwnd_;
     model_has_result_ = false;
     model_result_ = ModelResult::File;
-    model_written_ = model_total_ = 0;
+    model_written_ = model_total_ = model_start_written_ = 0;
     model_started_ = GetTickCount64();
-    close_after_download_ = false;
+    if (!model_taskbar_ && SUCCEEDED(model_taskbar_.CoCreateInstance(CLSID_TaskbarList))) {
+      if (FAILED(model_taskbar_->HrInit())) model_taskbar_.Release();
+    }
     model_phase_.store(ModelPhase::Downloading);
     BuildPage();
-    RunJob(L"正在连接模型发布服务器…", [this, user, window] {
-      std::error_code ec;
-      const auto root = fs::canonical(user, ec);
-      if (ec || !fs::is_directory(root, ec) || ec) return 1;
-      const auto target = root / kEvoModelName;
-      ModelStage stage(root);
-      if (stage.path.empty() || IsReparse(stage.path)) return 1;
-      model_result_ = DownloadEvoModel(stage.path,
-          [this] { return model_phase_.load() == ModelPhase::Cancelling; },
-          [window](DWORD written, DWORD total) {
-            PostMessageW(window, kModelProgress, static_cast<WPARAM>(written),
-                         static_cast<LPARAM>(total));
-          });
-      if (model_result_ != ModelResult::Success) return 1;
-      // Cancellation and publication share one atomic transition.
-      // Never replace the original model if cancellation wins.
-      ModelPhase expected = ModelPhase::Downloading;
-      if (!model_phase_.compare_exchange_strong(expected, ModelPhase::Installing)) {
-        model_result_ = ModelResult::Cancelled;
-        return 1;
-      }
-      PostMessageW(window, kModelPhaseChanged, 0, 0);
-      model_result_ = ModelResult::Install;
-      const int result = configurator_.WithMaintenance([&] {
-        if (IsReparse(target) || IsReparse(stage.path)) return 1;
-        DWORD attributes = GetFileAttributesW(target.c_str());
-        if (attributes != INVALID_FILE_ATTRIBUTES &&
-            (attributes & FILE_ATTRIBUTE_DIRECTORY)) return 1;
-        if (!MoveFileExW(stage.path.c_str(), target.c_str(),
-                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-          return 1;
-        stage.path.clear();
-        return 0;
-      }, false);
-      if (result == 0) model_result_ = ModelResult::Success;
-      return result;
-    }, [this](bool ok) {
-      // FinishJob has joined the worker before reading the result.
-      if (model_phase_.load() == ModelPhase::Cancelling)
-        model_result_ = ModelResult::Cancelled;
-      else if (!ok && model_result_ == ModelResult::Success)
-        model_result_ = ModelResult::Install;
-      model_phase_.store(ModelPhase::Idle);
-      model_has_result_ = true;
-      SetStatus(ModelFeedback(model_result_),
-                model_result_ == ModelResult::Success ? StatusKind::Success :
-                model_result_ == ModelResult::Cancelled ? StatusKind::Info : StatusKind::Error);
-      BuildPage();
-      if (close_after_download_ && model_result_ == ModelResult::Cancelled) {
-        close_after_download_ = false;
-        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-      }
-    });
+    try {
+      model_worker_ = std::thread([this, user, window] {
+        try {
+          std::error_code ec;
+          model_root_ = fs::canonical(user, ec);
+          if (!ec && fs::is_directory(model_root_, ec) && !ec) {
+            const auto cache = model_root_ / L".wanxiang-model-download";
+            fs::create_directory(cache, ec);
+            if (!ec && fs::is_directory(cache, ec) && !ec && !IsReparse(cache)) {
+              model_result_ = DownloadEvoModel(cache, model_staged_,
+                  [this] { return model_phase_.load() == ModelPhase::Cancelling; },
+                  [window](DWORD written, DWORD total) {
+                    PostMessageW(window, kModelProgress, static_cast<WPARAM>(written),
+                                 static_cast<LPARAM>(total));
+                  });
+            }
+          }
+        } catch (...) {
+          model_result_ = ModelResult::File;
+        }
+        PostMessageW(window, kModelDownloadDone, 0, 0);
+      });
+    } catch (...) {
+      FinishModel();
+    }
   }
 
   // The deployer and server both bind Rime's paths at startup. Release the
@@ -3322,6 +3531,10 @@ class SettingsCenter {
   }
 
   void ChooseUserDirectory(bool reset) {
+    if (model_phase_.load() != ModelPhase::Idle) {
+      SetStatus(L"请先完成或停止模型下载，再切换用户目录", StatusKind::Info);
+      return;
+    }
     if (busy_ || weasel::MaintenanceOperationActive()) return;
     const auto current = WeaselUserDataPath();
     const auto target = reset ? WanxiangDefaultUserDataPath() :
@@ -3929,6 +4142,10 @@ class SettingsCenter {
         return 0;
       }
       case WM_TIMER:
+        if (w == kModelInstallTimer) {
+          TryInstallModel();
+          return 0;
+        }
         if (w == kUserDictionaryRefreshTimer) {
           if (IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) RefreshUserDictionaryList();
           return 0;
@@ -3940,31 +4157,30 @@ class SettingsCenter {
         return 0;
       case kModelProgress:
         if (model_phase_.load() != ModelPhase::Idle) {
-          if (!model_total_) model_started_ = GetTickCount64();
+          if (!model_total_ || static_cast<DWORD>(w) < model_written_) {
+            model_started_ = GetTickCount64();
+            model_start_written_ = static_cast<DWORD>(w);
+          }
           model_written_ = static_cast<DWORD>(w);
           model_total_ = static_cast<DWORD>(l);
           UpdateDownloadUi();
         }
         return 0;
-      case kModelPhaseChanged:
-        UpdateDownloadUi();
+      case kModelDownloadDone:
+        FinishModelDownload();
         return 0;
       case kJobDone:
         FinishJob(w == 0);
         return 0;
       case WM_CLOSE:
+        if (model_phase_.load() != ModelPhase::Idle) {
+          // Closing during download/queued installation minimizes; the task
+          // remains visible in the taskbar and can be reopened or explicitly stopped.
+          ShowWindow(hwnd_, SW_MINIMIZE);
+          return 0;
+        }
         if (busy_) {
-          const auto phase = model_phase_.load();
-          if (phase == ModelPhase::Downloading) {
-            if (MessageBoxW(hwnd_, L"取消当前模型下载并关闭设置？原模型不会被替换。",
-                            L"万象更新", MB_YESNO | MB_ICONQUESTION) == IDYES &&
-                RequestModelCancel())
-              close_after_download_ = true;
-          } else if (phase == ModelPhase::Cancelling) {
-            close_after_download_ = true;
-          } else if (background_deploy_) {
-            // Closing the optional wizard does not cancel the engine job.
-            // Defer process exit until the worker has released its locks.
+          if (background_deploy_) {
             if (DiscardChanges()) {
               close_after_maintenance_ = true;
               ShowWindow(hwnd_, SW_HIDE);
@@ -3979,6 +4195,7 @@ class SettingsCenter {
         return 0;
       case WM_DESTROY:
         KillTimer(hwnd_, kUserDictionaryRefreshTimer);
+        KillTimer(hwnd_, kModelInstallTimer);
         if (tooltip_) DestroyWindow(tooltip_);
         tooltip_ = nullptr;
         tips_.clear();
@@ -4013,8 +4230,12 @@ class SettingsCenter {
   StatusKind status_kind_ = StatusKind::Info;
   std::atomic<ModelPhase> model_phase_{ModelPhase::Idle};
   ModelResult model_result_ = ModelResult::File;  // UI reads only after joining.
-  bool model_has_result_ = false, close_after_download_ = false;
-  DWORD model_written_ = 0, model_total_ = 0;
+  bool model_has_result_ = false, model_install_deferred_ = false;
+  std::thread model_worker_;
+  std::unique_ptr<weasel::MaintenanceMutex> model_gate_;
+  CComPtr<ITaskbarList3> model_taskbar_;
+  fs::path model_root_, model_staged_;
+  DWORD model_written_ = 0, model_total_ = 0, model_start_written_ = 0;
   ULONGLONG model_started_ = 0;
   HWND model_label_ = nullptr, model_progress_ = nullptr, cancel_ = nullptr;
   weasel::SyncResultNotice sync_result_;

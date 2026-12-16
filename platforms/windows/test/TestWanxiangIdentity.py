@@ -60,9 +60,25 @@ model_download = center.split("ModelResult DownloadEvoModel(const", 1)[1].split(
 assert model_download.index('L"cnb.cool"') < model_download.index('L"github.com"')
 assert "/amzxyz/rime-wanxiang/-/releases/download/model/wanxiang-lts-zh-hans.dlm" in model_download
 assert "/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.dlm" in model_download
-assert model_download.index("if (cancelled())") < model_download.index('L"github.com"')
+assert 'const auto result = resume_mirror ? github() : cnb();' in model_download
+assert 'if (cancelled()) return ModelResult::Cancelled;' in model_download
+assert 'return resume_mirror ? cnb() : github();' in model_download
 assert all("case ModelResult::" + reason + ":" in model_download for reason in ("Network", "Http", "Length", "Format"))
 assert all("case ModelResult::" + reason + ":" not in model_download for reason in ("Success", "Cancelled", "Space", "File"))
+
+transfer = center.split("ModelResult DownloadEvoModelFrom(", 1)[1].split("ModelResult DownloadEvoModel(const", 1)[0]
+assert 'L"Range: bytes="' in transfer and 'If-Range:' in transfer
+assert "status == 416" in transfer and "model_resume::ValidTail" in transfer
+assert "std::ios::app" in transfer and "files.Reset()" in transfer
+assert "progress(static_cast<DWORD>(offset)" in transfer
+start_model = center.split("void UpdateEvoModel()", 1)[1].split("static int SwitchUserDirectory", 1)[0]
+assert "model_worker_ = std::thread" in start_model
+assert "RunJob(" not in start_model and "WithMaintenance(" not in start_model
+install_model = center.split("void TryInstallModel()", 1)[1].split("void UpdateEvoModel()", 1)[0]
+assert "busy_ ||" in install_model and "MaintenanceOperationActive()" in install_model
+assert "WithMaintenance(" in install_model and "MoveFileExW(staged.c_str()" in install_model
+close = center.split("case WM_CLOSE:", 1)[1].split("case WM_DESTROY:", 1)[0]
+assert "ShowWindow(hwnd_, SW_MINIMIZE)" in close and "RequestModelCancel()" not in close
 
 assert 'wizard_ = installing_;' in center
 assert 'OnboardingPending(' not in center
