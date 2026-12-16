@@ -140,40 +140,6 @@ LRESULT UIStyleSettingsDialog::OnDrawItem(UINT,
   if (!dis)
     return 0;
 
-  if (dis->CtlID == IDC_THEME_PREVIEW) {
-    auto dc = dis->hDC;
-    auto rect = dis->rcItem;
-    const COLORREF background = GetSysColor(COLOR_BTNFACE);
-    const bool dark = GetRValue(background) + GetGValue(background) +
-                          GetBValue(background) < 3 * 128;
-    const auto palette = weasel::NativeSettingsPalette(dark, weasel::ChromeHighContrast());
-    FillRect(dc, &rect, GetSysColorBrush(COLOR_BTNFACE));
-    const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
-    const auto fill = preview_mode_ ? (pressed ? palette.accent_pressed : palette.accent)
-                                    : (pressed ? palette.pressed : palette.surface);
-    const auto border = (dis->itemState & ODS_FOCUS) ? palette.field_border
-                       : preview_mode_ ? fill : palette.border;
-    HBRUSH brush = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, 1, border);
-    auto old_brush = SelectObject(dc, brush);
-    auto old_pen = SelectObject(dc, pen);
-    const LONG radius = rect.bottom - rect.top;
-    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
-    SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
-    DeleteObject(pen);
-    DeleteObject(brush);
-    const auto text = u8tow(weasel::Localize(preview_mode_
-        ? weasel::LocalizedLabel{"预览：开", "預覽：開", "Preview: On"}
-        : weasel::LocalizedLabel{"预览：关", "預覽：關", "Preview: Off"}));
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, preview_mode_ ? palette.on_accent : palette.ink);
-    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &rect,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    bHandled = TRUE;
-    return TRUE;
-  }
-
   if (dis->CtlID == IDC_STYLE_LIST) {
     const auto& keys = weasel::GetStyleKeys();
     if (dis->itemID == (UINT)-1 ||
@@ -393,18 +359,17 @@ void UIStyleSettingsDialog::SetPreviewMode(bool preview) {
       IDC_THEME_COLOR_LABEL, IDC_THEME_FORMAT_LABEL, IDC_THEME_STYLE_LABEL,
       IDC_THEME_COUNT_LABEL, IDC_THEME_FORMAT, IDC_THEME_COUNT, IDC_COLOR_LIST,
       IDC_COLOR_VALUE, IDC_SET_COLOR, IDC_THEME_PICK_COLOR, IDC_STYLE_LIST,
-      IDC_STYLE_VALUE_COMBO, IDC_STYLE_VALUE_EDIT, IDC_SET_STYLE, IDC_SELECT_FONT
+      IDC_STYLE_VALUE_COMBO, IDC_STYLE_VALUE_EDIT, IDC_SET_STYLE
   };
   for (int id : visual) ::ShowWindow(GetDlgItem(id), preview ? SW_SHOW : SW_HIDE);
   ::ShowWindow(GetDlgItem(IDC_THEME_CODE_LABEL), preview ? SW_HIDE : SW_SHOW);
   code_edit_.ShowWindow(preview ? SW_HIDE : SW_SHOW);
   for (int id : {IDC_THEME_ID, IDC_THEME_NAME, IDC_THEME_AUTHOR})
     ::EnableWindow(GetDlgItem(id), preview);
-  const auto text = u8tow(weasel::Localize(preview
-      ? weasel::LocalizedLabel{"预览：开", "預覽：開", "Preview: On"}
-      : weasel::LocalizedLabel{"预览：关", "預覽：關", "Preview: Off"}));
-  SetDlgItemText(IDC_THEME_PREVIEW, text.c_str());
-  ::InvalidateRect(GetDlgItem(IDC_THEME_PREVIEW), nullptr, TRUE);
+  // The checkbox remains accessible in both modes. Keep the font button
+  // in the same position, but disable it while the text is authoritative.
+  ::EnableWindow(GetDlgItem(IDC_SELECT_FONT), preview);
+  CheckDlgButton(IDC_THEME_PREVIEW, preview ? BST_CHECKED : BST_UNCHECKED);
   if (preview) {
     UpdateStyleValue();
     UpdateColorValue();
@@ -488,6 +453,9 @@ LRESULT UIStyleSettingsDialog::OnTogglePreview(WORD, WORD, HWND, BOOL&) {
     SetPreviewMode(true);
     ::SetFocus(GetDlgItem(IDC_THEME_PREVIEW));
   }
+  // BS_AUTOCHECKBOX changes the checkmark before sending BN_CLICKED.
+  // A failed validation must restore the actual current mode.
+  CheckDlgButton(IDC_THEME_PREVIEW, preview_mode_ ? BST_CHECKED : BST_UNCHECKED);
   return 0;
 }
 

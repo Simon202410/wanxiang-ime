@@ -296,3 +296,11 @@ assert "!LoadCodeDraft()" in save and save.index("!LoadCodeDraft()") < save.inde
 theme_rc = (ROOT / "WeaselDeployer/WeaselDeployer.rc").read_text(encoding="utf-16")
 assert theme_rc.count("IDC_THEME_CODE_TEXT") == 3 and theme_rc.count("IDC_THEME_PREVIEW") == 3
 assert "IDC_THEME_PASTE" not in theme_rc and "IDC_THEME_COPY" not in theme_rc
+
+assert theme_rc.count('IDC_THEME_PREVIEW,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,107,283,72,16') == 3
+assert '"字体设置",IDC_SELECT_FONT,7,283,90,16' in theme_rc
+assert "dis->CtlID == IDC_THEME_PREVIEW" not in theme_editor
+assert "CheckDlgButton(IDC_THEME_PREVIEW, preview ? BST_CHECKED : BST_UNCHECKED)" in mode
+assert "::EnableWindow(GetDlgItem(IDC_SELECT_FONT), preview)" in mode
+toggle = theme_editor.split("UIStyleSettingsDialog::OnTogglePreview", 1)[1].split("UIStyleSettingsDialog::", 1)[0]
+assert "CheckDlgButton(IDC_THEME_PREVIEW, preview_mode_ ? BST_CHECKED : BST_UNCHECKED)" in toggle
