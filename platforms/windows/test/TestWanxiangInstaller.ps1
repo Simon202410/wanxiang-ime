@@ -249,6 +249,49 @@ function Wait-TestSyncId([string]$config, [string]$id, [string]$markerPath) {
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Sync ID transaction did not complete: $id"
 }
+# Explicit regex escapes, not embedded control characters: Git for Windows
+# can change literal line endings inside a quoted multiline PowerShell string.
+# Parse exactly one owner field and preserve the original TSV line endings.
+function Get-TestSnapshotOwner([string]$contents, [string]$name) {
+    $headers = [regex]::Matches($contents, '(?m)^#@/user_id\t([^\r\n]*)\r?$')
+    if ($headers.Count -ne 1 -or $headers[0].Groups[1].Value -cnotmatch '^[^\t\r\n]+$') {
+        throw "Invalid snapshot owner header: [$name]; matching headers=$($headers.Count)"
+    }
+    return $headers[0].Groups[1]
+}
+function Assert-TestSnapshotOwner([string]$contents, [string]$expected, [string]$name) {
+    $owner = Get-TestSnapshotOwner $contents $name
+    if ($owner.Value -cne $expected) {
+        throw "Snapshot owner mismatch: [$name]; expected=[$expected]; actual=[$($owner.Value)]"
+    }
+}
+function Set-TestSnapshotOwner([string]$contents, [string]$owner, [string]$name) {
+    $field = Get-TestSnapshotOwner $contents $name
+    return $contents.Remove($field.Index, $field.Length).Insert($field.Index, $owner)
+}
+function Check-SnapshotOwnerAssertions {
+    foreach ($eol in @("`n", "`r`n")) {
+        $snapshot = @("#@/db_type`tuserdb", "#@/user_id`tci-old", "#@/record_count`t1",
+                     "ce shi`t测试`t1`t0`t0`t0`t0", '') -join $eol
+        Assert-TestSnapshotOwner $snapshot 'ci-old' 'fixture'
+        $expected = $snapshot.Replace("#@/user_id`tci-old", "#@/user_id`tci-new")
+        $actual = Set-TestSnapshotOwner $snapshot 'ci-new' 'fixture'
+        if ($actual -cne $expected) { throw 'Snapshot owner assertion changed line endings or records' }
+        Assert-TestSnapshotOwner $actual 'ci-new' 'fixture'
+        foreach ($invalid in @($snapshot.Replace("#@/user_id`tci-old", '# missing'),
+                               ($snapshot + "#@/user_id`tduplicate" + $eol))) {
+            $rejected = $false
+            try { [void](Get-TestSnapshotOwner $invalid 'invalid fixture') }
+            catch { $rejected = $true }
+            if (-not $rejected) { throw 'Missing or duplicate snapshot owner was accepted' }
+        }
+        $rejected = $false
+        try { Assert-TestSnapshotOwner $snapshot 'wrong-id' 'invalid fixture' }
+        catch { $rejected = $true }
+        if (-not $rejected) { throw 'Incorrect snapshot owner was accepted' }
+    }
+    Write-Host 'Verified strict TSV owner assertions with LF and CRLF, preservation and invalid headers.'
+}
 function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
     $settings = $settingsRef.Value
     $window = $windowRef.Value
@@ -269,10 +312,7 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
     $snapshots = @{}
     foreach ($file in @(Get-ChildItem -LiteralPath $from -File -Filter '*.userdb.tsv')) {
         $contents = [IO.File]::ReadAllText($file.FullName)
-        if ($contents -cnotmatch ('(?m)^#@/user_id	' + [regex]::Escape($old) + '
-?$')) {
-            throw 'Original snapshot owner is not the device ID'
-        }
+        Assert-TestSnapshotOwner $contents $old $file.Name
         $snapshots[$file.Name] = $contents
     }
     if ($snapshots.Count -lt 1) { throw 'No real synced user dictionary to test owner migration' }
@@ -311,9 +351,7 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
             throw 'Renaming the device ID unexpectedly changed sync_dir'
         }
         foreach ($name in $snapshots.Keys) {
-            $expected = [regex]::Replace($snapshots[$name], '(?m)^#@/user_id	[^
-]+',
-                ("#@/user_id" + "`t" + $new))
+            $expected = Set-TestSnapshotOwner $snapshots[$name] $new $name
             if ([IO.File]::ReadAllText((Join-Path $to $name)) -cne $expected) {
                 throw "Renamed snapshot changed more than its owner: $name"
             }
@@ -326,14 +364,10 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
         $exported = Join-Path $scratch $exportName
         $exe = Join-Path $root 'WanxiangDeployer.exe'
         Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
-        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id\t' + [regex]::Escape($old) + '\r?$')) {
-            throw 'Renaming the device ID unexpectedly updated the actual local UserDB'
-        }
+        Assert-TestSnapshotOwner ([IO.File]::ReadAllText($exported)) $old "local export before sync: $exportName"
         Run-Silent $exe '/sync'
         Run-Silent $exe ('/dict export "' + $dictName + '" "' + $exported + '"')
-        if ([IO.File]::ReadAllText($exported) -cnotmatch ('(?m)^#@/user_id\t' + [regex]::Escape($new) + '\r?$')) {
-            throw 'Native sync did not update the actual local UserDB owner'
-        }
+        Assert-TestSnapshotOwner ([IO.File]::ReadAllText($exported)) $new "local export after sync: $exportName"
         if (-not (Test-Path -LiteralPath $stats -PathType Container) -or
             (Test-Path -LiteralPath (Join-Path $to 'stats.userdb.tsv'))) {
             throw 'Statistics database was removed or exported during ID change'
@@ -342,8 +376,9 @@ function Check-SyncIdRename([ref]$settingsRef, [ref]$windowRef) {
         # these newly synchronized contents except for the owner.
         $syncedSnapshots = @{}
         foreach ($file in @(Get-ChildItem -LiteralPath $to -File -Filter '*.userdb.tsv')) {
-            $syncedSnapshots[$file.Name] = [regex]::Replace([IO.File]::ReadAllText($file.FullName),
-                '(?m)^#@/user_id\t[^\r\n]+', ("#@/user_id" + [char]9 + $old))
+            $contents = [IO.File]::ReadAllText($file.FullName)
+            Assert-TestSnapshotOwner $contents $new $file.Name
+            $syncedSnapshots[$file.Name] = Set-TestSnapshotOwner $contents $old $file.Name
         }
         $replacement = Start-Process -FilePath $exe -ArgumentList '/dict' -PassThru
         $settingsRef.Value = $replacement
@@ -1139,6 +1174,7 @@ function Run-Silent([string]$exe, [string]$arguments = '/S') {
 }
 try {
     Check-DeploymentCompletionPolling
+    Check-SnapshotOwnerAssertions
     $blocked = Join-Path $env:RUNNER_TEMP 'Wanxiang unsafe destination'
     New-Item -ItemType Directory -Force -Path $blocked | Out-Null
     $sentinel = Join-Path $blocked 'other-product.txt'
