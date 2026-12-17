@@ -240,7 +240,7 @@ void Engine::initialize(bool fullCheck) {
     RimeTraits traits{}; RIME_STRUCT_INIT(RimeTraits, traits);
     traits.shared_data_dir = shared_.c_str(); traits.user_data_dir = user_.c_str();
     traits.app_name = "rime.wanxiang.pinyin.ime"; traits.distribution_name = "万象拼音";
-    traits.distribution_code_name = "wanxiang.pinyin.ime"; traits.distribution_version = version_.c_str();
+    traits.distribution_code_name = "wanxiang-ime-android"; traits.distribution_version = version_.c_str();
     // librime applies min_log_level in setup(), which runs once per process; a later start
     // cannot change it, so the developer switch takes effect after the app restarts.
     traits.log_dir = ""; traits.min_log_level = minLogLevel_;
