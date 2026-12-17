@@ -58,6 +58,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.delay
@@ -420,6 +421,22 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         editorContextRead?.cancel()
         editorContextRead = null
         editorContext = null
+    }
+
+    // Read a settled caret before the next key starts composing. A key arriving
+    // earlier can still capture immediately, without waiting for a frame or IPC.
+    private fun prefetchEditorContext() {
+        if (editorContext != null || editorContextRead?.isActive == true || !editorSession.isActive ||
+            composing.isNotEmpty() || currentInputEditorInfo?.isTypeNull() != false) return
+        val generation = FcitxDaemon.currentInputSession
+        val id = editorContextId
+        editorContextRead = lifecycleScope.launch {
+            awaitFrame()
+            if (editorContext == null && id == editorContextId && generation == FcitxDaemon.currentInputSession &&
+                composing.isEmpty()) {
+                captureEditorContext(generation)
+            }
+        }
     }
 
     private fun captureEditorContext(generation: Long, initial: EditorInfo? = null): InputEditorContext {
@@ -2263,6 +2280,8 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         try {
             val inputSessionGeneration = this.inputSessionGeneration
             Timber.d("onStartInputView: restarting=$restarting")
+            // A hidden keyboard may return without a new onStartInput.
+            prefetchEditorContext()
             MainService.startSyncService(this, "ime-start-input-view", imeSyncActive = true)
             ensurePreferredVoiceInputProviderAvailable()
             postFcitxSessionJob(inputSessionGeneration) {
@@ -2334,6 +2353,10 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             candidatesEnd,
             cursorUpdateIndex
         )
+        if (newSelStart >= 0 && newSelStart == newSelEnd && candidatesStart < 0 &&
+            selection.latest.rangeEquals(newSelStart, newSelEnd)) {
+            prefetchEditorContext()
+        }
         inputView?.updateSelection(newSelStart, newSelEnd)
     }
 
