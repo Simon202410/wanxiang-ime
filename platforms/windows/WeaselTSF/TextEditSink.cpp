@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "EditSession.h"
 #include "WeaselTSF.h"
+#include <initguid.h>  // Define GUID_PROP_INPUTSCOPE in this file.
 #include <inputscope.h>
 
 static BOOL IsRangeCovered(TfEditCookie ec,
