@@ -26,7 +26,17 @@ int main() {
   assert(!DecodeEditorContext(malformed));
 
   context.before.reset();
-  context.after = std::wstring(kEditorContextWindow + 1, L'a');
+  context.after = L"";
+  const auto boundary = EncodeEditorContext(context);
+  assert(boundary[2] == 0xffff && boundary[3] == 0);
+  const auto empty = DecodeEditorContext(boundary);
+  assert(empty && !empty->before && empty->after && empty->after->empty());
+
+  context.after = std::wstring(kEditorContextWindow, L'a');
+  const auto full = DecodeEditorContext(EncodeEditorContext(context));
+  assert(full && !full->before && full->after == context.after);
+
+  context.after->push_back(L'a');
   const auto unknown = DecodeEditorContext(EncodeEditorContext(context));
   assert(unknown && !unknown->before && !unknown->after);
 }
