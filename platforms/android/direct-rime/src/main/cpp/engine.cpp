@@ -328,6 +328,10 @@ void Engine::clearSession() {
     invalidateStatusCache();
     clearCodeChoices();
     if (!session_) return;
+#ifdef RIME_EVO_EDITOR_CONTEXT
+    if (RIME_API_AVAILABLE(api_, set_editor_context))
+        api_->set_editor_context(session_, nullptr);
+#endif
     // Never learn or deliver unfinished input from the previous editor.
     api_->set_option(session_, "_no_learning", true);
     api_->clear_composition(session_);
@@ -402,6 +406,29 @@ Snapshot Engine::key(int64_t generation, int sym, int mask, bool release, bool s
     bool handled;
     { CoreTrace trace("rime.direct.process_key", timing_); handled = api_->process_key(session_, sym, states); }
     return snapshot(generation, handled, inputStatistics);
+}
+bool Engine::setEditorContext(int64_t generation, uint64_t id, const std::optional<std::string>& before,
+                              const std::optional<std::string>& after, int selection) {
+    owner();
+    if (gate(generation) != Ready) return false;
+#ifdef RIME_EVO_EDITOR_CONTEXT
+    if (RIME_API_AVAILABLE(api_, set_editor_context)) {
+        RIME_STRUCT(RimeEditorContext, context);
+        context.id = id;
+        if (!sessionNoLearning_) {
+            if (before) context.text_before = {before->data(), before->size()};
+            if (after) context.text_after = {after->data(), after->size()};
+            context.selection = static_cast<RimeEditorSelection>(selection);
+        }
+        return api_->set_editor_context(session_, &context);
+    }
+#else
+    (void)id;
+    (void)before;
+    (void)after;
+    (void)selection;
+#endif
+    return true; // Older SDKs continue without host-editor context.
 }
 bool Engine::setCodeChoiceSecondLayer(bool enabled) {
     owner();
