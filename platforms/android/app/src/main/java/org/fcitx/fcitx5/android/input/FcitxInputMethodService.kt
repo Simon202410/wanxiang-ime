@@ -2762,7 +2762,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         return dialog.dispatchKeyEvent(event)
     }
 
-    fun showDialog(dialog: Dialog) {
+    fun showDialog(dialog: Dialog, onDismiss: () -> Unit = {}) {
         // Menu data is resolved asynchronously; the editor may have gone away.
         if (!decorView.isShown || !decorView.isAttachedToWindow) return
         showingDialog?.dismiss()
@@ -2789,6 +2789,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             if (showingDialog === dialog) {
                 showingDialog = null
             }
+            onDismiss()
         }
         dialog.show()
         showingDialog = dialog

@@ -150,7 +150,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
             val preferred = AppPrefs.getInstance().keyboard.preferredVoiceInput
             findPreference<ListPreference>(preferred.key)?.let {
                 ManagedPreferenceUi.VoiceInputList.refreshEntries(it)
-                // Removing the selected plugin can also reset this setting on the manager page.
+                // Refresh installed voice services when returning to this page.
                 it.value = preferred.getValue()
             }
         }

@@ -14,6 +14,14 @@ val packageBase = "org.fcitx.fcitx5.android"
 val imeSettingsActivity = "$packageBase.ui.main.MainActivity"
 val inputDiagnostics = providers.gradleProperty("inputDiagnostics").orNull == "true"
 
+val prepareSherpaOnnx by tasks.registering(PrepareSherpaOnnx::class) {
+    val version = "2.0.4"
+    val fileName = "sherpa-onnx-static-link-onnxruntime-$version.aar"
+    url.set("https://github.com/k2-fsa/sherpa-onnx/releases/download/v$version/$fileName")
+    sha256.set("0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087")
+    archive.set(layout.buildDirectory.file("third-party/$fileName"))
+}
+
 android {
     namespace = packageBase
 
@@ -119,6 +127,7 @@ generateDataDescriptor {
     excludes.addAll(
         listOf(
             "clearurls", // Host-only catalog/licenses; read from APK, never copied to Rime data.
+            "offline-voice-licenses",
             "bundled",
             "bundled/keyboard_layouts",
             "bundled/keyboard_layouts/PopupPreset.json",
@@ -139,6 +148,7 @@ ksp {
 dependencies {
     ksp(project(":codegen"))
     implementation(project(":lib:common"))
+    implementation(files(prepareSherpaOnnx.flatMap { it.archive }).builtBy(prepareSherpaOnnx))
     implementation(libs.kotlinx.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity)

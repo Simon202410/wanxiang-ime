@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_voice_name">Wanxiang offline voice</string>
+    <string name="offline_voice_source">On-device recognition</string>
+    <string name="offline_voice_download_message">Download the 134 MB Chinese–English model. Voice audio stays on this device.</string>
+    <string name="offline_voice_download">Download model</string>
+    <string name="offline_voice_download_progress">Downloading model… %1$d%%</string>
+    <string name="offline_voice_unpacking">Checking and installing the model…</string>
+    <string name="offline_voice_download_done">Model ready. Tap the microphone to start.</string>
+    <string name="offline_voice_download_failed">Unable to download the voice model. Try again.</string>
+    <string name="offline_voice_storage">Free some storage and try the model download again.</string>
+    <string name="offline_voice_unlock_required">Unlock the device to use offline voice.</string>
+    <string name="offline_voice_recognition_failed">Offline voice recognition failed.</string>
+    <string name="js_plugin_import_requires_app">The script must provide a JavaScript tool.</string>
+</resources>

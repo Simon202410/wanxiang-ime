@@ -37,7 +37,7 @@ class VoiceFinishIntegrationTest {
         override fun cancelSession() {}
         override fun stopSession() {}
     }
-    private val callback = object : IVoiceInputCallback.Stub() {
+    private val callback = object : VoiceInputEvents {
         override fun onReady() {}
         override fun onVolumeLevel(rms: Int) {}
         override fun onPartialResult(text: String?) {}
@@ -49,7 +49,8 @@ class VoiceFinishIntegrationTest {
     private val manager = VoiceInputProviderManager
     private val fields = listOf("activeProvider", "activeCallback", "activeEditorSession", "sessionGeneration",
         "sessionActive", "voiceSessionTerminalized", "finishing", "floatingFallbackActive",
-        "activeAudioFeedQueue", "activeAudioFeedJob", "activeCapture", "finishWatchdogJob")
+        "activeAudioFeedQueue", "activeAudioFeedJob", "activeCapture", "finishWatchdogJob",
+        "sessionReady", "preRollActive")
     private lateinit var saved: Map<String, Any?>
     private val feed = Job()
     private val queue = Channel<Any>(2)
@@ -59,7 +60,7 @@ class VoiceFinishIntegrationTest {
         service = Robolectric.buildService(FcitxInputMethodService::class.java).get()
         service.editorSession.start(EditorSessionTracker.Editor("app", 1, 1, 0), false)
         saved = fields.associateWith { ReflectionHelpers.getField<Any?>(manager, it) }
-        val state = mapOf("activeProvider" to original, "activeCallback" to callback,
+        val state = mapOf("activeProvider" to AidlVoiceInputBackend(original), "activeCallback" to callback,
             "activeEditorSession" to service.editorSession.capture(), "sessionGeneration" to 10,
             "sessionActive" to true, "voiceSessionTerminalized" to false, "finishing" to false,
             "floatingFallbackActive" to false, "activeAudioFeedQueue" to queue,
@@ -84,7 +85,7 @@ class VoiceFinishIntegrationTest {
     @Test fun actualDrainCompletionDoesNotEndTheNewProvider() {
         beginFinish()
         val replacement = Provider()
-        ReflectionHelpers.setField(manager, "activeProvider", replacement)
+        ReflectionHelpers.setField(manager, "activeProvider", AidlVoiceInputBackend(replacement))
         ReflectionHelpers.setField(manager, "sessionGeneration", 11)
         feed.complete()
         shadowOf(Looper.getMainLooper()).idle()
@@ -116,6 +117,17 @@ class VoiceFinishIntegrationTest {
         feed.complete()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, original.ends)
+    }
+
+    @Test fun finishingBeforeTheOfflineModelIsReadyKeepsTheRecordedAudio() {
+        ReflectionHelpers.setField(manager, "activeProvider", OfflineVoiceInputBackend)
+        ReflectionHelpers.setField(manager, "sessionReady", false)
+        ReflectionHelpers.setField(manager, "preRollActive", true)
+        manager.finish(service)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(manager, "preRollActive"))
+        assertFalse(queue.isClosedForSend)
+        assertNull(ReflectionHelpers.getField<Job?>(manager, "finishWatchdogJob"))
     }
 
     @Test fun staleFinishAfterTheSessionEndsDoesNotStartFinishingAgain() {

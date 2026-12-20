@@ -1219,9 +1219,6 @@
     <string name="settings_ui_restore_default">恢复默认外观</string>
     <string name="settings_ui_restore_default_message">把本页所有外观选项恢复为默认值？恢复后立即生效。</string>
     <string name="settings_search_clear">清空搜索</string>
-    <string name="js_voice_provider_qwen_asr">通义千问语音 (JS)</string>
-    <string name="js_voice_provider_doubao_asr">豆包语音 (JS)</string>
-    <string name="js_voice_provider_tencent_asr">腾讯云语音 (JS)</string>
     <string name="js_voice_settings_title">语音插件设置</string>
     <string name="js_voice_settings_summary">内置 JS 语音插件的密钥与识别选项</string>
     <string name="js_voice_settings_loading">正在读取插件设置…</string>
@@ -1233,17 +1230,15 @@
     <string name="js_voice_secret_save_failed">无法在本机加密保存密钥，原值保持不变</string>
     <string name="js_voice_undeclared_host">插件要连接的域名未获授权：%1$s</string>
 
-    <string name="js_voice_plugins_current">%1$s · 当前使用</string>
     <string name="js_voice_plugins_title">JS 插件设置</string>
-    <string name="js_voice_plugins_summary">管理内置与导入的语音、文本助手插件</string>
+    <string name="js_voice_plugins_summary">管理内置和导入的 JS 工具</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">移除插件？</string>
     <string name="js_voice_plugins_delete_message">将移除 %1$s。已保存的设置与密钥会保留。</string>
     <string name="js_voice_plugins_delete_confirm">移除</string>
     <string name="js_voice_plugins_deleted">已移除 %1$s</string>
-    <string name="js_voice_plugins_preferred_reset">它原是首选语音输入，该选项已被清空</string>
     <string name="js_voice_import">导入插件…</string>
-    <string name="js_voice_import_summary">选择语音或应用插件的 .js 文件</string>
+    <string name="js_voice_import_summary">选择 JS 工具的 .js 文件</string>
     <string name="js_voice_import_loading">正在识别插件…</string>
     <string name="js_voice_import_dialog_title">导入插件</string>
     <string name="js_voice_import_dialog_confirm">导入</string>
@@ -1258,30 +1253,19 @@
     <string name="js_voice_import_failed_too_large">脚本过大（上限 256 KiB）</string>
     <string name="js_voice_import_failed_load">脚本无法运行：%1$s</string>
     <string name="js_voice_import_failed_no_plugin">没有找到 foxy.plugin.register() 调用</string>
-    <string name="js_voice_import_failed_no_asr">脚本没有声明支持的 voice.asr 或应用能力</string>
     <string name="js_voice_import_failed_invalid_id">插件 ID %1$s 不是合法 ID</string>
     <string name="js_voice_import_failed_reserved_id">插件 ID %1$s 已被内置插件占用</string>
-    <string name="js_voice_import_failed_no_hosts">脚本没有声明任何合法域名</string>
     <string name="js_voice_import_failed_read">无法读取文件：%1$s</string>
     <string name="js_voice_import_failed_save">无法保存插件：%1$s</string>
     <string name="js_voice_plugins_delete_entry">移除这个插件</string>
     <string name="js_voice_plugins_delete_entry_summary">来源 %1$s</string>
     <string name="js_voice_service_none">未选择</string>
     <string name="choose_voice_engine">选择语音引擎</string>
-    <string name="js_voice_plugins_settings">JS 语音插件设置</string>
     <string name="voice_engine_system">系统语音输入</string>
-    <string name="voice_engine_javascript">JavaScript 插件</string>
     <string name="voice_engine_plugin">语音服务插件</string>
     <string name="js_voice_network_title">批准插件网络访问</string>
-    <string name="js_voice_network_message">%1$s 可以向以下主机发送音频和已保存的凭据：\n\n%2$s\n\n只批准你信任的主机。</string>
-    <string name="js_voice_network_approve">批准主机</string>
     <string name="js_voice_network_install_approve">安装并批准主机</string>
-    <string name="js_voice_network_revoke">撤销授权</string>
-    <string name="js_voice_network_entry">网络访问授权</string>
-    <string name="js_voice_network_granted">已批准的主机：\n%1$s\n点按可撤销授权。</string>
-    <string name="js_voice_network_pending">待批准的主机：\n%1$s\n点按查看并授权。</string>
-    <string name="js_voice_network_not_approved">插件尚未获准访问网络，请在 JS 语音插件设置中查看并批准主机。</string>
-    <string name="js_voice_network_approved_hint">已批准，再次点按语音按钮即可开始。</string>
+    <string name="js_voice_network_not_approved">插件尚未获得网络访问授权。请在 JS 插件设置中检查已授权的域名。</string>
     <string name="js_voice_secret_unavailable">本机无法解密，请重新填写密钥</string>
     <string name="rime_engine_variants_title">切换引擎</string>
     <string name="rime_input_types">输入类型</string>
@@ -1441,4 +1425,5 @@
     <string name="webdav_sync_nothing">没有需要同步的内容</string>
     <string name="webdav_sync_rime_sync">正在同步 Rime 用户词典…</string>
     <string name="webdav_sync_nothing_unchanged">没有需要同步的内容（%1$d 个文件内容未变）</string>
+    <string name="js_plugin_network_hosts_message">%1$s 可以使用已配置的凭据访问以下域名：\n\n%2$s</string>
 </resources>

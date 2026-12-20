@@ -115,7 +115,7 @@ abstract class ManagedPreferenceUi<T : Preference>(
         }
 
         companion object {
-            /** Re-read providers after returning from plugin import/removal without recreating the page. */
+            /** Re-read installed voice services without recreating the page. */
             fun refreshEntries(preference: ListPreference) {
                 val context = preference.context
                 val entries = org.fcitx.fcitx5.android.input.voice.VoiceInputChoices.list(context)

@@ -9,6 +9,7 @@ import androidx.annotation.Keep
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.input.voice.OfflineVoiceInputBackend
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.input.candidates.CandidateIndexBadgeContent
 import org.fcitx.fcitx5.android.input.candidates.CandidateIndexBadgePosition
@@ -834,6 +835,8 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             if (instance != null)
                 return
             instance = AppPrefs(sharedPreferences)
+            val voice = getInstance().keyboard.preferredVoiceInput
+            if (voice.getValue().startsWith("js:")) voice.setValue(OfflineVoiceInputBackend.ID)
             sharedPreferences.registerOnSharedPreferenceChangeListener(getInstance().onSharedPreferenceChangeListener)
         }
 
