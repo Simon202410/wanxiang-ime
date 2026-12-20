@@ -1130,7 +1130,7 @@
     <string name="settings_group_appearance_summary">Themes, icons and fonts</string>
     <string name="settings_group_convenience">Convenience</string>
     <string name="settings_group_convenience_summary">Clipboard, text editing, symbols and plugin settings</string>
-    <string name="settings_group_data">Data, backups &amp; dictionary sync</string>
+    <string name="settings_group_data">Data backup</string>
     <string name="settings_group_data_summary">App data management, user dictionary sync</string>
     <string name="data_backup_user_data_category">App data management</string>
     <string name="settings_group_advanced">Advanced</string>
