@@ -7,7 +7,7 @@
   const string = (v, k) => typeof get(v, k) === "string" ? v[k] : undefined;
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const fail = (message) => { throw new Error(message); };
-  const appIds = new Set(["undo","redo","cursor_move","floating_toggle","split_keyboard","clipboard","voice_input","more","theme_toggle","random_theme","language_switch","theme","icon_theme","input_method_options","switch_input_method","rime_schema_menu","reload_config","virtual_keyboard","one_handed_keyboard","browse_user_data_dir","settings_global_options","settings_input_methods","settings_candidates_window","settings_clipboard","settings_symbol","settings_input_stats","settings_js_plugins","settings_scheme_updates","settings_data_backup","settings_advanced","settings_developer","settings_about","settings_license","edit_text_keyboard_layout","text_keyboard_layout_file_select","text_keyboard_layout_profiles","edit_fontset","ai_assistant","js_tools","text_processing"]);
+  const appIds = new Set(["undo","redo","cursor_move","floating_toggle","split_keyboard","clipboard","more","theme_toggle","random_theme","language_switch","theme","icon_theme","input_method_options","switch_input_method","rime_schema_menu","reload_config","virtual_keyboard","one_handed_keyboard","browse_user_data_dir","settings_global_options","settings_input_methods","settings_candidates_window","settings_clipboard","settings_symbol","settings_input_stats","settings_js_plugins","settings_scheme_updates","settings_data_backup","settings_advanced","settings_developer","settings_about","settings_license","edit_text_keyboard_layout","text_keyboard_layout_file_select","text_keyboard_layout_profiles","edit_fontset","ai_assistant","js_tools","text_processing"]);
   const popupAppIds = new Set(["addon_list", "edit_buttons", "split_keyboard_calibration", "web_editor_bridge"]);
   const editIds = new Set(["copy", "cut", "paste", "selectAll", "undo", "redo"]);
   const validId = (id) => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id);
@@ -25,7 +25,7 @@
   }
   function buttonAction(id) {
     if (typeof id !== "string") return false;
-    if (appIds.has(id) || serviceBinding(id)) return true;
+    if (appIds.has(id) || id === "voice_input" || serviceBinding(id)) return true;
     if (!id.startsWith("js_app:js:")) return false;
     const parts = id.slice(10).split("/");
     return parts.length === 2 && parts.every(validId);

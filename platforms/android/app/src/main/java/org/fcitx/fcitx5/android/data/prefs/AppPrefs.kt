@@ -19,7 +19,6 @@ import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesPosi
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode
 import org.fcitx.fcitx5.android.input.keyboard.CodeChoiceDisplay
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
-import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
 import org.fcitx.fcitx5.android.input.editing.TextEditingStyle
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
@@ -212,13 +211,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         )
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
 
-        val showVoiceInputButton =
-            switch(R.string.show_voice_input_button, "show_voice_input_button", false)
-        // 长按空格也会使用首选语音输入，不依赖工具栏按钮是否显示。
-        val preferredVoiceInput = voiceInputPreference(
-            R.string.preferred_voice_input, "preferred_voice_input", ""
-        )
-
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)
         val swipeSymbolDirection = enumList(
@@ -234,11 +226,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             700,
             "ms",
             10
-        )
-        val spaceKeyLongPressBehavior = enumList(
-            R.string.space_long_press_behavior,
-            "space_long_press_behavior",
-            SpaceLongPressBehavior.None
         )
         val spaceSwipeMoveCursor =
             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)

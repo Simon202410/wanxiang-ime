@@ -84,7 +84,6 @@
     { id: 'clipboard', label: '剪贴板', slot: 'toolbar.clipboard' },
     { id: 'ai_assistant', label: 'AI 助手', slot: 'toolbar.ai_assistant' },
     { id: 'js_tools', label: 'JS 工具', slot: 'toolbar.js_tools' },
-    { id: 'voice_input', label: '语音输入', slot: 'toolbar.voice_input' },
     { id: 'language_switch', label: '切换语言', slot: 'toolbar.language_switch' },
     { id: 'theme', label: '主题', slot: 'toolbar.theme' },
     { id: 'theme_toggle', label: '亮色/暗色主题', slot: 'toolbar.theme_toggle' },
@@ -276,9 +275,9 @@
 
   /* 中间那排：图标按钮固定 44dp 方框；文字图标按内容撑开（ToolButton 的
      image / textView 两支），激活态另加 accentKeyBackgroundColor(0x3f) + 8dp 圆角。 */
-  TB.visibleButtons = function (buttons, password) {
+  TB.visibleButtons = function (buttons) {
     var seen = new Set();
-    var allowed = function (id) { return ["toolbar_toggle", "hide_keyboard", "more", "input_method_options"].indexOf(id) < 0 && !(password && id === "voice_input"); };
+    var allowed = function (id) { return ["toolbar_toggle", "hide_keyboard", "more", "input_method_options", "voice_input"].indexOf(id) < 0; };
     return buttons.flatMap(function (button) {
       if (!allowed(button.id) || seen.has(button.id)) return [];
       seen.add(button.id);
@@ -404,7 +403,7 @@
     if (!o.show) return '';
     var m = metrics(o.pxPerDp, o.heightPx);
     var ctx = buildCtx(o, m);
-    var buttons = TB.visibleButtons(Array.isArray(o.buttons) ? o.buttons : TB.KAWAII_BUTTONS, !!o.password).filter(function (button) { return button.id !== 'more'; });
+    var buttons = TB.visibleButtons(Array.isArray(o.buttons) ? o.buttons : TB.KAWAII_BUTTONS).filter(function (button) { return button.id !== 'more'; });
     var barBg = o.keyBorder ? 'transparent' : esc(ctx.colors.bar);
     var positioned = Number.isInteger(o.position) && o.position >= 0 && o.position <= 100;
     var groupStyle = positioned ? 'flex:0 0 auto;justify-content:flex-start;gap:' + m.gap + 'px;' : 'flex:1 1 auto;justify-content:space-around;gap:' + m.gap + 'px;';
@@ -428,7 +427,7 @@
     var m = metrics(o.pxPerDp, o.heightPx);
     var ctx = buildCtx(o, m);
     var seen = new Set();
-    var statusButtons = TB.visibleButtons(Array.isArray(o.statusButtons) ? o.statusButtons : TB.STATUS_BUTTONS, !!o.password).filter(function (button) {
+    var statusButtons = TB.visibleButtons(Array.isArray(o.statusButtons) ? o.statusButtons : TB.STATUS_BUTTONS).filter(function (button) {
       if (button.id === 'input_method_options' || seen.has(button.id)) return false;
       seen.add(button.id); return true;
     }).concat([TB.STATUS_BUTTONS[TB.STATUS_BUTTONS.length - 1]]);

@@ -438,7 +438,7 @@
     "browse_user_data_dir", "clipboard", "cursor_move", "floating_toggle",
     "language_switch", "reload_config", "one_handed_keyboard", "input_method_options",
     "undo", "redo",
-    "split_keyboard", "voice_input", "ai_assistant", "js_tools", "random_theme",
+    "split_keyboard", "ai_assistant", "js_tools", "random_theme",
     "settings_global_options", "settings_input_methods", "settings_candidates_window",
     "settings_clipboard", "settings_symbol", "settings_advanced",
     "settings_developer", "settings_about", "settings_license",
@@ -462,7 +462,6 @@
     undo: "撤销",
     redo: "重做",
     split_keyboard: "分体键盘",
-    voice_input: "语音输入",
     ai_assistant: "AI 助手",
     js_tools: "JS 工具",
     random_theme: "随机主题",
@@ -7295,6 +7294,7 @@
 
   function keyTypeCapabilities(type) {
     const hasActions = supportsKeyActions(type);
+    const fixedSpaceHold = type === "SpaceKey" || type === "MiniSpaceKey";
     const hasSharedLetters = type === "AlphabetKey" || type === "MacroKey";
     const hasLegacySwipeLabel = ["CapsKey", "LayoutSwitchKey", "SymbolKey", "ReturnKey",
       "BackspaceKey", "SpaceKey", "StickyModifierKey"].includes(type);
@@ -7314,8 +7314,9 @@
       hasSwipeAction: hasActions,
       hasDirectionalSwipeActions: hasActions,
       hasSpaceSwipeAction: type === "SpaceKey",
-      hasLongPressAction: hasActions,
-      hasPopupReference: hasActions,
+      hasLongPressAction: hasActions && !fixedSpaceHold,
+      hasPopupReference: hasActions && !fixedSpaceHold,
+      fixedSpaceHold,
       hasNumpadSym: type === "NumPadKey",
       hasSwitchTarget: type === "LayoutSwitchKey"
     };
@@ -7931,6 +7932,7 @@
     if (upRow) upRow.hidden = !c.hasDirectionalSwipeActions || key.type === "MacroKey";
     const downRow = el("layout-key-macro-swipe-down-row");
     if (downRow) downRow.hidden = !c.hasDirectionalSwipeActions || key.type === "MacroKey";
+    el("layout-key-macro-long-press-row").hidden = !c.hasLongPressAction;
     el("layout-key-macro-dialog").showModal();
   }
 
@@ -7950,7 +7952,7 @@
       // 一旦配了任一方向宏，就清掉旧 swipe，避免运行时从另一方向漏出来。
       if (key.swipeUp != null || key.swipeDown != null) delete key.swipe;
     }
-    if (!c.hasLongPressAction && !(c.hasPopupReference && popupKeyReference(key.longPress))) delete key.longPress;
+    if (!c.fixedSpaceHold && !c.hasLongPressAction && !(c.hasPopupReference && popupKeyReference(key.longPress))) delete key.longPress;
     keyDialogState.draft = key;
     refreshKeyDialogSummaries();
     el("layout-key-macro-dialog").close();
@@ -14337,7 +14339,6 @@
     if (state.previewSplit) activeIds.push("split_keyboard");
     if (preview.floating) activeIds.push("floating_toggle");
     if (preview.oneHanded) activeIds.push("one_handed_keyboard");
-    if (preview.voice) activeIds.push("voice_input");
     if (currentThemeEntry()?.isDark) activeIds.push("theme_toggle");
     return { activeIds, ascii: !!preview.ascii };
   }
@@ -14364,7 +14365,6 @@
     if (preview.activeIds.includes(button.id)) slots.push(slot + "_active");
     if (button.id === "language_switch" && preview.ascii) slots.push("toolbar.language_switch_ascii");
     slots.push(slot);
-    if (button.id === "voice_input") slots.push("system.voice_input");
     const entry = currentIconThemeEntry();
     const fromValue = (raw, selectedSlot, scale) => {
       if (typeof raw !== "string" || !raw.trim()) return null;
@@ -14393,7 +14393,7 @@
     }
     if (configured) return configured;
     const fallbackSlot = button.id === "language_switch" && preview.ascii ? "toolbar.language_switch_ascii" : slot;
-    const fallback = DEFAULT_ICON_SVGS[fallbackSlot] || (button.id === "voice_input" ? DEFAULT_ICON_SVGS["system.voice_input"] : null);
+    const fallback = DEFAULT_ICON_SVGS[fallbackSlot];
     return fallback ? { kind: "svg", value: fallback } : null;
   }
 
@@ -14683,7 +14683,7 @@
       syncPreviewToolbarUi();
       renderLayoutPreview();
     });
-    for (const name of ["ascii", "floating", "oneHanded", "voice"]) {
+    for (const name of ["ascii", "floating", "oneHanded"]) {
       el("pt-toolbar-" + name)?.addEventListener("change", event => {
         state.previewToolbarStates = { ...(state.previewToolbarStates || {}), [name]: !!event.target.checked };
         renderLayoutPreview();
