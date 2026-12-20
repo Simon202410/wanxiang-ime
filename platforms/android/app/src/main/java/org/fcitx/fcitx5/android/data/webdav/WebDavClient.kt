@@ -47,14 +47,15 @@ class WebDavClient(
         val etag: String?
     )
 
-    /** PROPFIND on the configured base URL; throws on auth or transport errors. */
+    /** Check the collection selected for synchronization. */
     fun checkConnection() {
+        val url = config.rootUrl
         val request = authorized(
-            Request.Builder().url(config.normalizedBaseUrl).method("PROPFIND", PROPFIND_BODY)
+            Request.Builder().url(url).method("PROPFIND", PROPFIND_BODY)
                 .header("Depth", "0")
         )
         client.newCall(request).execute().use { response ->
-            if (response.code !in 200..299) throw failure("PROPFIND", config.normalizedBaseUrl, response.code, response.message)
+            if (response.code !in 200..299) throw failure("PROPFIND", url, response.code, response.message)
         }
     }
 

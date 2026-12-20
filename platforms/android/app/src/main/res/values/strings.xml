@@ -1361,9 +1361,13 @@
     <string name="webdav_sync_directory_unavailable">Rime has not reported an active sync directory. Check engine availability and installation.yaml.</string>
     <string name="webdav_sync_directory_description">This is the sync root Rime actually uses. The whole directory, including every device ID subfolder, is mirrored.</string>
     <string name="webdav_sync_server_label">Server URL</string>
-    <string name="webdav_sync_server_hint">e.g. https://nas.example.com:5006/</string>
+    <string name="webdav_sync_server_hint">nas.example.com, or paste a full URL</string>
+    <string name="webdav_sync_protocol">Protocol</string>
+    <string name="webdav_sync_port">Port</string>
     <string name="webdav_sync_remote_dir_label">Remote folder</string>
-    <string name="webdav_sync_remote_dir_hint">e.g. home/rime-sync</string>
+    <string name="webdav_sync_remote_dir_hint">Relative to the server root, e.g. home/rime-sync</string>
+    <string name="webdav_sync_url_preview">Sync address %1$s</string>
+    <string name="webdav_sync_url_example">Example https://nas.example.com:5006/home/rime-sync/</string>
     <string name="webdav_sync_username_label">Username</string>
     <string name="webdav_sync_username_hint">Enter your WebDAV account</string>
     <string name="webdav_sync_password_label">Password / app password</string>
@@ -1381,8 +1385,8 @@
     <string name="webdav_sync_failed_files">%1$d file(s) failed:\n%2$s</string>
     <string name="webdav_sync_no_local_dir">Cannot access the active Rime sync directory</string>
     <string name="webdav_sync_empty_local">Local sync folder is empty. Run a Rime sync first.</string>
-    <string name="webdav_sync_invalid_url">Invalid server URL: it must start with http:// or https://</string>
-    <string name="webdav_sync_missing_remote_dir">Remote folder is required</string>
+    <string name="webdav_sync_invalid_url">Enter a valid server address and port (1–65535)</string>
+    <string name="webdav_sync_invalid_remote_dir">Enter a relative folder, without a leading slash</string>
     <string name="webdav_sync_local_info">Files: %1$d · Last sync: %2$s</string>
     <string name="webdav_sync_never">never</string>
     <string name="webdav_sync_schedule_title">Scheduled sync</string>

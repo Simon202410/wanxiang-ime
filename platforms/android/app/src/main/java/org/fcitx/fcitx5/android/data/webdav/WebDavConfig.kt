@@ -66,28 +66,28 @@ data class WebDavConfig(
         if (!normalizedPath.startsWith(normalizedRoot)) return null
         val raw = normalizedPath.removePrefix(normalizedRoot).trimEnd('/')
         if (raw.isEmpty()) return null
-        val rawSegments = raw.split('/')
-        if (rawSegments.any(String::isEmpty)) return null
-        val decodedSegments = ArrayList<String>(rawSegments.size)
-        for (segment in rawSegments) {
-            // URLDecoder implements form decoding, where '+' means a space. In a URI path it is
-            // a literal plus, so escape it before decoding percent-encoded UTF-8 bytes.
-            val decoded = runCatching {
-                URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8")
-            }.getOrNull() ?: return null
-            // Encoded separators and dot segments must not become filesystem path traversal.
-            if (decoded.isEmpty() || decoded == "." || decoded == ".." ||
-                decoded.contains('/') || decoded.contains('\\') || decoded.contains('\u0000')
-            ) {
-                return null
-            }
-            decodedSegments.add(decoded)
-        }
-        return decodedSegments.joinToString("/")
+        return decodePath(raw)
     }
 
     companion object {
         private val encodedOctet = Regex("%[0-9a-fA-F]{2}")
+
+        internal fun decodePath(raw: String): String? {
+            val rawSegments = raw.split('/')
+            if (rawSegments.any(String::isEmpty)) return null
+            val decodedSegments = ArrayList<String>(rawSegments.size)
+            for (segment in rawSegments) {
+                // In a URI path '+' is literal, unlike in a form value.
+                val decoded = runCatching {
+                    URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8")
+                }.getOrNull() ?: return null
+                if (decoded.isEmpty() || decoded == "." || decoded == ".." ||
+                    decoded.contains('/') || decoded.contains('\\') || decoded.contains('\u0000')
+                ) return null
+                decodedSegments.add(decoded)
+            }
+            return decodedSegments.joinToString("/")
+        }
 
         /** Hex digits in percent escapes are case-insensitive; URL path characters are not. */
         private fun normalizePercentEncoding(path: String): String =
@@ -99,5 +99,59 @@ data class WebDavConfig(
             .joinToString("/") { segment ->
                 URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
             }
+    }
+}
+
+internal data class WebDavAddress(
+    val scheme: String = "https",
+    val host: String = "",
+    val port: String = "",
+    val directory: String = ""
+) {
+    val origin: String
+        get() = scheme + "://" + host + (if (port.isEmpty()) "" else ":$port") + "/"
+
+    fun relativeDirectory(): String? {
+        val path = directory.trim().trimEnd('/')
+        if (path.isEmpty() || path.startsWith('/')) return null
+        val segments = path.split('/').map(String::trim)
+        if (!segments.all { segment ->
+            segment.isNotEmpty() && segment != "." && segment != ".." &&
+                segment.none { it == '\\' || it.isISOControl() }
+        }) return null
+        return segments.joinToString("/")
+    }
+
+    fun resolve(): WebDavAddress? {
+        val input = host.trim()
+        val hasScheme = "://" in input
+        val parsed = fromUrl(if (hasScheme) input else "$scheme://$input") ?: return null
+        val port = if (hasScheme || parsed.port.isNotEmpty()) parsed.port else port.trim()
+        val normalizedPort = if (port.isEmpty()) "" else {
+            if (port.any { it !in '0'..'9' }) return null
+            val value = port.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            value.toString()
+        }
+        return parsed.copy(port = normalizedPort, directory = parsed.directory.ifEmpty { directory })
+    }
+
+    companion object {
+        fun fromUrl(url: String): WebDavAddress? {
+            val parsed = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+            val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return null
+            val host = parsed.host ?: return null
+            if ((scheme != "http" && scheme != "https") ||
+                parsed.rawUserInfo != null || parsed.rawQuery != null || parsed.rawFragment != null ||
+                parsed.port == 0 || parsed.port > 65535 || parsed.rawAuthority.endsWith(':')
+            ) return null
+            val path = parsed.rawPath.orEmpty().trim('/')
+            val directory = if (path.isEmpty()) "" else WebDavConfig.decodePath(path) ?: return null
+            return WebDavAddress(
+                scheme,
+                host,
+                parsed.port.takeIf { it >= 0 }?.toString().orEmpty(),
+                directory
+            )
+        }
     }
 }

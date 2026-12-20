@@ -416,6 +416,88 @@ Endpoint ParseEndpoint(const Settings& settings) {
   return endpoint;
 }
 
+std::wstring AddressFields::Origin() const {
+  const auto authority =
+      host.find(L':') == std::wstring::npos || host.front() == L'['
+          ? host
+          : L"[" + host + L"]";
+  return (secure ? L"https://" : L"http://") + authority +
+         (port.empty() ? L"" : L":" + port) + L"/";
+}
+
+std::optional<std::wstring> AddressFields::RelativeDirectory() const {
+  const auto trimmed = Trim(directory);
+  std::wstring_view path(trimmed);
+  while (!path.empty() && path.back() == L'/')
+    path.remove_suffix(1);
+  if (path.empty() || path.front() == L'/') return std::nullopt;
+  std::wstring relative;
+  for (;;) {
+    const auto slash = path.find(L'/');
+    const auto part = Trim(path.substr(0, slash));
+    if (part.empty() || part == L"." || part == L".." ||
+        std::any_of(part.begin(), part.end(),
+                    [](wchar_t c) { return c == L'\\' || std::iswcntrl(c); }))
+      return std::nullopt;
+    if (!relative.empty()) relative += L'/';
+    relative += part;
+    if (slash == std::wstring_view::npos) return relative;
+    path.remove_prefix(slash + 1);
+  }
+}
+
+std::optional<AddressFields> SplitAddress(std::wstring_view address) {
+  const auto url = Trim(address);
+  const auto scheme = url.find(L"://");
+  if (scheme == std::wstring::npos) return std::nullopt;
+  try {
+    const auto endpoint = ParseEndpoint(Settings{url, L"", L"", L""});
+    auto authority = std::wstring_view(url).substr(scheme + 3);
+    authority = authority.substr(0, authority.find(L'/'));
+    const auto bracket = authority.find(L']');
+    const auto colon = authority.find(L':', bracket == std::wstring_view::npos ? 0 : bracket + 1);
+    AddressFields fields;
+    fields.secure = endpoint.secure;
+    fields.host = endpoint.host;
+    if (colon != std::wstring_view::npos) {
+      const auto port = authority.substr(colon + 1);
+      if (port.empty() || port.size() > 5 ||
+          port.find_first_not_of(L"0123456789") != std::wstring_view::npos ||
+          std::stoul(std::wstring(port)) != endpoint.port || !endpoint.port)
+        return std::nullopt;
+      fields.port = std::to_wstring(endpoint.port);
+    }
+    const auto path = DecodePath(endpoint.base);
+    for (const auto& part : *path) {
+      if (!fields.directory.empty()) fields.directory += L'/';
+      fields.directory += Wide(part);
+    }
+    return fields;
+  } catch (const Error&) {
+    return std::nullopt;
+  }
+}
+
+std::optional<AddressFields> ResolveAddress(const AddressFields& fields) {
+  const auto input = Trim(fields.host);
+  const bool has_scheme = input.find(L"://") != std::wstring::npos;
+  auto address = SplitAddress(has_scheme ? input :
+      (fields.secure ? L"https://" : L"http://") + input);
+  if (!address) return std::nullopt;
+  if (!has_scheme && address->port.empty()) {
+    const auto port = Trim(fields.port);
+    if (!port.empty()) {
+      if (port.size() > 5 || port.find_first_not_of(L"0123456789") != std::wstring::npos)
+        return std::nullopt;
+      const auto number = std::stoul(port);
+      if (!number || number > 65535) return std::nullopt;
+      address->port = std::to_wstring(number);
+    }
+  }
+  if (address->directory.empty()) address->directory = fields.directory;
+  return address;
+}
+
 class Client::Impl {
  public:
   explicit Impl(const Settings& settings)
@@ -543,13 +625,12 @@ std::string Client::Target() const {
 }
 
 void Client::CheckConnection() {
-  const auto base = *DecodePath(impl_->endpoint.base);
-  auto entries = impl_->Propfind(impl_->endpoint.base, false, base);
+  auto entries = impl_->Propfind(impl_->root, false, impl_->root_segments);
   if (!entries ||
       !std::any_of(entries->begin(), entries->end(), [](const Entry& item) {
         return item.path.empty() && item.collection;
       }))
-    throw Error{L"服务器地址没有对应的 WebDAV 目录"};
+    throw Error{L"远端目录不存在或无法读取，请检查 WebDAV 路径"};
 }
 
 void Client::EnsureRoot() {

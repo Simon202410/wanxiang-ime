@@ -9,6 +9,28 @@ import org.junit.Test
 
 class WebDavConfigTest {
     @Test
+    fun pastedAddressSuppliesProtocolPortAndEntireRemoteFolder() {
+        val resolved = WebDavAddress(
+            host = "http://nas.example.com:5005/home/%E8%B5%84%E6%96%99/rime-sync/",
+            port = "443",
+            directory = "old-folder"
+        ).resolve()
+        assertEquals(WebDavAddress("http", "nas.example.com", "5005", "home/资料/rime-sync"), resolved)
+        assertEquals("http://nas.example.com:5005/", resolved?.origin)
+    }
+
+    @Test
+    fun remoteFolderMustBeRelativeAndPortMustBeValid() {
+        val fields = WebDavAddress(host = "nas.example.com", port = "5006", directory = "home/rime-sync")
+        assertEquals("home/rime-sync", fields.relativeDirectory())
+        assertEquals("https://nas.example.com:5006/", fields.resolve()?.origin)
+        assertEquals("home/rime-sync", fields.copy(directory = "home / rime-sync/").relativeDirectory())
+        assertNull(fields.copy(directory = "/home/rime-sync").relativeDirectory())
+        assertNull(fields.copy(directory = "../home/rime-sync").relativeDirectory())
+        assertNull(fields.copy(port = "65536").resolve())
+    }
+
+    @Test
     fun rootUrlKeepsBasePathAndEncodesEverySegment() {
         val config = WebDavConfig(
             baseUrl = "https://example.com/dav/",

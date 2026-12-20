@@ -28,7 +28,16 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   Settings settings;
-  settings.server = argv[1];
+  const auto pasted = detail::ResolveAddress({true, argv[1], L"", L""});
+  assert(pasted && !pasted->secure && pasted->directory == L"dav");
+  auto address = *pasted;
+  address.directory += L"/" + settings.collection;
+  assert(address.RelativeDirectory() == address.directory);
+  auto absolute = address;
+  absolute.directory.insert(0, 1, L'/');
+  assert(!absolute.RelativeDirectory());
+  settings.server = address.Origin();
+  settings.collection = address.directory;
   settings.username = L"tester";
   settings.password = L"fixture";
   std::wstring connection_error;

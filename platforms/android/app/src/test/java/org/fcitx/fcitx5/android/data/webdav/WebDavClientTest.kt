@@ -14,6 +14,20 @@ import org.junit.Test
 
 class WebDavClientTest {
     @Test
+    fun connectionTestUsesSelectedRemoteFolder() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(207))
+            val config = WebDavConfig(server.url("/").toString(), "home/rime-sync", "", "")
+            WebDavClient(config).checkConnection()
+            val request = server.takeRequest()
+            assertEquals("PROPFIND", request.method)
+            assertEquals("/home/rime-sync/", request.path)
+            assertEquals("0", request.getHeader("Depth"))
+        }
+    }
+
+    @Test
     fun uploadUsesObservedVersionAndSurfacesConcurrentChange() {
         MockWebServer().use { server ->
             server.start()

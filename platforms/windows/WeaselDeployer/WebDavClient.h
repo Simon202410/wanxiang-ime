@@ -31,6 +31,17 @@ struct Endpoint {
 
 Endpoint ParseEndpoint(const Settings& settings);
 
+struct AddressFields {
+  bool secure = true;
+  std::wstring host, port, directory;
+
+  std::wstring Origin() const;
+  std::optional<std::wstring> RelativeDirectory() const;
+};
+
+std::optional<AddressFields> SplitAddress(std::wstring_view url);
+std::optional<AddressFields> ResolveAddress(const AddressFields& fields);
+
 struct Entry {
   std::vector<std::string> path;
   bool collection = false;

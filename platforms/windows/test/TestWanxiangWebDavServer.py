@@ -48,6 +48,9 @@ class Fixture(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         requested = self.request_path()
+        if requested == "/dav/":
+            self.reply(405)
+            return
         if requested not in self.collections and requested not in self.files:
             self.reply(404)
             return
