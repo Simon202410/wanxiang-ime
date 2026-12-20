@@ -2232,6 +2232,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         invalidateEditorContext()
+        inputView?.onEditorInputSessionStarting()
         statisticsStore?.endSession()
         jsAppDismiss?.invoke()
         anchorPosition.fill(0f)

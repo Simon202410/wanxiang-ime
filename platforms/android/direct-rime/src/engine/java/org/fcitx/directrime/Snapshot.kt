@@ -154,5 +154,7 @@ internal object Native {
     external fun currentSchema(): String
     external fun selectSchemas(ids: Array<String>): Boolean
     external fun sync(): Boolean
+    /** Actual librime sync root after configuration/deployment, including custom sync_dir. */
+    external fun syncDir(): String
     external fun candidates(generation: Long, offset: Int, limit: Int): Array<String>
 }

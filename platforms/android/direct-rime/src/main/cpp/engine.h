@@ -84,6 +84,7 @@ public:
     std::string currentSchema();
     bool selectSchemas(const std::vector<std::string>& ids);
     bool sync();
+    std::string syncDir() const;
     std::vector<std::string> candidates(int64_t generation, int offset, int limit);
     std::vector<int64_t> sessionStats() const;
     // ns: core/session, read_commit/context/status, input_tabs, core thread CPU.
