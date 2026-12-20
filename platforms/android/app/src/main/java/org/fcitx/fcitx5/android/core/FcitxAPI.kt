@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
 import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
 
+internal class RimeUserDataSyncDeferred : Exception()
+
 /** Client API for the Rime backend. Native operations run on the engine owner. */
 interface FcitxAPI {
 
@@ -76,8 +78,11 @@ interface FcitxAPI {
      */
     suspend fun userDataSyncDirectory(): String? = null
 
-    /** Run Rime's user-dictionary sync and return the exact root it wrote to. */
-    suspend fun synchronizeUserDataAndGetDirectory(): String? = null
+    /**
+     * Run Rime's user-dictionary sync and return the exact root it wrote to.
+     * An idle-only request defers before changing an active input session.
+     */
+    suspend fun synchronizeUserDataAndGetDirectory(whenIdle: Boolean = false): String? = null
 
     suspend fun userDictionaryState(): RimeUserDictionaryState? = null
 

@@ -1405,6 +1405,7 @@
     <string name="webdav_sync_failed">Sync failed: %1$s</string>
     <string name="webdav_sync_failed_files">%1$d file(s) failed:\n%2$s</string>
     <string name="webdav_sync_no_local_dir">Cannot access the active Rime sync directory</string>
+    <string name="webdav_sync_merge_failed">Snapshots downloaded. Rime could not merge them.</string>
     <string name="webdav_sync_empty_local">Local sync folder is empty. Run a Rime sync first.</string>
     <string name="webdav_sync_invalid_url">Enter a valid server address and port (1–65535)</string>
     <string name="webdav_sync_invalid_remote_dir">Enter a relative folder, without a leading slash</string>
@@ -1439,6 +1440,7 @@
     <string name="webdav_notify_failed_title">WebDAV sync failed</string>
     <string name="webdav_notify_switch">Notify when finished</string>
     <string name="webdav_sync_manual_queued">Started in the background, you can leave this page</string>
+    <string name="webdav_sync_waiting_for_input">Waiting for the current composition to finish</string>
     <string name="webdav_sync_failed_unknown">Sync failed (no details)</string>
     <string name="webdav_sync_nothing">Nothing to sync</string>
     <string name="webdav_sync_rime_sync">Syncing Rime user dictionaries…</string>

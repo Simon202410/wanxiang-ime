@@ -449,7 +449,10 @@ class WebDavSyncActivity : SettingsUiActivity() {
                         setBusy(true)
                         showStatus(
                             getString(R.string.webdav_sync_syncing),
-                            getString(R.string.webdav_sync_manual_queued),
+                            getString(
+                                if (info.runAttemptCount > 0) R.string.webdav_sync_waiting_for_input
+                                else R.string.webdav_sync_manual_queued
+                            ),
                             OperationStatusView.State.WORKING,
                             0
                         )

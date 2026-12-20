@@ -1039,15 +1039,23 @@ class DirectRimeBackend(context: Context) : InputEngine {
             }
         }
 
-    override suspend fun synchronizeUserDataAndGetDirectory(): String {
-        var syncDirectory: String? = null
-        maintain {
+    override suspend fun synchronizeUserDataAndGetDirectory(whenIdle: Boolean): String =
+        if (whenIdle) {
+            // Check admission and enter the maintenance gate on the native owner, with
+            // no intervening input event that could start a fresh composition.
+            withContext(owner) { synchronizeUserDictionaries(whenIdle = true) }
+        } else {
+            synchronizeUserDictionaries(whenIdle = false)
+        }
+
+    private suspend fun synchronizeUserDictionaries(whenIdle: Boolean): String =
+        maintenanceCoordinator.run(synchronizing = true, checkAdmission = {
+            if (whenIdle && !snapshot?.preedit.isNullOrEmpty()) throw RimeUserDataSyncDeferred()
+        }) {
             check(started && !directBootMode) { "Rime engine is unavailable" }
             check(Native.sync()) { "用户词典同步失败" }
-            syncDirectory = Native.syncDir()
+            Native.syncDir()
         }
-        return checkNotNull(syncDirectory)
-    }
     override suspend fun saveNonRimeState() {}
     override suspend fun getGlobalConfig() = getImConfig("rime")
     override suspend fun setGlobalConfig(config: RawConfig) = setImConfig("rime", config)

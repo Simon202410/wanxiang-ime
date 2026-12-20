@@ -9,6 +9,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import java.io.File
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.core.RimeUserDataSyncDeferred
 import timber.log.Timber
 
 /**
@@ -33,13 +35,17 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
     override suspend fun doWork(): Result = syncMutex.withLock {
         val preferences = WebDavSyncPreferences(applicationContext)
         val manual = inputData.getBoolean(MANUAL, false)
+        var retryForInput = false
         try {
             if (manual) {
                 runCatching { setForeground(foregroundInfo(0, 0, "")) }
             }
             runSync(preferences, manual)
+        } catch (_: RimeUserDataSyncDeferred) {
+            retryForInput = true
+            Result.retry()
         } finally {
-            if (!manual) refreshNextSync(preferences)
+            if (!manual && !retryForInput) refreshNextSync(preferences)
         }
     }
 
@@ -59,9 +65,7 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
 
             // Ask the active Rime engine to write its snapshots first, then mirror the exact
             // sync root it reports (including every installation ID directory below it).
-            if (manual) runCatching { setForeground(rimeForegroundInfo()) }
-            runCatching { setProgress(workDataOf(PROGRESS_PHASE to PHASE_RIME)) }
-            val syncDir = WebDavRimeSync.syncUserData()
+            val syncDir = synchronizeRime(manual, whenIdle = !manual || runAttemptCount > 0)
             runCatching { setProgress(workDataOf(PROGRESS_PHASE to PHASE_MIRROR)) }
             if (manual) runCatching { setForeground(foregroundInfo(0, 0, "")) }
 
@@ -98,21 +102,31 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
             }
 
             try {
-                val engine = WebDavSyncEngine(
-                    config = config,
-                    localDir = syncDir,
-                    stateStore = WebDavSyncStateStore(
-                        WebDavSyncStateStore.fileForTarget(context.filesDir, config)
+                val outcome = try {
+                    val engine = WebDavSyncEngine(
+                        config = config,
+                        localDir = syncDir,
+                        stateStore = WebDavSyncStateStore(
+                            WebDavSyncStateStore.fileForTarget(context.filesDir, config)
+                        )
                     )
-                )
-                val outcome = engine.run { done, total, path ->
-                    progress.trySend(Progress(done, total, path))
+                    engine.run { done, total, path -> progress.trySend(Progress(done, total, path)) }
+                } finally {
+                    progress.close()
+                    pump.join()
                 }
-                preferences.lastSyncAt = System.currentTimeMillis()
                 Timber.d(
                     "WebDAV sync: %d uploaded, %d downloaded, %d conflicts, %d failures",
                     outcome.uploaded, outcome.downloaded, outcome.conflicts.size, outcome.failures.size
                 )
+                if (outcome.downloaded > 0 && synchronizeRime(manual, whenIdle = true) != syncDir) {
+                    return@coroutineScope reportFailure(
+                        preferences,
+                        manual,
+                        context.getString(R.string.webdav_sync_merge_failed)
+                    )
+                }
+                preferences.lastSyncAt = System.currentTimeMillis()
                 val nothingToDo = outcome.uploaded == 0 && outcome.downloaded == 0 &&
                     outcome.failures.isEmpty()
                 if (manual || preferences.notifyOnResult) {
@@ -168,6 +182,8 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: RimeUserDataSyncDeferred) {
+                throw e
             } catch (e: Exception) {
                 Timber.w(e, "WebDAV sync failed")
                 val message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
@@ -179,11 +195,14 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
                     )
                 }
                 Result.failure(workDataOf(OUT_ERROR to message))
-            } finally {
-                progress.close()
-                pump.join()
             }
         }
+
+    private suspend fun synchronizeRime(manual: Boolean, whenIdle: Boolean): File? {
+        runCatching { setProgress(workDataOf(PROGRESS_PHASE to PHASE_RIME)) }
+        if (manual) runCatching { setForeground(rimeForegroundInfo()) }
+        return WebDavRimeSync.syncUserData(whenIdle)
+    }
 
     private fun reportFailure(preferences: WebDavSyncPreferences, manual: Boolean, message: String): Result {
         if (manual || preferences.notifyOnResult) {
