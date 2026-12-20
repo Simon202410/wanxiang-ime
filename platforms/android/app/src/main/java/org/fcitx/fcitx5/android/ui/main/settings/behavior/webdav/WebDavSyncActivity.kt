@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
 import org.fcitx.fcitx5.android.data.webdav.WebDavAddress
 import org.fcitx.fcitx5.android.data.webdav.WebDavClient
 import org.fcitx.fcitx5.android.data.webdav.WebDavConfig
@@ -136,33 +137,40 @@ class WebDavSyncActivity : SettingsUiActivity() {
             },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
         )
-        serverField = addField(
-            serverCard,
-            R.string.webdav_sync_server_label,
-            R.string.webdav_sync_server_hint,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        )
-        val connectionRow = LinearLayout(this).apply {
+        val addressRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
         }
-        serverCard.addView(connectionRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        serverCard.addView(addressRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         protocolField = MaterialSpinner(this, cornerRadiusDp = 12).apply {
             contentDescription = getString(R.string.webdav_sync_protocol)
+            minimumHeight = dp(56)
             adapter = ArrayAdapter(
                 this@WebDavSyncActivity,
                 android.R.layout.simple_spinner_item,
                 listOf("https", "http")
             ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         }
-        connectionRow.addView(protocolField, LinearLayout.LayoutParams(0, dp(56), 1f))
+        addressRow.addView(protocolField, LinearLayout.LayoutParams(-2, -2))
+        serverField = addField(
+            addressRow,
+            R.string.webdav_sync_server_label,
+            0,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }
+        )
+        serverCard.addView(TextView(this).apply {
+            setText(R.string.webdav_sync_server_hint)
+            textSize = 12f
+            setTextColor(settingsColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         portField = addField(
-            connectionRow,
+            serverCard,
             R.string.webdav_sync_port,
             0,
             InputType.TYPE_CLASS_NUMBER,
-            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) }
-        )
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) }
+        ).apply { minimumWidth = dp(128) }
         remoteDirField = addField(
             serverCard,
             R.string.webdav_sync_remote_dir_label,
@@ -544,7 +552,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
         lifecycleScope.launch {
             val (directory, count) = withContext(Dispatchers.IO) {
                 val dir = WebDavRimeSync.currentSyncDirectory()
-                val files = dir?.takeIf { it.isDirectory }?.walkTopDown()?.count { it.isFile } ?: 0
+                val files = dir?.let { RimeUserDictionaryFiles.syncSnapshots(it).size } ?: 0
                 dir to files
             }
             directoryPath.text = directory?.absolutePath ?: getString(R.string.webdav_sync_directory_unavailable)

@@ -30,8 +30,16 @@ class RimeUserDictionariesTest {
         val ownSnapshot = File(own, "zc.userdb.tsv").apply { writeText(snapshot) }
         val otherSnapshot = File(other, "zc.userdb.tsv").apply { writeText(snapshot) }
         File(other, "zc.pending.userdb.tsv").writeText(snapshot)
-        File(other, "en.userdb.tsv").writeText(snapshot)
+        val english = File(other, "en.userdb.tsv").apply { writeText(snapshot) }
+        File(root, "standalone.userdb.tsv").writeText(snapshot)
+        File(own, "notes.tsv").writeText("notes")
+        File(own, "settings.yaml").writeText("settings")
+        File(other, ".hidden.userdb.tsv").writeText(snapshot)
+        val nested = File(own, "archive").apply { mkdir() }
+        File(nested, "old.userdb.tsv").writeText(snapshot)
         assertEquals(listOf(ownSnapshot, otherSnapshot), RimeUserDictionaryFiles.snapshots(root, "zc"))
+        assertEquals(setOf(ownSnapshot, otherSnapshot, english),
+            RimeUserDictionaryFiles.syncSnapshots(root).toSet())
     }
 
     @Test fun renameUpdatesOnlyTheCompletedSnapshotOwner() {

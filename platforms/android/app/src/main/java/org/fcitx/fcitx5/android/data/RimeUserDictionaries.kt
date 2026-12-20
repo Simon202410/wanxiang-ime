@@ -39,11 +39,26 @@ internal object RimeUserDictionaryFiles {
 
     fun snapshotName(dictionary: String) = "$dictionary$SNAPSHOT_SUFFIX"
 
-    fun snapshots(root: File, dictionary: String): List<File> = root.listFiles().orEmpty()
-        .filter { validSyncId(it.name) && Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
+    fun snapshots(root: File, dictionary: String): List<File> = devices(root)
         .map { File(it, snapshotName(dictionary)) }
         .filter { Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) }
         .sortedBy { it.parentFile?.name }
+
+    fun syncSnapshots(root: File): List<File> = devices(root).flatMap { device ->
+        device.listFiles().orEmpty().filter {
+            isSyncSnapshotName(it.name) && Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS)
+        }
+    }
+
+    fun isSyncSnapshotPath(path: String): Boolean =
+        validSyncId(path.substringBefore('/', "")) && isSyncSnapshotName(path.substringAfter('/'))
+
+    private fun isSyncSnapshotName(name: String): Boolean =
+        name.endsWith(SNAPSHOT_SUFFIX) && !name.startsWith('.') &&
+            !name.endsWith(".pending$SNAPSHOT_SUFFIX") && validSyncId(name)
+
+    private fun devices(root: File): List<File> = root.listFiles().orEmpty()
+        .filter { validSyncId(it.name) && Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
 
     fun renameLocalDevice(root: File, previous: String, next: String, writeId: () -> Unit) {
         require(validSyncId(previous) && validSyncId(next))

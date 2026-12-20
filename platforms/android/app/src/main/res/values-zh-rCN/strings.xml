@@ -1372,11 +1372,11 @@
     <string name="user_dictionaries_working">正在处理用户词典…</string>
     <string name="user_dictionaries_failed">用户词典操作失败</string>
     <string name="webdav_sync_title">同步到 WebDAV 服务器</string>
-    <string name="webdav_sync_description">将 WebDAV 目录与 Rime 实际使用的同步根目录双向镜像。整个目录及其中所有设备 ID 子目录都会同步，两侧都改过的文件按修改时间处理。</string>
+    <string name="webdav_sync_description">双向同步用户词典快照。两端都修改了同一快照时，采用较新的文件。</string>
     <string name="webdav_sync_directory_title">当前 Rime 用户词库同步目录</string>
     <string name="webdav_sync_directory_loading">正在读取 Rime 当前使用的目录…</string>
     <string name="webdav_sync_directory_unavailable">无法读取 Rime 当前同步目录，请检查引擎状态及 installation.yaml。</string>
-    <string name="webdav_sync_directory_description">这是 Rime 实际使用的同步根目录。同步会镜像整个目录及其中所有设备 ID 子目录。</string>
+    <string name="webdav_sync_directory_description">仅同步各设备 ID 目录下已写完的 .userdb.tsv 词典快照。</string>
     <string name="webdav_sync_server_label">服务器地址</string>
     <string name="webdav_sync_server_hint">例如 nas.example.com，也可粘贴完整链接</string>
     <string name="webdav_sync_protocol">协议</string>
@@ -1404,7 +1404,7 @@
     <string name="webdav_sync_empty_local">本地 sync 目录为空，请先在 Rime 中执行一次同步</string>
     <string name="webdav_sync_invalid_url">请填写有效的服务器地址和端口（1–65535）</string>
     <string name="webdav_sync_invalid_remote_dir">请填写相对路径，开头不能加 /</string>
-    <string name="webdav_sync_local_info">文件数：%1$d · 上次同步：%2$s</string>
+    <string name="webdav_sync_local_info">词典快照：%1$d · 上次同步：%2$s</string>
     <string name="webdav_sync_never">从未同步</string>
     <string name="webdav_sync_schedule_title">定时同步</string>
     <string name="webdav_sync_schedule_interval">每隔多久</string>

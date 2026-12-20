@@ -167,9 +167,14 @@ class RimeUserDictionariesActivity : SettingsUiActivity() {
             R.string.user_dictionaries_export to ::chooseExport,
             R.string.user_dictionaries_import to ::chooseImport
         ).forEach { (text, action) ->
-            dictButtons.add(EditorUi.button(this, text, tonal = true, action = action))
+            dictButtons.add(EditorUi.button(this, text, tonal = true, action = action).apply {
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPaddingRelative(dp(8), paddingTop, dp(8), paddingBottom)
+            })
         }
-        dictionaryCard.addView(actions(*dictButtons.toTypedArray()))
+        dictionaryCard.addView(actions(*dictButtons.toTypedArray(), equalWidth = true),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         addCard(page, dictionaryCard)
 
         status = OperationStatusView(this)
@@ -202,7 +207,9 @@ class RimeUserDictionariesActivity : SettingsUiActivity() {
         page.addView(EditorUi.card(this, content), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
-    private fun actions(vararg buttons: MaterialButton) = WrappingActionRow(this).apply {
+    private fun actions(vararg buttons: MaterialButton, equalWidth: Boolean = false) = WrappingActionRow(this).apply {
+        startAligned = true
+        this.equalWidth = equalWidth
         buttons.forEach { addView(it, ViewGroup.MarginLayoutParams(-2, -2)) }
     }
 

@@ -1376,11 +1376,11 @@
     <string name="user_dictionaries_working">Updating user dictionaries…</string>
     <string name="user_dictionaries_failed">User dictionary operation failed</string>
     <string name="webdav_sync_title">Sync to WebDAV server</string>
-    <string name="webdav_sync_description">Mirror the sync root used by Rime. The whole directory, including every device ID folder, is synchronized. Files changed on both sides are resolved by modification time.</string>
+    <string name="webdav_sync_description">Sync user dictionary snapshots in both directions. If the same snapshot changes on both sides, the newer file wins.</string>
     <string name="webdav_sync_directory_title">Current Rime sync directory</string>
     <string name="webdav_sync_directory_loading">Reading the active directory from Rime…</string>
     <string name="webdav_sync_directory_unavailable">Rime has not reported an active sync directory. Check engine availability and installation.yaml.</string>
-    <string name="webdav_sync_directory_description">This is the sync root Rime actually uses. The whole directory, including every device ID subfolder, is mirrored.</string>
+    <string name="webdav_sync_directory_description">Only completed .userdb.tsv snapshots directly inside device ID folders are synced.</string>
     <string name="webdav_sync_server_label">Server URL</string>
     <string name="webdav_sync_server_hint">nas.example.com, or paste a full URL</string>
     <string name="webdav_sync_protocol">Protocol</string>
@@ -1408,7 +1408,7 @@
     <string name="webdav_sync_empty_local">Local sync folder is empty. Run a Rime sync first.</string>
     <string name="webdav_sync_invalid_url">Enter a valid server address and port (1–65535)</string>
     <string name="webdav_sync_invalid_remote_dir">Enter a relative folder, without a leading slash</string>
-    <string name="webdav_sync_local_info">Files: %1$d · Last sync: %2$s</string>
+    <string name="webdav_sync_local_info">Snapshots: %1$d · Last sync: %2$s</string>
     <string name="webdav_sync_never">never</string>
     <string name="webdav_sync_schedule_title">Scheduled sync</string>
     <string name="webdav_sync_schedule_interval">How often</string>

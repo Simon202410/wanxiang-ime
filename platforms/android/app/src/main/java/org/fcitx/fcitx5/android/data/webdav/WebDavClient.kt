@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
 import org.fcitx.fcitx5.android.utils.FileUtil
 
 /** HTTP failure with the status code kept for user-facing messages. */
@@ -72,21 +73,17 @@ class WebDavClient(
         }
     }
 
-    /** Every file below the configured collection, recursively. */
-    fun listFiles(): List<Entry> {
-        val files = mutableListOf<Entry>()
-        val pending = ArrayDeque<String>()
-        val visited = mutableSetOf<String>()
-        pending.add("")
-        while (pending.isNotEmpty()) {
-            val dir = pending.removeFirst()
-            if (!visited.add(dir)) continue
-            list(dir).forEach { entry ->
-                if (entry.isDirectory) pending.add(entry.path) else files.add(entry)
+    /** Read completed snapshots directly inside each device collection. */
+    fun listSnapshots(): List<Entry> = list("").asSequence()
+        .filter { it.isDirectory && RimeUserDictionaryFiles.validSyncId(it.path) }
+        .map { it.path }
+        .distinct()
+        .flatMap { device ->
+            list(device).asSequence().filter {
+                !it.isDirectory && it.path.substringBefore('/') == device &&
+                    RimeUserDictionaryFiles.isSyncSnapshotPath(it.path)
             }
-        }
-        return files
-    }
+        }.toList()
 
     /** PROPFIND Depth: 0 for a single file, `null` when it does not exist. */
     fun stat(relativePath: String): Entry? {
