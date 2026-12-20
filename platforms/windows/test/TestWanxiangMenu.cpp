@@ -16,7 +16,32 @@
 #include <set>
 #include <sstream>
 
+static void TestPopupPointerPress() {
+  using weasel::menu_detail::PopupPointerPress;
+  using Button = PopupPointerPress::Button;
+  using Action = PopupPointerPress::Action;
+  PopupPointerPress press;
+  // A button-up that opened the menu may be queued when capture starts.
+  assert(press.Release(Button::Right, true) == Action::Ignore);
+  assert(press.Release(Button::Left, false) == Action::Ignore);
+  press.Press(Button::Left, false, true);
+  assert(press.Release(Button::Right, true) == Action::Ignore);
+  assert(press.Release(Button::Left, false) == Action::Activate);
+  assert(press.Release(Button::Left, true) == Action::Ignore);
+  press.Press(Button::Right, false, true);
+  assert(press.Release(Button::Right, false) == Action::Activate);
+  press.Press(Button::Left, true, false);
+  assert(press.Release(Button::Left, true) == Action::Dismiss);
+  press.Press(Button::Right, true, false);
+  assert(press.Release(Button::Right, false) == Action::Dismiss);
+  press.Press(Button::Left, false, true);
+  assert(press.Release(Button::Left, true) == Action::Dismiss);
+  press.Press(Button::Left, false, false);
+  assert(press.Release(Button::Left, false) == Action::Ignore);
+}
+
 int main() {
+  TestPopupPointerPress();
   {
     using namespace weasel::model_resume;
     assert(StrongETag(L"\"model-v1\""));
