@@ -66,6 +66,11 @@ inline UINT ScheduleChangedMessage() {
   return message;
 }
 
+inline UINT ScheduledSyncStartedMessage() {
+  static const UINT message = RegisterWindowMessageW(L"WanxiangIME.WebDAV.Started.1");
+  return message;
+}
+
 inline bool IdleForScheduledSync() {
   LASTINPUTINFO input{sizeof(input), 0};
   return GetLastInputInfo(&input) && GetTickCount() - input.dwTime >= 30000;

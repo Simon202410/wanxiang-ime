@@ -60,12 +60,13 @@ class Configurator {
   int SyncWebDav(const weasel::webdav::Settings& settings,
                  weasel::webdav::Outcome& outcome,
                  bool when_idle = false,
-                 const weasel::webdav::StopRequested& stop_requested = {});
+                 const weasel::webdav::StopRequested& stop_requested = {},
+                 const std::function<void()>& on_started = {});
 
  private:
   int SyncUserDataImpl(
       SyncOutcome* outcome, bool show_notice,
       const std::function<bool(const std::filesystem::path&)>& prepare = {},
-      bool when_idle = false);
+      bool when_idle = false, const std::function<void()>& on_started = {});
   size_t workspace_revision_ = 0;
 };

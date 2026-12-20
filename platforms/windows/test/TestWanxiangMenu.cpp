@@ -331,7 +331,17 @@ int main() {
     assert(window && process == GetCurrentProcessId());
     assert(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE);
     assert(!IsWindowVisible(window));
+    notice.SetScheduledSyncPhase(MaintenancePhase::Working);
+    assert(IsWindowVisible(window) && !notice.Busy());
+    notice.SetScheduledSyncPhase(std::nullopt);
+    assert(!IsWindowVisible(window) && !notice.Busy());
+    notice.SetScheduledSyncPhase(MaintenancePhase::Working);
+    notice.SetScheduledSyncPhase(MaintenancePhase::Success);
+    assert(IsWindowVisible(window) && !notice.Busy());
     notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Preparing, process);
+    assert(notice.Busy() && IsWindowVisible(window));
+    notice.SetScheduledSyncPhase(MaintenancePhase::Working);
+    notice.SetScheduledSyncPhase(std::nullopt);
     assert(notice.Busy() && IsWindowVisible(window));
     notice.Accept(MaintenanceKind::Deploy, MaintenancePhase::Working, process);
     assert(notice.Busy() && IsWindowVisible(window));

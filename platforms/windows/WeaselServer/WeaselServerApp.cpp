@@ -58,7 +58,10 @@ int WeaselServerApp::Run() {
         [] { return WanxiangDeploymentPending(); });
   }
   if (!webdav_schedule_.Start(m_server.GetHWnd(), install_dir() / L"WanxiangDeployer.exe",
-                              [this] { return m_server.CanStartIdleMaintenance(); }))
+                              [this] { return m_server.CanStartIdleMaintenance(); },
+                              [this](std::optional<weasel::MaintenancePhase> phase) {
+                                maintenance_notice_.SetScheduledSyncPhase(phase);
+                              }))
     LOG(ERROR) << "Cannot attach scheduled WebDAV sync to the input service window.";
   LOG(INFO) << "entering IPC message loop";
   int ret = m_server.Run();

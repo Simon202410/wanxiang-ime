@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <utility>
 
 #pragma comment(lib, "comctl32.lib")
@@ -19,13 +20,16 @@ class WebDavScheduleRunner {
  public:
   ~WebDavScheduleRunner() { Stop(); }
 
-  bool Start(HWND window, std::filesystem::path executable, std::function<bool()> can_run) {
+  bool Start(HWND window, std::filesystem::path executable,
+             std::function<bool()> can_run,
+             std::function<void(std::optional<MaintenancePhase>)> notice) {
     if (!SetWindowSubclass(window, WindowProc, kSubclass,
                            reinterpret_cast<DWORD_PTR>(this)))
       return false;
     window_ = window;
     executable_ = std::move(executable);
     can_run_ = std::move(can_run);
+    notice_ = std::move(notice);
     Reload();
     return true;
   }
@@ -39,6 +43,8 @@ class WebDavScheduleRunner {
     if (stop_event_) SetEvent(stop_event_.get());
     process_.reset();
     stop_event_.reset();
+    Report(std::nullopt);
+    notice_ = {};
   }
 
  private:
@@ -56,7 +62,14 @@ class WebDavScheduleRunner {
     }
     if (const auto changed = ScheduleChangedMessage(); changed && message == changed) {
       if (runner.stop_event_) SetEvent(runner.stop_event_.get());
+      runner.Report(std::nullopt);
       runner.Reload();
+      return 0;
+    }
+    if (const auto started = ScheduledSyncStartedMessage(); started && message == started) {
+      if (runner.process_ && GetProcessId(runner.process_.get()) == wparam &&
+          WaitForSingleObject(runner.stop_event_.get(), 0) == WAIT_TIMEOUT)
+        runner.Report(MaintenancePhase::Working);
       return 0;
     }
     if (message == WM_TIMECHANGE) runner.Reload();
@@ -121,11 +134,12 @@ class WebDavScheduleRunner {
       const bool cancelled = WaitForSingleObject(stop_event_.get(), 0) == WAIT_OBJECT_0;
       process_.reset();
       stop_event_.reset();
+      if (cancelled || result == kScheduledSyncDeferred) Report(std::nullopt);
       if (!cancelled && result == kScheduledSyncDeferred && next_at_) {
         SetTimer(window_, kTimer, kRetryDelay, nullptr);
         return;
       }
-      if (!cancelled) RecordResult(result, now);
+      if (!cancelled && result != kScheduledSyncDeferred) RecordResult(result, now);
     } else if (next_at_ && now >= next_at_) {
       if (!IdleForScheduledSync() || MaintenanceOperationActive() || !can_run_()) {
         SetTimer(window_, kTimer, kRetryDelay, nullptr);
@@ -139,11 +153,17 @@ class WebDavScheduleRunner {
   void RecordResult(DWORD result, std::time_t now) {
     WriteScheduledSyncResult(result, now);
     next_at_ = NextScheduledSync(schedule_, now);
+    Report(result == 0 ? MaintenancePhase::Success : MaintenancePhase::Failure);
+  }
+
+  void Report(std::optional<MaintenancePhase> phase) const {
+    if (notice_) notice_(phase);
   }
 
   HWND window_ = nullptr;
   std::filesystem::path executable_;
   std::function<bool()> can_run_;
+  std::function<void(std::optional<MaintenancePhase>)> notice_;
   Schedule schedule_;
   std::time_t next_at_ = 0;
   SyncHandle process_{nullptr, &CloseHandle};

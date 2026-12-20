@@ -628,7 +628,7 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
 int Configurator::SyncUserDataImpl(
     SyncOutcome* outcome, bool show_notice,
     const std::function<bool(const std::filesystem::path&)>& prepare,
-    bool when_idle) {
+    bool when_idle, const std::function<void()>& on_started) {
   if (outcome) *outcome = {};
   const auto kind = show_notice ? weasel::MaintenanceKind::Sync
                                 : weasel::MaintenanceKind::None;
@@ -672,6 +672,7 @@ int Configurator::SyncUserDataImpl(
     MaintenanceNotifications state;
     state.progress = &progress;
     ScopedNotifications notifications(rime, &state);
+    if (on_started) on_started();
     const bool started = rime->sync_user_data();
     rime->join_maintenance_thread();
     if (!started) {
@@ -698,7 +699,8 @@ int Configurator::SyncUserDataImpl(
 int Configurator::SyncWebDav(const weasel::webdav::Settings& settings,
                              weasel::webdav::Outcome& outcome,
                              bool when_idle,
-                             const weasel::webdav::StopRequested& stop_requested) {
+                             const weasel::webdav::StopRequested& stop_requested,
+                             const std::function<void()>& on_started) {
   using namespace weasel::webdav;
   const auto stopped = [&] { return stop_requested && stop_requested(); };
   outcome = {};
@@ -711,7 +713,7 @@ int Configurator::SyncWebDav(const weasel::webdav::Settings& settings,
     return when_idle ? kScheduledSyncDeferred : 1;
   }
   SyncOutcome local;
-  const int exported = SyncUserDataImpl(&local, false, {}, when_idle);
+  const int exported = SyncUserDataImpl(&local, false, {}, when_idle, on_started);
   if (when_idle && exported == kScheduledSyncDeferred) return exported;
   if (exported != 0 || local.directory.empty()) {
     outcome.error = local.error.empty()

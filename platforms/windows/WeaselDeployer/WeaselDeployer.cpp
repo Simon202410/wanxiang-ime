@@ -218,7 +218,11 @@ static int RunScheduledWebDav(const wchar_t* server_pid) {
   Configurator configurator;
   configurator.Initialize();
   Outcome outcome;
-  return configurator.SyncWebDav(*settings, outcome, true, stopped);
+  const auto notify_started = [server] {
+    if (const auto message = ScheduledSyncStartedMessage())
+      PostMessageW(server, message, GetCurrentProcessId(), 0);
+  };
+  return configurator.SyncWebDav(*settings, outcome, true, stopped, notify_started);
 }
 
 static int RunApplication(int argc, wchar_t* argv[]) {
