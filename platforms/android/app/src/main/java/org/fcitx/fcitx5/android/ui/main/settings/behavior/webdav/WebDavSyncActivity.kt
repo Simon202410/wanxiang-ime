@@ -152,7 +152,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
             adapter = ArrayAdapter(
                 this@WebDavSyncActivity,
                 android.R.layout.simple_spinner_item,
-                listOf("HTTPS", "HTTP")
+                listOf("https", "http")
             ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         }
         connectionRow.addView(protocolField, LinearLayout.LayoutParams(0, dp(56), 1f))

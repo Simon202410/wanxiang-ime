@@ -4482,7 +4482,7 @@ class SettingsCenter {
       };
 
       Label(L"服务器地址", left, y + 5, label_width - 8, 26);
-      const auto protocol = Combo({L"HTTPS", L"HTTP"}, draft.address.secure ? 0 : 1,
+      const auto protocol = Combo({L"https", L"http"}, draft.address.secure ? 0 : 1,
           field_x, y + 1, protocol_width, true, [this, update_preview](int index) {
             webdav_draft_->address.secure = index == 0;
             update_preview();
