@@ -171,31 +171,28 @@ public static class WanxiangPathCheck {
         return found;
     }
     public static bool SelectCombo(IntPtr combo, uint index) {
+        return ChangeComboSelection(combo, index, false);
+    }
+    private static bool ChangeComboSelection(IntPtr combo, uint index, bool waitForNotification) {
         UIntPtr result;
         if (QueryControl(combo, 0x014E, (UIntPtr)index, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
             result.ToUInt64() != index) return false;
+        // CB_SETCURSEL changes the native selection without notifying its parent.
         uint command = ((uint)GetDlgCtrlID(combo) & 0xFFFF) | (1u << 16);
+        if (waitForNotification)
+            return QueryControl(GetParent(combo), 0x0111, new UIntPtr(command), combo,
+                0x0002, 3000, out result) != IntPtr.Zero;
         return PostMessage(GetParent(combo), 0x0111, new UIntPtr(command), combo);
     }
-    // Unlike SelectCombo's synthetic WM_COMMAND, exercise the native combo
-    // keyboard handler, which synchronously sends CBN_SELCHANGE to its parent.
-    // Starting adjacent to the desired family guarantees a one-key change.
-    public static bool SelectFontByKey(IntPtr combo, string text) {
+    public static bool SelectFontFamily(IntPtr combo, string text) {
         int index = ComboItemIndex(combo, text);
-        if (index < 0) return false;
-        UIntPtr result, count;
-        if (QueryControl(combo, 0x0146, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out count) == IntPtr.Zero ||
-            count.ToUInt64() < 2) return false;
-        bool down = index > 0;
-        uint adjacent = (uint)(down ? index - 1 : index + 1);
-        if (QueryControl(combo, 0x014E, (UIntPtr)adjacent, IntPtr.Zero, 0x0002, 2000, out result) == IntPtr.Zero ||
-            result.ToUInt64() != adjacent) return false;
-        uint key = down ? 0x28u : 0x26u; // VK_DOWN/VK_UP
+        if (index < 0 || !IsWindowEnabled(combo)) return false;
         int controlId = GetDlgCtrlID(combo);
-        if (QueryControl(combo, 0x0100, (UIntPtr)key, new IntPtr(1), 0x0002, 3000, out result) == IntPtr.Zero ||
-            QueryControl(combo, 0x0101, (UIntPtr)key, new IntPtr(unchecked((int)0xC0000001)),
-                0x0002, 3000, out result) == IntPtr.Zero) return false;
-        return GetDlgCtrlID(combo) == controlId &&
+        UIntPtr result;
+        // Send the real selection notification before verifying the control and draft.
+        // This keeps the installer test independent of the runner's keyboard focus.
+        return ChangeComboSelection(combo, (uint)index, true) &&
+            GetDlgCtrlID(combo) == controlId &&
             QueryControl(combo, 0x0147, UIntPtr.Zero, IntPtr.Zero, 0x0002, 2000, out result) != IntPtr.Zero &&
             result.ToUInt64() == (uint)index;
     }
@@ -1531,12 +1528,12 @@ try {
         if (-not $alternateFont) { throw 'No second installed family for font-switch regression' }
         Click-GuideButton $fontSettings $fontWindow '收起字体高级设置'
         [void](Wait-GuideControl $fontSettings $fontWindow 'Button' '字体回退与字重')
-        Write-Host "Testing native keyboard font switches: [$primaryFont] and [$alternateFont]"
+        Write-Host "Testing native font switches: [$primaryFont] and [$alternateFont]"
         $fontCombos = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-        $fontIds = @($fontCombos | ForEach-Object { [WanxiangPathCheck]::GetDlgCtrlID($_) })
+        if ($fontCombos.Count -ne 3) { throw 'Expected three native font selectors' }
         foreach ($family in @($alternateFont, $primaryFont, $alternateFont, $primaryFont)) {
             foreach ($combo in $fontCombos) {
-                if (-not [WanxiangPathCheck]::SelectFontByKey($combo, $family)) {
+                if (-not [WanxiangPathCheck]::SelectFontFamily($combo, $family)) {
                     throw "Native font selection failed or replaced its own control: [$family]"
                 }
             }
@@ -1546,8 +1543,7 @@ try {
                 throw "Settings crashed after selecting [$family]"
             }
             $now = @([WanxiangPathCheck]::FindFontCombos($fontWindow, $primaryFont))
-            if ($now.Count -ne 3 -or
-                (@($now | ForEach-Object { [WanxiangPathCheck]::GetDlgCtrlID($_) }) -join ',') -ne ($fontIds -join ',')) {
+            if (($now -join ',') -ne ($fontCombos -join ',')) {
                 throw 'Font family selection recreated the settings controls'
             }
         }
@@ -1567,7 +1563,7 @@ try {
         }
         $suffixIndex = $before.IndexOfAny([char[]]',:')
         $expected = if ($suffixIndex -lt 0) { $alternateFont } else { $alternateFont + $before.Substring($suffixIndex) }
-        if (-not [WanxiangPathCheck]::SelectFontByKey($advancedCombos[0], $alternateFont) -or
+        if (-not [WanxiangPathCheck]::SelectFontFamily($advancedCombos[0], $alternateFont) -or
             [WanxiangPathCheck]::ControlText($expression) -ne $expected) {
             throw 'Advanced font expression did not update in place'
         }
