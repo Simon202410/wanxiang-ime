@@ -168,11 +168,12 @@ void Rewind(HANDLE file) {
     throw Error{L"无法定位词库快照"};
 }
 
-std::string FileDigest(HANDLE file) {
+std::string FileDigest(HANDLE file, const StopRequested& stop_requested) {
   Rewind(file);
   Digest digest;
   std::array<BYTE, 64 * 1024> buffer;
   for (;;) {
+    CheckSyncCancellation(stop_requested);
     DWORD bytes = 0;
     if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()),
                   &bytes, nullptr))
@@ -280,9 +281,11 @@ class Names {
   Index devices_, files_;
 };
 
-std::map<Name, LocalFile> ListLocal(const fs::path& root, Names& names) {
+std::map<Name, LocalFile> ListLocal(const fs::path& root, Names& names,
+                                  const StopRequested& stop_requested) {
   std::map<Name, LocalFile> files;
   for (const auto& device : fs::directory_iterator(root)) {
+    CheckSyncCancellation(stop_requested);
     const auto name = device.path().filename().wstring();
     if (!weasel::ValidSyncId(name))
       continue;
@@ -305,7 +308,7 @@ std::map<Name, LocalFile> ListLocal(const fs::path& root, Names& names) {
       const FileStamp stamp(input.get());
       files.emplace(
           std::move(key),
-          LocalFile{stamp, {FileDigest(input.get()), stamp.modified}});
+          LocalFile{stamp, {FileDigest(input.get(), stop_requested), stamp.modified}});
     }
   }
   return files;
@@ -600,18 +603,20 @@ bool SyncSnapshots(const Settings& settings,
                    const fs::path& state_dir,
                    const std::wstring& current_device,
                    const ApplyDownloads& apply,
-                   Outcome& outcome) {
+                   Outcome& outcome,
+                   const StopRequested& stop_requested) {
   try {
+    CheckSyncCancellation(stop_requested);
     if (!sync_root.is_absolute() || !weasel::ValidSyncId(current_device))
       throw Error{L"无法确认本机同步目录或设备 ID"};
     auto local_dir = OpenDirectory(sync_root, true);
     auto cache_dir = OpenDirectory(state_dir, true);
-    Client client(settings);
+    Client client(settings, stop_requested);
     const auto cache = CachePath(state_dir, sync_root, client, settings);
     auto records = LoadRecords(cache);
     Names names;
     names.Device(current_device);
-    const auto local = ListLocal(sync_root, names);
+    const auto local = ListLocal(sync_root, names, stop_requested);
     std::set<std::wstring> devices;
     const auto remote = ListRemote(client, names, devices);
 
@@ -622,6 +627,7 @@ bool SyncSnapshots(const Settings& settings,
       all.insert(name);
     std::vector<Pending> downloads;
     for (const auto& name : all) {
+      CheckSyncCancellation(stop_requested);
       const auto current = local.find(name);
       const auto other = remote.find(name);
       const auto synced = records.find(name.Path());
@@ -656,7 +662,7 @@ bool SyncSnapshots(const Settings& settings,
           auto stage = std::make_unique<TemporaryFile>(dir);
           client.Download(device, filename, stage->handle(), *observed);
           CheckSnapshotHeader(stage->handle());
-          const auto digest = FileDigest(stage->handle());
+          const auto digest = FileDigest(stage->handle(), stop_requested);
           if (name.device == current_device) {
             if (!existing || digest != existing->version.digest)
               throw Error{
@@ -684,6 +690,7 @@ bool SyncSnapshots(const Settings& settings,
       }
     }
 
+    CheckSyncCancellation(stop_requested);
     const bool applied = downloads.empty() || apply([&] {
                            Publish(sync_root, downloads, records, outcome);
                          });

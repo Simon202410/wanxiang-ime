@@ -16,6 +16,10 @@ struct Error {
   std::wstring message;
 };
 
+inline void CheckSyncCancellation(const StopRequested& stop_requested) {
+  if (stop_requested && stop_requested()) throw Error{L"定时 WebDAV 同步已停止"};
+}
+
 std::wstring Trim(std::wstring_view value);
 std::string Utf8(std::wstring_view value);
 std::wstring Wide(std::string_view value);
@@ -50,7 +54,7 @@ struct Entry {
 
 class Client {
  public:
-  explicit Client(const Settings& settings);
+  explicit Client(const Settings& settings, StopRequested stop_requested = {});
   ~Client();
 
   std::string Target() const;

@@ -54,6 +54,23 @@ int wmain(int argc, wchar_t** argv) {
     assert(fs::is_regular_file(android));
     return true;
   };
+  Outcome cancelled;
+  assert(!SyncSnapshots(settings, root, state, L"Windows+1", apply, cancelled,
+                        [] { return true; }));
+  assert(!fs::exists(state) && imports == 0);
+
+  // If the editor became active during the transfer, keep downloads staged
+  // until the next successful admission. Completed uploads stay accounted for.
+  Outcome deferred;
+  int deferred_imports = 0;
+  assert(!SyncSnapshots(settings, root, state, L"Windows+1",
+                        [&](const std::function<void()>&) {
+                          ++deferred_imports;
+                          return false;
+                        }, deferred));
+  assert(deferred_imports == 1 && deferred.uploaded == 1 &&
+         deferred.downloaded == 0 && deferred.failures.empty() &&
+         !fs::exists(android) && fs::is_empty(android.parent_path()));
   auto sync = [&](size_t sent, size_t received) {
     Outcome result;
     if (!SyncSnapshots(settings, root, state, L"Windows+1", apply, result)) {
@@ -73,7 +90,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     return true;
   };
-  if (!sync(1, 1))
+  if (!sync(0, 1))
     return 2;
   {
     std::ifstream input(android, std::ios::binary);

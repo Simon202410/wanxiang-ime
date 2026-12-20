@@ -39,7 +39,7 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
             }
             runSync(preferences, manual)
         } finally {
-            refreshNextSync(preferences)
+            if (!manual) refreshNextSync(preferences)
         }
     }
 

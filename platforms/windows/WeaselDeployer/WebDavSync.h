@@ -33,12 +33,14 @@ bool TestConnection(const Settings& settings, std::wstring& error);
 // maintenance gate is held, then asks Rime to merge the new snapshots.
 using ApplyDownloads =
     std::function<bool(const std::function<void()>& publish)>;
+using StopRequested = std::function<bool()>;
 
 bool SyncSnapshots(const Settings& settings,
                    const std::filesystem::path& sync_root,
                    const std::filesystem::path& state_dir,
                    const std::wstring& current_device,
                    const ApplyDownloads& apply,
-                   Outcome& outcome);
+                   Outcome& outcome,
+                   const StopRequested& stop_requested = {});
 
 }  // namespace weasel::webdav

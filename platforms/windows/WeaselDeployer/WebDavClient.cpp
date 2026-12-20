@@ -8,6 +8,7 @@
 #include <winhttp.h>
 #include <xmllite.h>
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <cwctype>
 #include <limits>
@@ -148,9 +149,11 @@ std::string DirectoryPath(const std::vector<std::string>& segments) {
 }
 
 template <class Consume>
-void ReadBody(HINTERNET request, Consume consume) {
+void ReadBody(HINTERNET request, const StopRequested& stop_requested,
+              Consume consume) {
   std::array<char, kChunkSize> buffer;
   for (;;) {
+    CheckSyncCancellation(stop_requested);
     DWORD read = 0;
     if (!WinHttpReadData(request, buffer.data(),
                          static_cast<DWORD>(buffer.size()), &read))
@@ -500,8 +503,9 @@ std::optional<AddressFields> ResolveAddress(const AddressFields& fields) {
 
 class Client::Impl {
  public:
-  explicit Impl(const Settings& settings)
+  Impl(const Settings& settings, StopRequested stop)
       : endpoint(ParseEndpoint(settings)),
+        stop_requested(std::move(stop)),
         authorization(Authorization(settings)),
         session(Http(WinHttpOpen(L"WanxiangIME/Windows",
                                  WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -528,6 +532,7 @@ class Client::Impl {
   }
 
   HttpHandle Open(const wchar_t* method, std::string_view path) {
+    CheckSyncCancellation(stop_requested);
     const auto wide = Wide(path);
     const DWORD flags = WINHTTP_FLAG_ESCAPE_DISABLE |
                         (endpoint.secure ? WINHTTP_FLAG_SECURE : 0);
@@ -551,6 +556,7 @@ class Client::Impl {
             void* body = nullptr,
             DWORD bytes = 0,
             DWORD total = 0) {
+    CheckSyncCancellation(stop_requested);
     auto headers = authorization + std::wstring(extra);
     const auto ok = WinHttpSendRequest(request, headers.c_str(),
                                        static_cast<DWORD>(headers.size()), body,
@@ -562,6 +568,7 @@ class Client::Impl {
   }
 
   DWORD Receive(HINTERNET request) {
+    CheckSyncCancellation(stop_requested);
     if (!WinHttpReceiveResponse(request, nullptr))
       NetworkError(L"接收 WebDAV 响应");
     return Status(request);
@@ -584,7 +591,7 @@ class Client::Impl {
       return std::nullopt;
     RequireHttp(L"PROPFIND", status);
     std::string xml;
-    ReadBody(request.get(), [&](const char* data, DWORD size) {
+    ReadBody(request.get(), stop_requested, [&](const char* data, DWORD size) {
       if (size > kListingLimit - xml.size())
         throw Error{L"WebDAV 目录响应过大"};
       xml.append(data, size);
@@ -609,13 +616,15 @@ class Client::Impl {
   }
 
   const Endpoint endpoint;
+  const StopRequested stop_requested;
   std::wstring authorization;
   HttpHandle session, connection;
   std::string root;
   std::vector<std::string> root_segments;
 };
 
-Client::Client(const Settings& settings) : impl_(new Impl(settings)) {}
+Client::Client(const Settings& settings, StopRequested stop_requested)
+    : impl_(std::make_unique<Impl>(settings, std::move(stop_requested))) {}
 Client::~Client() = default;
 
 std::string Client::Target() const {
@@ -668,6 +677,7 @@ RemoteVersion Client::Upload(std::string_view device,
   std::array<BYTE, kChunkSize> buffer;
   std::uint64_t remaining = length;
   while (remaining) {
+    CheckSyncCancellation(impl_->stop_requested);
     DWORD read = 0, written = 0;
     const auto want = static_cast<DWORD>(
         (std::min)(remaining, static_cast<std::uint64_t>(buffer.size())));
@@ -721,7 +731,7 @@ void Client::Download(std::string_view device,
     throw Error{L"下载时远端文件版本已变化，请重新同步"};
   const auto expected = observed.size >= 0 ? observed.size : received.size;
   std::int64_t total = 0;
-  ReadBody(request.get(), [&](const char* data, DWORD size) {
+  ReadBody(request.get(), impl_->stop_requested, [&](const char* data, DWORD size) {
     if (expected >= 0 && size > expected - total)
       throw Error{L"WebDAV 返回的文件大小与目录记录不一致"};
     DWORD written = 0;

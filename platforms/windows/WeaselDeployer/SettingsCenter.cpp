@@ -24,12 +24,14 @@
 #include <WanxiangSyncIdentity.h>
 #include <WanxiangModelResume.h>
 #include <WanxiangUserDictionaries.h>
+#include <WanxiangWebDavBackground.h>
 #include <shlobj.h>
 #include <WeaselUtility.h>
 #include <rime_api.h>
 #include <rime_levers_api.h>
 #include <WanxiangDeployment.h>
 #include <commctrl.h>
+#include <cwchar>
 #include <dwmapi.h>
 #include <shellscalingapi.h>
 #include <uxtheme.h>
@@ -4418,7 +4420,26 @@ class SettingsCenter {
   struct WebDavForm {
     weasel::webdav::detail::AddressFields address;
     std::wstring username, password;
+    weasel::webdav::ScheduleMode schedule_mode = weasel::webdav::ScheduleMode::Off;
+    unsigned interval_minutes = 60;
+    std::wstring daily_time = L"03:00";
   };
+
+  static constexpr unsigned kWebDavIntervals[] = {15, 30, 60, 120, 240, 480, 720, 1440};
+
+  void LoadWebDavSchedule(WebDavForm& draft) {
+    using namespace weasel::webdav;
+    const auto schedule = ReadScheduleConfiguration().schedule;
+    draft.schedule_mode = schedule.mode;
+    if (schedule.mode == ScheduleMode::Interval) {
+      draft.interval_minutes = schedule.minutes;
+    } else if (schedule.mode == ScheduleMode::Daily) {
+      wchar_t time[6]{};
+      std::swprintf(time, _countof(time), L"%02u:%02u",
+                    schedule.minutes / 60, schedule.minutes % 60);
+      draft.daily_time = time;
+    }
+  }
 
   void BuildWebDav(int width, int& y) {
     const int top = y, left = kMargin + 16, inner = width - 32;
@@ -4444,6 +4465,7 @@ class SettingsCenter {
                      draft.username = std::move(saved->username);
                      draft.password = std::move(saved->password);
                    }
+                   LoadWebDavSchedule(draft);
                    if (!error.empty()) SetStatus(error, StatusKind::Error);
                  }
                  BuildPage();
@@ -4547,6 +4569,45 @@ class SettingsCenter {
         };
         y += 42;
       }
+      using namespace weasel::webdav;
+      constexpr int mode_width = 118;
+      Label(L"定时同步", left, y + 5, label_width - 8, 26);
+      Combo({L"关闭", L"固定间隔", L"每天定点"}, static_cast<int>(draft.schedule_mode),
+            field_x, y + 1, mode_width, true, [this](int index) {
+              if (index < 0 || index > static_cast<int>(ScheduleMode::Daily)) return;
+              webdav_draft_->schedule_mode = static_cast<ScheduleMode>(index);
+              BuildPage();
+            });
+      const int schedule_x = field_x + mode_width + 8;
+      const int schedule_width = field_width - mode_width - 8;
+      if (draft.schedule_mode == ScheduleMode::Interval) {
+        std::vector<std::wstring> labels;
+        int selected = 2;
+        for (unsigned minutes : kWebDavIntervals) {
+          if (minutes == draft.interval_minutes) selected = static_cast<int>(labels.size());
+          labels.push_back(minutes < 60 ? L"每 " + std::to_wstring(minutes) + L" 分钟"
+                                        : L"每 " + std::to_wstring(minutes / 60) + L" 小时");
+        }
+        Combo(labels, selected, schedule_x, y + 1, schedule_width, true, [this](int index) {
+          if (index >= 0 && static_cast<size_t>(index) < _countof(kWebDavIntervals))
+            webdav_draft_->interval_minutes = kWebDavIntervals[index];
+        });
+      } else if (draft.schedule_mode == ScheduleMode::Daily) {
+        const auto time = edit(draft.daily_time, schedule_x, schedule_width, 5);
+        if (time) {
+          SendMessageW(time, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"HH:mm"));
+          actions_[time] = [this](WORD code, HWND ctl) {
+            if (code == EN_CHANGE) webdav_draft_->daily_time = ControlText(ctl);
+          };
+        }
+      }
+      y += 42;
+      if (draft.schedule_mode != ScheduleMode::Off) {
+        Label(L"保存后生效。输入服务运行且电脑空闲时执行。", left, y, inner, 22,
+              false, true);
+        y += 30;
+      }
+
       constexpr int gap = 8;
       const int button = (inner - 2 * gap) / 3;
       IconButton(Glyph::Check, L"保存设置", left, y, button, 34,
@@ -4556,6 +4617,17 @@ class SettingsCenter {
       IconButton(Glyph::Refresh, L"保存并同步", left + 2 * (button + gap),
                  y, button, 34, [this] { StartWebDav(); }, ButtonKind::Primary);
       y += 48;
+      const auto last = ReadScheduledSyncResult();
+      std::tm local{};
+      if (last.finished_at > 0 && LocalSyncTime(last.finished_at, local)) {
+        wchar_t time[32]{};
+        if (std::wcsftime(time, _countof(time), L"%Y-%m-%d %H:%M", &local)) {
+          auto line = std::wstring(last.exit_code == 0 ? L"上次定时同步成功  " :
+                                                         L"上次定时同步失败  ");
+          Label(line + time, left, y - 5, inner, 24, false, true);
+          y += 25;
+        }
+      }
     }
     in_card_ = false;
     cards_.push_back({kMargin, top, kMargin + width, y});
@@ -4582,15 +4654,49 @@ class SettingsCenter {
   std::optional<weasel::webdav::Settings> SaveWebDavConfig(bool report) {
     auto settings = ReadWebDavConfig(report);
     if (!settings) return std::nullopt;
+    using namespace weasel::webdav;
+    Schedule schedule;
+    if (!settings->server.empty()) {
+      const auto& draft = *webdav_draft_;
+      schedule.mode = draft.schedule_mode;
+      if (schedule.mode == ScheduleMode::Interval) {
+        schedule.minutes = draft.interval_minutes;
+      } else if (schedule.mode == ScheduleMode::Daily) {
+        const auto minutes = ParseDailyTime(draft.daily_time);
+        if (!minutes) {
+          SetStatus(L"定时时间请使用 24 小时格式，例如 03:00", StatusKind::Error);
+          UpdateChrome();
+          return std::nullopt;
+        }
+        schedule.minutes = *minutes;
+      }
+    }
     std::wstring error;
-    if (!weasel::webdav::SaveSettings(*settings, error)) {
+    const auto previous = LoadSettings(error);
+    const bool target_changed = !previous || previous->server != settings->server ||
+        previous->collection != settings->collection || previous->username != settings->username ||
+        previous->password != settings->password;
+    if (!SaveSettings(*settings, error)) {
       SetStatus(error, StatusKind::Error);
       UpdateChrome();
       return std::nullopt;
     }
+    const auto current = ReadScheduleConfiguration();
+    if (!(schedule == current.schedule) || (target_changed && schedule.mode != ScheduleMode::Off)) {
+      if (!WriteScheduleConfiguration(schedule)) {
+        SetStatus(L"连接配置已保存，定时同步设置写入失败", StatusKind::Error);
+        UpdateChrome();
+        return std::nullopt;
+      }
+      const HWND server = FindWindowW(WEASEL_IPC_WINDOW, nullptr);
+      const auto message = ScheduleChangedMessage();
+      if (server && message) PostMessageW(server, message, 0, 0);
+    }
+    if (settings->server.empty()) webdav_draft_->schedule_mode = ScheduleMode::Off;
     if (report) {
       SetStatus(settings->server.empty() ? L"已清除 WebDAV 设置" : L"WebDAV 设置已保存",
                 StatusKind::Success);
+      if (settings->server.empty()) BuildPage();
       UpdateChrome();
     }
     return settings;

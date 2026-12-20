@@ -236,10 +236,12 @@ class WebDavScheduleActivity : SettingsUiActivity() {
     private fun onChanged() {
         if (rendering) return
         val schedule = currentSchedule()
-        preferences.saveSchedule(schedule)
+        if (schedule != preferences.loadSchedule()) {
+            preferences.saveSchedule(schedule)
+            applySchedule()
+        }
         updateControls()
         updateSummary()
-        applySchedule()
     }
 
     private fun currentSchedule(): WebDavSchedule {

@@ -100,12 +100,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
 
     override fun onPause() {
         super.onPause()
-        if (::serverField.isInitialized) {
-            currentConfig()?.let {
-                preferences.save(it)
-                applySchedule()
-            }
-        }
+        if (::serverField.isInitialized) currentConfig()?.let(::saveConfig)
     }
 
     private fun buildUi() {
@@ -213,6 +208,8 @@ class WebDavSyncActivity : SettingsUiActivity() {
         actions.addView(testButton, ViewGroup.MarginLayoutParams(-2, -2))
         actions.addView(syncButton, ViewGroup.MarginLayoutParams(-2, -2))
         serverCard.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+        status = OperationStatusView(this).apply { visibility = View.GONE }
+        serverCard.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         page.addView(EditorUi.card(this, serverCard), LinearLayout.LayoutParams(-1, -2))
 
@@ -276,9 +273,6 @@ class WebDavSyncActivity : SettingsUiActivity() {
             EditorUi.card(this, directoryCard),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) }
         )
-
-        status = OperationStatusView(this)
-        page.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
         setContentView(root)
         setSupportActionBar(toolbar)
@@ -372,7 +366,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private fun collectConfig(): WebDavConfig? {
         val address = currentAddress().resolve()
         if (address == null) {
-            status.show(getString(R.string.webdav_sync_invalid_url), "", OperationStatusView.State.ERROR)
+            showStatus(getString(R.string.webdav_sync_invalid_url), "", OperationStatusView.State.ERROR)
             return null
         }
         renderAddress(address)
@@ -395,20 +389,19 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private fun testConnection() {
         if (busy) return
         val config = collectConfig() ?: return
-        preferences.save(config)
-        applySchedule()
+        saveConfig(config)
         setBusy(true)
-        status.show(getString(R.string.webdav_sync_testing), "", OperationStatusView.State.WORKING, 0)
+        showStatus(getString(R.string.webdav_sync_testing), "", OperationStatusView.State.WORKING, 0)
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) { WebDavClient(config).checkConnection() }
-                status.show(
+                showStatus(
                     getString(R.string.webdav_sync_test_ok),
                     config.rootUrl,
                     OperationStatusView.State.SUCCESS
                 )
             } catch (e: Exception) {
-                status.show(getString(R.string.webdav_sync_test_failed, describe(e)), "", OperationStatusView.State.ERROR)
+                showStatus(getString(R.string.webdav_sync_test_failed, describe(e)), "", OperationStatusView.State.ERROR)
             } finally {
                 setBusy(false)
             }
@@ -418,8 +411,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private fun startManualSync() {
         if (busy) return
         val config = collectConfig() ?: return
-        preferences.save(config)
-        applySchedule()
+        saveConfig(config)
         manualRequested = true
         if (needsNotificationPermission()) {
             pendingManualStart = true
@@ -433,7 +425,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
         manualRequested = true
         manualRunning = true
         setBusy(true)
-        status.show(getString(R.string.webdav_sync_syncing), "", OperationStatusView.State.WORKING, 0)
+        showStatus(getString(R.string.webdav_sync_syncing), "", OperationStatusView.State.WORKING, 0)
         WebDavSyncScheduler.enqueueManual(this)
     }
 
@@ -455,7 +447,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
                     WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> {
                         manualRunning = true
                         setBusy(true)
-                        status.show(
+                        showStatus(
                             getString(R.string.webdav_sync_syncing),
                             getString(R.string.webdav_sync_manual_queued),
                             OperationStatusView.State.WORKING,
@@ -471,7 +463,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
                         val total = info.progress.getInt(WebDavSyncWorker.PROGRESS_TOTAL, 0)
                         val item = info.progress.getString(WebDavSyncWorker.PROGRESS_ITEM).orEmpty()
                         val percent = if (total > 0) done * 100 / total else 0
-                        status.show(
+                        showStatus(
                             getString(R.string.webdav_sync_syncing),
                             when {
                                 phase == WebDavSyncWorker.PHASE_RIME ->
@@ -498,7 +490,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
                             ""
                         }
                         val unchanged = info.outputData.getInt(WebDavSyncWorker.OUT_UNCHANGED, 0)
-                        status.show(
+                        showStatus(
                             when {
                                 empty && unchanged > 0 ->
                                     getString(R.string.webdav_sync_nothing_unchanged, unchanged)
@@ -516,7 +508,7 @@ class WebDavSyncActivity : SettingsUiActivity() {
                         manualRunning = false
                         setBusy(false)
                         val error = info.outputData.getString(WebDavSyncWorker.OUT_ERROR).orEmpty()
-                        status.show(
+                        showStatus(
                             if (error.isBlank()) getString(R.string.webdav_sync_failed_unknown)
                             else getString(R.string.webdav_sync_failed, error),
                             "",
@@ -567,17 +559,30 @@ class WebDavSyncActivity : SettingsUiActivity() {
     private fun describe(e: Exception): String =
         e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 
-    /**
-     * A schedule without a usable server URL stays stored but is not enqueued; the server
-     * settings are edited on this page, so the schedule has to be re-evaluated after saving.
-     */
-    private fun applySchedule() {
+    private fun showStatus(
+        title: CharSequence,
+        message: CharSequence,
+        state: OperationStatusView.State,
+        percent: Int? = null
+    ) {
+        status.visibility = View.VISIBLE
+        status.show(title, message, state, percent)
+    }
+
+    private fun saveConfig(config: WebDavConfig) {
+        val previous = preferences.load()
+        if (previous == config) return
+        preferences.save(config)
+
         val schedule = preferences.loadSchedule()
-        val config = preferences.load()
-        val active = schedule.enabled && config != null && config.isValid()
-        val effective = if (active) schedule else schedule.copy(enabled = false)
+        val hasTarget = config.isValid()
+        // The worker reads current credentials on each run. Only adding or removing
+        // a usable destination changes whether the timer needs to exist.
+        if (!schedule.enabled || hasTarget == (previous?.isValid() == true)) return
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { WebDavSyncScheduler.apply(applicationContext, effective) }
+            withContext(Dispatchers.IO) {
+                WebDavSyncScheduler.apply(applicationContext, schedule.copy(enabled = hasTarget))
+            }
             updateScheduleSummary()
         }
     }

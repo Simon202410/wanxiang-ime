@@ -1,10 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <WanxiangWebDavPlan.h>
+#include <WanxiangWebDavSchedule.h>
 #include <cassert>
 
 using namespace weasel::webdav;
 
+static void TestSchedule() {
+  assert(ValidSchedule({}));
+  assert(!ValidSchedule({ScheduleMode::Off, 60}));
+  assert(!ValidSchedule({ScheduleMode::Interval, 14}));
+  assert(ValidSchedule({ScheduleMode::Interval, 15}));
+  assert(!ValidSchedule({ScheduleMode::Daily, 1440}));
+  assert(ParseDailyTime(L"00:00") == 0);
+  assert(ParseDailyTime(L"08:05") == 485);
+  assert(ParseDailyTime(L"23:59") == 1439);
+  assert(!ParseDailyTime(L"8:05"));
+  assert(!ParseDailyTime(L"24:00"));
+  assert(!ParseDailyTime(L"19:60"));
+
+  std::tm before{};
+  before.tm_year = 126;
+  before.tm_mon = 5;
+  before.tm_mday = 10;
+  before.tm_hour = 8;
+  before.tm_isdst = -1;
+  const auto now = std::mktime(&before);
+  assert(NextScheduledSync({}, now) == 0);
+  assert(NextScheduledSync({ScheduleMode::Interval, 15}, now) == now + 900);
+  const Schedule daily{ScheduleMode::Daily, 8 * 60 + 5};
+  const auto first = NextScheduledSync(daily, now);
+  assert(first == now + 300);
+  const auto next = NextScheduledSync(daily, first);
+  std::tm local{};
+  assert(next > first && LocalSyncTime(next, local));
+  assert(local.tm_mday == 11 && local.tm_hour == 8 && local.tm_min == 5);
+}
+
 int main() {
+  TestSchedule();
   const LocalVersion original{"same", 900}, newer{"changed", 950};
   const RemoteVersion remote{L"\"1\"", L"", 128, 1000};
   const RemoteVersion updated{L"\"2\"", L"", 150, 1100};
