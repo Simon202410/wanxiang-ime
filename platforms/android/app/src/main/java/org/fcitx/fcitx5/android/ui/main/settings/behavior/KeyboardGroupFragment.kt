@@ -22,9 +22,9 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
-import androidx.preference.ListPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
@@ -32,7 +32,6 @@ import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
-import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceUi
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
 import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModel
 import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModelDialog
@@ -72,6 +71,12 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
             }
         }
         toRemove.forEach { screen.removePreference(it) }
+
+        if (group == GROUP_BEHAVIOR) {
+            // A restore while the process is alive can bring back the old voice action name.
+            val spaceHold = AppPrefs.getInstance().keyboard.spaceKeyLongPressBehavior
+            screen.findPreference<ListPreference>(spaceHold.key)?.value = spaceHold.getValue().name
+        }
 
         // Group 5 extras: keyboard definition tools
         if (group == GROUP_EDITORS) {
@@ -138,7 +143,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "toolbar_num_row_on_password" -> R.drawable.ic_settings_password
                 "highlight_first_candidate" -> R.drawable.ic_baseline_auto_awesome_24
                 "show_candidate_index_badge" -> R.drawable.ic_number_pad
-                "show_voice_input_button", "preferred_voice_input" -> R.drawable.ic_baseline_keyboard_voice_24
                 "tool_text_layout_manager" -> R.drawable.ic_settings_folder_manage
                 "tool_popup_editor" -> R.drawable.ic_baseline_emoji_symbols_24
                 "tool_web_editor_bridge" -> R.drawable.ic_baseline_code_24
@@ -164,14 +168,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
 
     override fun onResume() {
         super.onResume()
-        if (group == GROUP_VOICE) {
-            val preferred = AppPrefs.getInstance().keyboard.preferredVoiceInput
-            findPreference<ListPreference>(preferred.key)?.let {
-                ManagedPreferenceUi.VoiceInputList.refreshEntries(it)
-                // Refresh installed voice services when returning to this page.
-                it.value = preferred.getValue()
-            }
-        }
         if (group == GROUP_FEEDBACK) {
             customKeySoundPreference?.summary = buildCustomKeySoundSummary()
         }
@@ -360,9 +356,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "expanded_candidate_style",
                 "expanded_candidate_grid_span_count_portrait",
             ),
-            GROUP_VOICE to setOf(
-                "show_voice_input_button", "preferred_voice_input",
-            ),
+            GROUP_VOICE to emptySet(),
             GROUP_EDITORS to emptySet(),
         )
 

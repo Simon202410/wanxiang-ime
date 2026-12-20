@@ -112,7 +112,7 @@ object SettingsSearchIndex {
         listOf(R.string.settings_search_group_android, R.string.settings_home_category_more)
     private val P_CONVENIENCE =
         listOf(R.string.settings_search_group_android, R.string.settings_group_convenience)
-    /** 「输入与候选」：候选、语音输入、预编辑显示及密码框输入。 */
+    /** 「输入与候选」：候选、预编辑显示及密码框输入。 */
     private val P_INPUT =
         listOf(R.string.settings_search_group_android, R.string.settings_group_input)
     /** 「中州韵引擎」：首页分栏及其子页面。 */
@@ -200,10 +200,6 @@ object SettingsSearchIndex {
         R.string.code_choice_display to "code_choice_display",
         R.string.code_choice_second_layer to "code_choice_second_layer",
 
-        /* 键盘 · 语音 */
-        R.string.show_voice_input_button to "show_voice_input_button",
-        R.string.preferred_voice_input to "preferred_voice_input",
-
         /* 键盘形态（原先无入口的两个功能） */
         R.string.floating_keyboard_enabled to "floating_mode_enabled",
         R.string.auto_floating_landscape to "auto_floating_landscape",
@@ -290,13 +286,9 @@ object SettingsSearchIndex {
         val bundledAvailable = BundledWanxiang.available(context)
         return buildEntries(context).filter {
             it.titleRes != R.string.bundled_wanxiang_restore || bundledAvailable
-        }.map { original ->
-            val entry = if (original.route == keyboard(VOICE)) {
-                original.copy(pathRes = if (original.titleRes == R.string.keyboard_category_voice) P_INPUT
-                    else P_INPUT + R.string.keyboard_category_voice)
-            } else original
-            entry.preferenceKey?.let { entry }
-                ?: entry.copy(preferenceKey = PREFERENCE_KEYS[entry.titleRes])
+        }.map { entry ->
+            if (entry.preferenceKey != null) entry
+            else entry.copy(preferenceKey = PREFERENCE_KEYS[entry.titleRes])
         }
     }
 
@@ -389,6 +381,17 @@ object SettingsSearchIndex {
             R.string.settings_group_input, P_ANDROID,
             listOf("input", "输入", "候选"),
             route = groupRoute(SettingsGroupSpecs.ID_INPUT)
+        ),
+        SettingsSearchEntry(
+            R.string.keyboard_category_voice, P_ANDROID,
+            listOf("voice", "hold space", "语音", "yuyin", "话筒", "按住说话"),
+            route = keyboard(VOICE)
+        ),
+        SettingsSearchEntry(
+            R.string.offline_voice_model_title, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("offline voice", "speech model", "x-asr", "asr", "本地语音", "语音模型", "下载语音", "移除语音"),
+            route = keyboard(VOICE),
+            preferenceKey = KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY
         ),
         SettingsSearchEntry(
             R.string.settings_group_convenience, P_ANDROID,
@@ -843,28 +846,6 @@ object SettingsSearchIndex {
             R.string.horizontal_candidate_overflow_scroll, P_INPUT,
             listOf("candidate scroll", "候选滚动", "长候选", "候选词过长", "横向滚动"),
             route = keyboard(CANDIDATE)
-        ),
-        // 语音是一种输入方式，已从工具栏组拆出。
-        SettingsSearchEntry(
-            R.string.keyboard_category_voice, P_KEYBOARD,
-            listOf("voice", "语音", "yuyin", "话筒"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.show_voice_input_button, P_KEYBOARD,
-            listOf("voice button", "显示语音按钮", "话筒"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.preferred_voice_input, P_KEYBOARD,
-            listOf("voice input", "首选语音", "语音服务"),
-            route = keyboard(VOICE)
-        ),
-        SettingsSearchEntry(
-            R.string.offline_voice_model_title, P_INPUT,
-            listOf("offline voice", "speech model", "x-asr", "asr", "本地语音", "语音模型", "下载语音"),
-            route = keyboard(VOICE),
-            preferenceKey = KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY
         ),
         SettingsSearchEntry(
             R.string.js_voice_plugins_title, P_CONVENIENCE,

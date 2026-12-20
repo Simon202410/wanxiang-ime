@@ -34,7 +34,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">Präfixe für Plugin-Paketnamen</string>
     <string name="allowed_plugin_prefixes_dialog_message">Geben Sie zusätzliche Paketnamen-Präfixe ein (eins pro Zeile). Das integrierte org.fcitx.fcitx5.android ist immer erlaubt.</string>
     <string name="allowed_plugin_prefixes_add_hint">Zusätzliches Präfix eingeben, z. B. com.example.fcitx.plugin</string>
-    <string name="_not_available_">(Nicht verfügbar)</string>
     <string name="button_haptic_feedback">Haptische Rückmeldung bei Tastendruck</string>
     <string name="button_vibration_milliseconds">Dauer der Tastendruck-Vibration</string>
     <string name="button_press">Tastendruck</string>
@@ -191,7 +190,6 @@
     <string name="horizontal_candidate_style">Stil der horizonttalen Kandidaten</string>
     <string name="num_items_deleted">%1$d Element(e) gelöscht</string>
     <string name="plugins">Plugins</string>
-    <string name="show_voice_input_button">Taste Spracheingabe zeigen</string>
     <string name="fcitx_daemon">Fcitx Daemon</string>
     <string name="removed_n_items"> %1$d Element(e) entfernt</string>
     <string name="whether_reset_switch_preference">Wollen Sie diese Einstellung auf den Standard zurücksetzen?</string>
@@ -650,7 +648,6 @@
     <string name="plugins_loaded">Geladen</string>
     <string name="popup_on_key_press">Zeichen beim Tastendruck als Popup anzeigen</string>
     <string name="popup_preset_saved_at">Gespeichert</string>
-    <string name="preferred_voice_input">Bevorzugte Spracheingabe</string>
     <string name="private_mode">Privatmodus (tippen, um den Statusbereich zu öffnen)</string>
     <string name="return_to_toolbar">Zurück zur Werkzeugleiste</string>
     <string name="punctuation_pos_bottom">Unten</string>
@@ -665,7 +662,6 @@
     <string name="show_candidates_window">Kandidatenfenster anzeigen</string>
     <string name="space_behavior_enumerate">Aktivierte Rime-Schemata durchlaufen</string>
     <string name="space_behavior_picker">Rime-Schemenmenü anzeigen</string>
-    <string name="space_behavior_voice_input">Zur Spracheingabe wechseln</string>
     <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
     <string name="space_swipe_move_cursor">Über die Leertaste wischen, um den Cursor zu bewegen</string>
     <string name="split_keyboard_calibration_title">Kalibrierung der geteilten Tastatur</string>
@@ -674,7 +670,6 @@
     <string name="split_keyboard_use_landscape_layout">Bei geteilter Tastatur Querformat-Layoutparameter verwenden</string>
     <string name="status_area">Statusbereich</string>
     <string name="swipe_symbol_behavior">Wischrichtung für Symbole (wenn Symbole ausgeblendet sind)</string>
-    <string name="switch_to_voice_input">Zur Spracheingabe wechseln</string>
     <string name="table_dict_replace_message">Tabellenwörterbuch "%1$s" existiert bereits. Sie können ein neues Wörterbuch importieren und es ersetzen.</string>
     <string name="table_file_does_not_exist_message">Tabellenwörterbuch "%1$s" existiert nicht. Bitte prüfen Sie die Wörterbuchdatei oder importieren Sie sie erneut.</string>
     <string name="text_editing_button_radius">Eckradius der Textbearbeitungstasten</string>
@@ -753,7 +748,6 @@
     <string name="voice_status_opening">Öffne…</string>
     <string name="voice_status_loading">Lade…</string>
     <string name="voice_status_floating_ready">Bereit</string>
-    <string name="voice_input_finish">Aufnahme beenden</string>
     <string name="voice_status_recognizing">Erkenne</string>
     <string name="voice_status_listening">Höre zu</string>
     <string name="voice_status_committed">Fertig</string>

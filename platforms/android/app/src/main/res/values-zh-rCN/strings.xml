@@ -18,7 +18,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">插件包名前缀</string>
     <string name="allowed_plugin_prefixes_dialog_message">输入额外的包名前缀（每行一个）。内置的 org.fcitx.fcitx5.android 始终允许。</string>
     <string name="allowed_plugin_prefixes_add_hint">输入额外前缀，例如 com.example.fcitx.plugin</string>
-    <string name="_not_available_">（不可用）</string>
     <string name="button_haptic_feedback">按键时振动</string>
     <string name="button_up_haptic_feedback">按键松开时振动</string>
     <string name="button_vibration_milliseconds">按键振动时长</string>
@@ -402,7 +401,6 @@
     <string name="space_behavior_enumerate">轮换当前启用的 Rime 方案</string>
     <string name="space_behavior_activate">在当前启用的 Rime 方案与第一个方案间切换</string>
     <string name="space_behavior_picker">显示 Rime 方案选单</string>
-    <string name="space_behavior_voice_input">切换到语音输入</string>
     <string name="space_behavior_voice_input_hold">按住说话</string>
     <string name="space_bar_password_hint">（密码输入）</string>
     <string name="show_lang_switch_key">显示方案切换键</string>
@@ -437,7 +435,6 @@
     <string name="edit_theme">编辑主题</string>
     <string name="edit_color">编辑颜色</string>
     <string name="theme_color_editor_argb_label">ARGB</string>
-    <string name="show_voice_input_button">显示语音输入按钮</string>
     <string name="edit_fontset">键盘字体</string>
     <string name="edit_popup_preset">弹出字符设定</string>
     <string name="edit_buttons">编辑按钮</string>
@@ -608,7 +605,6 @@
     <string name="status_area">状态区域</string>
     <string name="expand_candidates_list">展开候选词列表</string>
     <string name="hide_candidates_list">隐藏</string>
-    <string name="switch_to_voice_input">切换到语音输入</string>
     <string name="hide_keyboard">隐藏键盘</string>
     <string name="private_mode">隐私模式（点击打开状态区域）</string>
     <string name="return_to_toolbar">返回工具栏</string>
@@ -1008,7 +1004,6 @@
     <string name="share_receive_archive_action_extract">解压到所选目录</string>
     <string name="share_receive_archive_action_import_file">作为文件导入</string>
     <string name="share_receive_archive_extracted">已解压 %1$d 个文件到 %2$s。</string>
-    <string name="preferred_voice_input">首选语音输入</string>
     <string name="keyboard_height_percent_base">键盘高度百分比</string>
     <string name="display_metrics">显示指标 (Resources.getDisplayMetrics)</string>
     <string name="real_size">真实尺寸 (Display.getRealSize)</string>
@@ -1036,7 +1031,6 @@
     <string name="voice_status_opening">启动中…</string>
     <string name="voice_status_loading">加载中…</string>
     <string name="voice_status_floating_ready">就绪</string>
-    <string name="voice_input_finish">结束录音</string>
     <string name="voice_status_recognizing">识别中</string>
     <string name="voice_status_listening">聆听中</string>
     <string name="voice_status_committed">完成</string>
@@ -1260,9 +1254,6 @@
     <string name="js_voice_plugins_delete_entry">移除这个插件</string>
     <string name="js_voice_plugins_delete_entry_summary">来源 %1$s</string>
     <string name="js_voice_service_none">未选择</string>
-    <string name="choose_voice_engine">选择语音引擎</string>
-    <string name="voice_engine_system">系统语音输入</string>
-    <string name="voice_engine_plugin">语音服务插件</string>
     <string name="js_voice_network_title">批准插件网络访问</string>
     <string name="js_voice_network_install_approve">安装并批准主机</string>
     <string name="js_voice_network_not_approved">插件尚未获得网络访问授权。请在 JS 插件设置中检查已授权的域名。</string>

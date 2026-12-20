@@ -9,7 +9,6 @@ import androidx.annotation.Keep
 import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import org.fcitx.fcitx5.android.R
-import org.fcitx.fcitx5.android.input.voice.OfflineVoiceInputBackend
 import org.fcitx.fcitx5.android.data.InputFeedbacks.InputFeedbackMode
 import org.fcitx.fcitx5.android.input.candidates.CandidateIndexBadgeContent
 import org.fcitx.fcitx5.android.input.candidates.CandidateIndexBadgePosition
@@ -213,13 +212,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
         )
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
 
-        val showVoiceInputButton =
-            switch(R.string.show_voice_input_button, "show_voice_input_button", false)
-        // 长按空格也会使用首选语音输入，不依赖工具栏按钮是否显示。
-        val preferredVoiceInput = voiceInputPreference(
-            R.string.preferred_voice_input, "preferred_voice_input", ""
-        )
-
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)
         val swipeSymbolDirection = enumList(
@@ -236,10 +228,13 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             "ms",
             10
         )
-        val spaceKeyLongPressBehavior = enumList(
+        val spaceKeyLongPressBehavior = list(
             R.string.space_long_press_behavior,
             "space_long_press_behavior",
-            SpaceLongPressBehavior.None
+            SpaceLongPressBehavior.VoiceInputHold,
+            SpaceLongPressBehavior,
+            SpaceLongPressBehavior.entries,
+            SpaceLongPressBehavior.entries.map { it.stringRes },
         )
         val spaceSwipeMoveCursor =
             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)
@@ -835,8 +830,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             if (instance != null)
                 return
             instance = AppPrefs(sharedPreferences)
-            val voice = getInstance().keyboard.preferredVoiceInput
-            if (voice.getValue().startsWith("js:")) voice.setValue(OfflineVoiceInputBackend.ID)
+            val spaceHold = getInstance().keyboard.spaceKeyLongPressBehavior
+            val savedSpaceHold = runCatching { sharedPreferences.getString(spaceHold.key, null) }.getOrNull()
+            if (savedSpaceHold == SpaceLongPressBehavior.LEGACY_VOICE_INPUT) {
+                spaceHold.setValue(SpaceLongPressBehavior.VoiceInputHold)
+            }
             sharedPreferences.registerOnSharedPreferenceChangeListener(getInstance().onSharedPreferenceChangeListener)
         }
 

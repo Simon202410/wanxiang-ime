@@ -14,7 +14,6 @@ import org.fcitx.fcitx5.android.ui.main.modified.MySwitchPreference
 import org.fcitx.fcitx5.android.ui.main.settings.DialogSeekBarPreference
 import org.fcitx.fcitx5.android.ui.main.settings.EditTextIntPreference
 import org.fcitx.fcitx5.android.ui.main.settings.TwinSeekBarPreference
-import org.fcitx.fcitx5.android.utils.includes
 
 abstract class ManagedPreferenceUi<T : Preference>(
     val key: String,
@@ -85,43 +84,6 @@ abstract class ManagedPreferenceUi<T : Preference>(
             setTitle(this@StringList.title)
             entries = this@StringList.entryLabels.map { context.getString(it) }.toTypedArray()
             setDialogTitle(this@StringList.title)
-        }
-    }
-
-    class VoiceInputList(
-        @StringRes
-        val title: Int,
-        key: String,
-        val defaultValue: String,
-        enableUiOn: (() -> Boolean)? = null
-    ) : ManagedPreferenceUi<ListPreference>(key, enableUiOn) {
-        override fun createUi(context: Context) = ListPreference(context).apply {
-            key = this@VoiceInputList.key
-            isIconSpaceReserved = false
-            isSingleLineTitle = false
-            summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
-            setDefaultValue(defaultValue)
-            setTitle(this@VoiceInputList.title)
-            setDialogTitle(this@VoiceInputList.title)
-            refreshEntries(this)
-            // shows "(Not Available)" if selected id is not present
-            summaryProvider = Preference.SummaryProvider<ListPreference> { preference ->
-                if (preference.entryValues.includes(preference.value)) {
-                    preference.entry
-                } else {
-                    context.getString(R.string._not_available_)
-                }
-            }
-        }
-
-        companion object {
-            /** Re-read installed voice services without recreating the page. */
-            fun refreshEntries(preference: ListPreference) {
-                val context = preference.context
-                val entries = org.fcitx.fcitx5.android.input.voice.VoiceInputChoices.list(context)
-                preference.entryValues = entries.map { it.id }.toTypedArray()
-                preference.entries = entries.map { it.label }.toTypedArray()
-            }
         }
     }
 

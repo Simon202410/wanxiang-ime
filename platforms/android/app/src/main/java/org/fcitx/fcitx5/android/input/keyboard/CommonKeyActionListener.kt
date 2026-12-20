@@ -10,8 +10,6 @@ import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.fcitx.fcitx5.android.core.CapabilityFlag
-import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxAPI
 import org.fcitx.fcitx5.android.core.RimeSchema
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
@@ -40,10 +38,11 @@ import org.fcitx.fcitx5.android.input.keyboard.KeyAction.ShowInputMethodPickerAc
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SpaceLongPressAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.SymAction
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction.VoiceInputHoldEnd
+import org.fcitx.fcitx5.android.input.keyboard.KeyAction.VoiceInputHoldStart
 import org.fcitx.fcitx5.android.input.picker.PickerWindow
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
-import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.fcitx.fcitx5.android.utils.InputMethodUtil
+import org.fcitx.fcitx5.android.input.wm.InputWindowManager
 import org.mechdancer.dependency.Dependent
 import org.fcitx.fcitx5.android.input.dependency.InputUniqueComponent
 import org.mechdancer.dependency.manager.ManagedHandler
@@ -85,11 +84,9 @@ class CommonKeyActionListener :
     private val kbdPrefs = AppPrefs.getInstance().keyboard
 
     private val spaceKeyLongPressBehavior by kbdPrefs.spaceKeyLongPressBehavior
-    private val preferredVoiceInput by kbdPrefs.preferredVoiceInput
 
     private var backspaceSwipeState = Stopped
 
-    private var voiceHoldActive = false
 
     // Store the prior non-first schema so toggling back from the first one restores it.
     private var rimeSchemaToRestoreAfterFirst: String? = null
@@ -164,42 +161,6 @@ class CommonKeyActionListener :
         if (targetIndex != currentIndex) {
             selectRimeSchema(entries[targetIndex].id, inputSession)
         }
-    }
-
-    private fun switchToVoiceInput(): Boolean {
-        val isPasswordField = service.currentInputEditorInfo?.let {
-            CapabilityFlags.fromEditorInfo(it).has(CapabilityFlag.Password)
-        } ?: false
-        if (isPasswordField) return false
-        if (VoiceInputProviderManager.isProviderId(preferredVoiceInput)) {
-            return VoiceInputProviderManager.toggle(
-                service = service,
-                id = preferredVoiceInput,
-                onReady = {
-                    VoiceInputProviderManager.voiceReadyCallback?.invoke()
-                },
-                onPartialResult = {},
-                onError = { msg ->
-                    // The session is over, so a later key release must not try to stop it
-                    // (see VoiceInputHoldEnd).
-                    voiceHoldActive = false
-                    VoiceInputProviderManager.voiceErrorCallback?.invoke(msg)
-                },
-                onLevel = { rms ->
-                    VoiceInputProviderManager.voiceLevelCallback?.invoke(rms)
-                },
-                onFinished = {
-                    voiceHoldActive = false
-                    VoiceInputProviderManager.voiceFinishedCallback?.invoke()
-                },
-                onStatus = { status ->
-                    VoiceInputProviderManager.voiceStatusCallback?.invoke(status)
-                },
-            )
-        }
-        val (id, subtype) = InputMethodUtil.findVoiceSubtype(preferredVoiceInput) ?: return false
-        InputMethodUtil.switchInputMethod(service, id, subtype)
-        return true
     }
 
     val listener by lazy {
@@ -290,30 +251,13 @@ class CommonKeyActionListener :
                         SpaceLongPressBehavior.Enumerate -> service.postRimeSchemaSwitch { cycleRimeSchema(it) }
                         SpaceLongPressBehavior.ToggleActivate -> service.postRimeSchemaSwitch { toggleRimeSchema(it) }
                         SpaceLongPressBehavior.ShowPicker -> showRimeSchemaMenu()
-                        SpaceLongPressBehavior.VoiceInput -> { switchToVoiceInput() }
-                        SpaceLongPressBehavior.VoiceInputHold -> {
-                            val started = switchToVoiceInput()
-                            if (VoiceInputProviderManager.isProviderId(preferredVoiceInput)) {
-                                voiceHoldActive = started
-                            }
-                        }
+                        SpaceLongPressBehavior.VoiceInputHold -> Unit // Dispatched with its press by BaseKeyboard.
                     }
                 }
-                is VoiceInputHoldEnd -> {
-                    // Releasing the key must stop the session, never start a new one.
-                    //
-                    // switchToVoiceInput() calls toggle(), which starts a session whenever none
-                    // is active. If the session had already ended on its own (silence timeout,
-                    // provider error, commit), voiceHoldActive was still true here, so the
-                    // release *opened a new recording* that nothing would ever stop — the
-                    // microphone stayed on until the process was killed.
-                    if (voiceHoldActive) {
-                        voiceHoldActive = false
-                        if (VoiceInputProviderManager.isActive()) {
-                            switchToVoiceInput()
-                        }
-                    }
-                }
+                is VoiceInputHoldStart ->
+                    VoiceInputProviderManager.startOfflineHold(service, action.press)
+                is VoiceInputHoldEnd ->
+                    VoiceInputProviderManager.endOfflineHold(service, action.press, action.cancelled)
                 else -> {}
             }
         }

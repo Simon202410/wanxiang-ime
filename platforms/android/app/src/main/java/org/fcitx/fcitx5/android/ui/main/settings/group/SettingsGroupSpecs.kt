@@ -101,11 +101,6 @@ object SettingsGroupSpecs {
                         R.string.code_choice_settings,
                         R.drawable.ic_baseline_filter_list_24,
                         SettingsRoute.CodeChoices
-                    ),
-                    SettingsGroupEntry.route(
-                        R.string.keyboard_category_voice,
-                        R.drawable.ic_baseline_keyboard_voice_24,
-                        SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE)
                     )
                 )
             }

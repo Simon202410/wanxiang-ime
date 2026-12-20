@@ -15,7 +15,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestion
 import android.view.inputmethod.InlineSuggestionsResponse
-import android.view.inputmethod.InputMethodSubtype
 import android.widget.FrameLayout
 import android.widget.Toast
 import android.widget.ViewAnimator
@@ -36,7 +35,6 @@ import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.FcitxEvent.CandidateListEvent
 import org.fcitx.fcitx5.android.core.FcitxEvent.InputPanelEvent
 import org.fcitx.fcitx5.android.core.hasCodeChoices
-import org.fcitx.fcitx5.android.core.InputMethodEntry
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardManager
 import org.fcitx.fcitx5.android.data.clipboard.ClipboardCategory
 import org.fcitx.fcitx5.android.data.clipboard.db.ClipboardEntry
@@ -59,7 +57,6 @@ import org.fcitx.fcitx5.android.input.bar.ui.CandidateUi
 import org.fcitx.fcitx5.android.input.bar.ui.IdleUi
 import org.fcitx.fcitx5.android.input.bar.ui.TitleUi
 import org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
-import org.fcitx.fcitx5.android.input.dialog.VoiceInputPickerDialog
 import org.fcitx.fcitx5.android.input.config.ButtonIconFile
 import org.fcitx.fcitx5.android.input.config.ButtonsLayoutConfig
 import org.fcitx.fcitx5.android.input.config.ConfigProviders
@@ -94,7 +91,6 @@ import org.fcitx.fcitx5.android.utils.Logx
 import org.fcitx.fcitx5.android.utils.loadThumbnailBitmap
 import org.fcitx.fcitx5.android.core.SubtypeManager
 import org.fcitx.fcitx5.android.daemon.launchOnReady
-import org.fcitx.fcitx5.android.utils.InputMethodUtil
 import org.mechdancer.dependency.DynamicScope
 import org.mechdancer.dependency.manager.must
 import splitties.bitflags.hasFlag
@@ -164,8 +160,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val clipboardMaskSensitive by prefs.clipboard.clipboardMaskSensitive
     private val expandedCandidateStyle by prefs.keyboard.expandedCandidateStyle
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
-    private val showVoiceInputButton by prefs.keyboard.showVoiceInputButton
-    private val preferredVoiceInput by prefs.keyboard.preferredVoiceInput
 
     private var clipboardTimeoutJob: Job? = null
 
@@ -369,79 +363,12 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         } else false
     }
 
-    private var voiceInputSubtype: Pair<String, InputMethodSubtype>? = null
-
-    private val switchToVoiceInputCallback = View.OnClickListener {
-        Logx.i(LogTag.Voice,
-            "toolbar voice click preferred=$preferredVoiceInput " +
-                "isProvider=${VoiceInputProviderManager.isProviderId(preferredVoiceInput)} " +
-                "subtype=${voiceInputSubtype != null}"
-        )
-        if (VoiceInputProviderManager.isProviderId(preferredVoiceInput)) {
-            if (VoiceInputProviderManager.isActive()) {
-                idleUi.showVoiceStatus(service.getString(R.string.voice_status_recognizing))
-            }
-            VoiceInputProviderManager.toggle(
-                service = service,
-                id = preferredVoiceInput,
-                onReady = { idleUi.showVoiceStatus(service.getString(R.string.voice_status_listening)) },
-                onPartialResult = { /* recognized text goes to the input field, not the bar */ },
-                onLevel = { rms -> idleUi.updateVoiceLevel(rms) },
-                onStatus = { status -> idleUi.showVoiceStatus(status) },
-                onFinished = { idleUi.hideVoiceStatus() },
-                onError = { msg ->
-                    idleUi.hideVoiceStatus()
-                    Toast.makeText(service, msg, Toast.LENGTH_SHORT).show()
-                },
-            )
-            return@OnClickListener
-        }
-        val (id, subtype) = voiceInputSubtype ?: run {
-            showVoiceInputPicker()
-            return@OnClickListener
-        }
-        InputMethodUtil.switchInputMethod(service, id, subtype)
-    }
-
-    private fun showVoiceInputPicker() {
-        if (isPasswordField) return
-        service.showDialog(VoiceInputPickerDialog.build(context) { _ ->
-            if (VoiceInputProviderManager.isActive()) {
-                VoiceInputProviderManager.stop(service)
-                service.clearVoiceComposingText()
-                idleUi.hideVoiceStatus()
-            }
-            refreshVoiceInputButton()
-        })
-    }
-
-    internal fun onVoiceInputButtonAction() {
-        switchToVoiceInputCallback.onClick(idleUi.buttonsUi.getButton("voice_input"))
-    }
-
-    internal fun onVoiceInputButtonLongPress() {
-        showVoiceInputPicker()
-    }
-
     // Load buttons config from file or use default. The Status Area is opened by IdleUi's
     // fixed left-side control, so legacy "more" entries are excluded from the button row.
     private fun loadButtonsConfig(): Triple<List<ConfigurableButton>, ConfigurableButton, ConfigurableButton> {
         val snapshot = ConfigProviders.readButtonsLayoutConfig<ButtonsLayoutConfig>()
         val config = snapshot?.value ?: ButtonsLayoutConfig.default()
-        val configuredButtons = config.displayedKawaiiBarButtons()
-        val buttonsWithoutPasswordVoice = if (isPasswordField) {
-            configuredButtons.filterNot { it.id == "voice_input" }
-        } else {
-            configuredButtons
-        }
-        val buttons = if (
-            showVoiceInputButton && !isPasswordField &&
-            buttonsWithoutPasswordVoice.none { it.id == "voice_input" }
-        ) {
-            buttonsWithoutPasswordVoice + ConfigurableButton("voice_input")
-        } else {
-            buttonsWithoutPasswordVoice
-        }
+        val buttons = config.displayedKawaiiBarButtons()
 
         // Update watched icon filenames for hot-reload
         val allButtons = buttons + listOf(config.toolbarToggleButton, config.hideKeyboardButton)
@@ -517,14 +444,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
             swipeThresholdY = dp(resolveHeightDp().toFloat())
             onGestureListener = swipeHideKeyboardCallback
         }
-        ui.voiceInputFinishButton.setOnClickListener {
-            if (VoiceInputProviderManager.isActive()) {
-                ui.showVoiceStatus(service.getString(R.string.voice_status_recognizing))
-                VoiceInputProviderManager.finish(service)
-            } else {
-                ui.hideVoiceStatus()
-            }
-        }
         ui.buttonsUi.apply {
             // Setup click listeners using ButtonAction
             ButtonAction.allConfigurableActions.forEach { action ->
@@ -546,18 +465,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 )
                 true
             }
-            setOnLongClickListener("voice_input") {
-                restoreVirtualKeyboardMode()
-                ButtonAction.fromId("voice_input")?.onLongPress(
-                    context = context,
-                    service = service,
-                    fcitx = fcitx,
-                    windowManager = windowManager,
-                    view = it
-                )
-                true
-            }
-            
             setOnLongClickListener("theme_toggle") {
                 restoreVirtualKeyboardMode()
                 ButtonAction.fromId("theme_toggle")?.onLongPress(
@@ -924,7 +831,6 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 idleUi.showVoiceStatus(service.getString(R.string.voice_status_committed))
                 idleUi.hideVoiceStatus()
             },
-            // Shared callbacks for both kawaii bar button and space long-press.
             status = { s -> idleUi.showVoiceStatus(s) },
             ready = { idleUi.showVoiceStatus(service.getString(R.string.voice_status_listening)) },
             level = { rms -> idleUi.updateVoiceLevel(rms) },
@@ -965,17 +871,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             idleUi.inlineSuggestionsBar.clear()
         }
-        refreshVoiceInputButton()
         evalIdleUiState()
-    }
-
-    override fun onImeUpdate(ime: InputMethodEntry) {
-        refreshVoiceInputButton()
-    }
-
-    private fun refreshVoiceInputButton() {
-        voiceInputSubtype = InputMethodUtil.findVoiceSubtype(preferredVoiceInput)
-        reloadButtonsConfig()
     }
 
     private var hasCodeChoices = false

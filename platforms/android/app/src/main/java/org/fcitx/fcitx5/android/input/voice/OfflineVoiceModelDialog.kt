@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.SettingsUiPreferences
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
+import org.fcitx.fcitx5.android.ui.main.settings.voice.VoiceInputPermissionActivity
 import org.fcitx.fcitx5.android.ui.main.update.DownloadSpaceException
 import timber.log.Timber
 
@@ -36,9 +37,7 @@ internal object OfflineVoiceModelDialog {
         showDownload(
             context = service,
             scope = service.lifecycleScope,
-            onInstalled = {
-                Toast.makeText(service, R.string.offline_voice_download_done, Toast.LENGTH_SHORT).show()
-            },
+            onInstalled = { onModelInstalled(service) },
             show = service::showDialog,
         )
     }
@@ -46,7 +45,7 @@ internal object OfflineVoiceModelDialog {
     fun showFromSettings(context: Context, owner: LifecycleOwner) {
         if (!OfflineVoiceModel.isUnlocked(context)) return
         if (OfflineVoiceModel.installed(context) == null) {
-            showDownload(context, owner.lifecycleScope) { dialog, cancel ->
+            showDownload(context, owner.lifecycleScope, onInstalled = { onModelInstalled(context) }) { dialog, cancel ->
                 showSettingsDialog(owner, dialog, cancel)
             }
             return
@@ -80,10 +79,15 @@ internal object OfflineVoiceModelDialog {
         showSettingsDialog(owner, dialog, cancel)
     }
 
+    private fun onModelInstalled(context: Context) {
+        Toast.makeText(context, R.string.offline_voice_download_done, Toast.LENGTH_SHORT).show()
+        VoiceInputPermissionActivity.requestIfNeeded(context)
+    }
+
     private fun showDownload(
         context: Context,
         scope: CoroutineScope,
-        onInstalled: () -> Unit = {},
+        onInstalled: () -> Unit,
         show: (AlertDialog, () -> Unit) -> Unit,
     ) {
         val dialog = builder(context)

@@ -18,7 +18,6 @@
     <string name="allowed_plugin_prefixes_dialog_title">Plugin package name prefixes</string>
     <string name="allowed_plugin_prefixes_dialog_message">Enter extra package name prefixes (one per line). Built-in org.fcitx.fcitx5.android is always allowed.</string>
     <string name="allowed_plugin_prefixes_add_hint">Enter an extra prefix, e.g. com.example.fcitx.plugin</string>
-    <string name="_not_available_">(Not Available)</string>
     <string name="button_haptic_feedback">Haptic feedback on keypress</string>
     <string name="button_up_haptic_feedback">Haptic feedback on keyup</string>
     <string name="button_vibration_milliseconds">Keypress vibration duration</string>
@@ -414,7 +413,6 @@
     <string name="space_behavior_enumerate">Cycle through enabled Rime schemas</string>
     <string name="space_behavior_activate">Toggle between the current and first enabled Rime schema</string>
     <string name="space_behavior_picker">Show Rime schema menu</string>
-    <string name="space_behavior_voice_input">Switch to voice input</string>
     <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
     <string name="space_bar_password_hint">(Password)</string>
     <string name="show_lang_switch_key">Show schema switch key</string>
@@ -446,7 +444,6 @@
     <string name="main_program">main program</string>
     <string name="edit_theme">Edit Theme</string>
     <string name="reset_theme_colors">Reset theme colors</string>
-    <string name="show_voice_input_button">Show voice input button</string>
     <string name="edit_fontset">Keyboard fonts</string>
     <string name="edit_popup_preset">Popup Character Settings</string>
     <string name="edit_buttons">Edit Buttons</string>
@@ -621,7 +618,6 @@
     <string name="status_area">Status area</string>
     <string name="expand_candidates_list">Expand candidates list</string>
     <string name="hide_candidates_list">Hide candidates list</string>
-    <string name="switch_to_voice_input">Switch to voice input</string>
     <string name="hide_keyboard">Hide keyboard</string>
     <string name="private_mode">Private mode (tap to open status area)</string>
     <string name="return_to_toolbar">Return to toolbar</string>
@@ -1074,7 +1070,6 @@
     <string name="share_receive_archive_action_extract">Extract to selected folder</string>
     <string name="share_receive_archive_action_import_file">Import as files</string>
     <string name="share_receive_archive_extracted">Extracted %1$d file(s) to %2$s.</string>
-    <string name="preferred_voice_input">Preferred voice input</string>
     <string name="background_blur_radius">Background Blur Radius</string>
     <string name="no_blur">No Blur</string>
     <string name="edit_text_playground">EditText Playground</string>
@@ -1088,7 +1083,6 @@
     <string name="voice_status_opening">Opening…</string>
     <string name="voice_status_loading">Loading…</string>
     <string name="voice_status_floating_ready">Ready</string>
-    <string name="voice_input_finish">Finish recording</string>
     <string name="voice_status_recognizing">Recognizing</string>
     <string name="voice_status_listening">Listening</string>
     <string name="voice_status_committed">Done</string>
@@ -1264,9 +1258,6 @@
     <string name="js_voice_plugins_delete_entry">Remove this plugin</string>
     <string name="js_voice_plugins_delete_entry_summary">From %1$s</string>
     <string name="js_voice_service_none">Not selected</string>
-    <string name="choose_voice_engine">Choose voice engine</string>
-    <string name="voice_engine_system">System voice input</string>
-    <string name="voice_engine_plugin">Voice service plugin</string>
     <string name="js_voice_network_title">Approve plugin network access</string>
     <string name="js_voice_network_install_approve">Install and approve hosts</string>
     <string name="js_voice_network_not_approved">Plugin network access is not approved. Review the approved hosts in JavaScript plugin settings.</string>

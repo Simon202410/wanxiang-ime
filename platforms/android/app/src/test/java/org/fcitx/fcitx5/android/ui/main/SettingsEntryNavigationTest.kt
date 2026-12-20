@@ -216,7 +216,7 @@ class SettingsEntryNavigationTest {
         assertEquals(listOf(R.string.about), indexed.pathRes)
     }
 
-    @Test fun voiceModelAndJsToolsOpenFromTheirOwnSettingsGroups() = page { activity, current ->
+    @Test fun offlineVoiceOpensFromHomeAndJsToolsOpenFromConvenience() = page { activity, current ->
         shadowOf(activity.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         current().preferenceScreen.find(activity.getString(R.string.settings_group_convenience)).performClick()
         val convenience = current() as SettingsGroupFragment
@@ -224,10 +224,12 @@ class SettingsEntryNavigationTest {
         val shortcut = shadowOf(activity).nextStartedActivity
         assertEquals(JsVoicePluginsActivity::class.java.name, shortcut.component?.className)
         assertTrue(convenience.findNavController().popBackStack())
-        current().preferenceScreen.find(activity.getString(R.string.settings_group_input)).performClick()
-        current().preferenceScreen.find(activity.getString(R.string.keyboard_category_voice)).performClick()
+        val voiceTitle = activity.getString(R.string.keyboard_category_voice)
+        val inputGroup = requireNotNull(SettingsGroupSpecs.find(SettingsGroupSpecs.ID_INPUT))
+        assertFalse(inputGroup.entries(activity).any { it.title == R.string.keyboard_category_voice })
+        current().preferenceScreen.find(voiceTitle).performClick()
         val voice = current() as KeyboardGroupFragment
-        val model = voice.preferenceScreen.entries().last()
+        val model = voice.preferenceScreen.entries().single()
         assertEquals(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY, model.key)
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
         assertNull(voice.findPreference<Preference>("tool_js_voice_plugins"))
@@ -247,7 +249,10 @@ class SettingsEntryNavigationTest {
         val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
         assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
         assertEquals(model.key, modelEntry.preferenceKey)
-        assertEquals(R.string.keyboard_category_voice, modelEntry.pathRes.last())
+        val voiceEntry = index.single { it.titleRes == R.string.keyboard_category_voice }
+        assertEquals(voiceEntry.route, modelEntry.route)
+        assertEquals(listOf(R.string.settings_search_group_android), voiceEntry.pathRes)
+        assertEquals(voiceEntry.pathRes + R.string.keyboard_category_voice, modelEntry.pathRes)
     }
 
     @Test fun codeSelectorOpensFromTheThirdInputEntryWithDictionaryCodesByDefault() = page { activity, current ->

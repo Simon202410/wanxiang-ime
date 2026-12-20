@@ -55,4 +55,60 @@ class CustomGestureViewHoldTest {
             }
         } finally { delay.setValue(previous) }
     }
+
+    @Test fun aSpaceHoldEndsWithItsOwnPointerEvenWhenAnotherFingerTouchesTheKey() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            for (releaseFirstFingerFirst in listOf(false, true)) {
+                val press = Any()
+                val ended = mutableListOf<Pair<Any, Boolean>>()
+                var clicks = 0
+                var longClicks = 0
+                val view = CustomGestureView(controller.get()).apply {
+                    onTrackedPressStart = { press }
+                    onTrackedPressEnd = { owner, cancelled -> ended.add(owner to cancelled) }
+                    longPressFeedbackEnabled = false
+                    setOnClickListener { clicks++ }
+                    setOnLongClickListener { longClicks++; true }
+                }
+                controller.get().setContentView(view)
+                view.setViewTreeLifecycleOwner(controller.get())
+                view.layout(0, 0, 100, 100)
+                val down = SystemClock.uptimeMillis()
+                fun touch(action: Int, vararg ids: Int) {
+                    val pointers = ids.map { id ->
+                        MotionEvent.PointerProperties().apply { this.id = id }
+                    }.toTypedArray()
+                    val coords = ids.map { MotionEvent.PointerCoords().apply { x = 20f; y = 20f } }.toTypedArray()
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, ids.size,
+                        pointers, coords, 0, 0, 1f, 1f, 0, 0, 0, 0)
+                    try { view.onTouchEvent(event) } finally { event.recycle() }
+                }
+                touch(MotionEvent.ACTION_DOWN, 2)
+                val delay = CustomGestureView.longPressDelay.toLong()
+                val main = shadowOf(Looper.getMainLooper())
+                main.idleFor(Duration.ofMillis(delay - 1))
+                assertEquals(0, longClicks)
+                main.idleFor(Duration.ofMillis(1))
+                assertEquals(1, longClicks)
+                assertEquals(0, ended.size)
+                touch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 4)
+                val index = if (releaseFirstFingerFirst) 0 else 1
+                touch(MotionEvent.ACTION_POINTER_UP or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 4)
+                assertEquals(if (releaseFirstFingerFirst) 1 else 0, ended.size)
+                touch(MotionEvent.ACTION_UP, if (releaseFirstFingerFirst) 4 else 2)
+                assertEquals(listOf(press to false), ended)
+                assertEquals(0, clicks)
+
+                touch(MotionEvent.ACTION_DOWN, 2)
+                main.idleFor(Duration.ofMillis(delay))
+                view.cancelGestures()
+                touch(MotionEvent.ACTION_UP, 2)
+                assertEquals(listOf(press to false, press to true), ended)
+                assertEquals(0, clicks)
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
 }

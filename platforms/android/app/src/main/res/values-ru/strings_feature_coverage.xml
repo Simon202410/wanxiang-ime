@@ -17,7 +17,7 @@
     <string name="direct_rime_about_privacy_summary">Локальные данные ввода, дополнительные сетевые функции и содержимое резервных копий</string>
     <string name="direct_rime_about_credits">Благодарности</string>
     <string name="direct_rime_about_credits_summary">Основано на интерфейсе Android от Fcitx5 for Android и fxliang и движке Rime. Спасибо авторам и участникам сообщества. Это независимый проект.</string>
-    <string name="direct_rime_input_summary">Панель и окно кандидатов, голосовой ввод</string>
+    <string name="direct_rime_input_summary">Панель и окно кандидатов</string>
     <string name="text_editing_style">Стиль редактирования текста</string>
     <string name="text_editing_style_default">Стандартный стиль</string>
     <string name="text_editing_style_foxy_swipe">Сенсорная панель</string>
@@ -283,7 +283,7 @@
     <string name="settings_home_category_daily">На каждый день</string>
     <string name="settings_home_category_more">По необходимости</string>
     <string name="settings_group_input">Ввод и кандидаты</string>
-    <string name="settings_group_input_summary">Панель и окно кандидатов, голосовой ввод</string>
+    <string name="settings_group_input_summary">Панель и окно кандидатов</string>
     <string name="settings_group_keyboard">Клавиатура</string>
     <string name="settings_group_keyboard_summary">Настройки клавиш, панели инструментов и раскладки</string>
     <string name="settings_group_appearance">Оформление</string>
@@ -400,9 +400,6 @@
     <string name="js_voice_plugins_delete_entry">Удалить этот плагин</string>
     <string name="js_voice_plugins_delete_entry_summary">От %1$s</string>
     <string name="js_voice_service_none">Не выбрано</string>
-    <string name="choose_voice_engine">Выбрать голосовой движок</string>
-    <string name="voice_engine_system">Системный голосовой ввод</string>
-    <string name="voice_engine_plugin">Плагин голосовой службы</string>
     <string name="js_voice_network_title">Разрешить плагину доступ к сети</string>
     <string name="js_voice_network_install_approve">Установить и разрешить узлы</string>
     <string name="js_voice_network_not_approved">Доступ плагина к сети не разрешён. Проверьте узлы в настройках голосовых JS-плагинов.</string>

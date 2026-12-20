@@ -17,7 +17,7 @@
     <string name="direct_rime_about_privacy_summary">로컬 입력 데이터, 선택적 네트워크 기능 및 백업 내용</string>
     <string name="direct_rime_about_credits">감사의 말</string>
     <string name="direct_rime_about_credits_summary">Fcitx5 for Android와 fxliang의 Android 프런트엔드 및 Rime 엔진을 기반으로 합니다. 원작자와 커뮤니티 기여자에게 감사드립니다. 독립적으로 개발되는 프로젝트입니다.</string>
-    <string name="direct_rime_input_summary">후보 표시줄, 후보 창 및 음성 입력</string>
+    <string name="direct_rime_input_summary">후보 표시줄 및 후보 창</string>
     <string name="text_editing_style">텍스트 편집 스타일</string>
     <string name="text_editing_style_default">기본 스타일</string>
     <string name="text_editing_style_foxy_swipe">터치패드</string>
@@ -284,7 +284,7 @@
     <string name="settings_home_category_daily">자주 사용하는 설정</string>
     <string name="settings_home_category_more">필요할 때</string>
     <string name="settings_group_input">입력 및 후보</string>
-    <string name="settings_group_input_summary">후보 표시줄, 후보 창 및 음성 입력</string>
+    <string name="settings_group_input_summary">후보 표시줄 및 후보 창</string>
     <string name="settings_group_keyboard">키보드</string>
     <string name="settings_group_keyboard_summary">키, 도구 모음 및 키보드 레이아웃 맞춤 설정</string>
     <string name="settings_group_appearance">외관</string>
@@ -401,9 +401,6 @@
     <string name="js_voice_plugins_delete_entry">이 플러그인 제거</string>
     <string name="js_voice_plugins_delete_entry_summary">제공: %1$s</string>
     <string name="js_voice_service_none">선택 안 함</string>
-    <string name="choose_voice_engine">음성 엔진 선택</string>
-    <string name="voice_engine_system">시스템 음성 입력</string>
-    <string name="voice_engine_plugin">음성 서비스 플러그인</string>
     <string name="js_voice_network_title">플러그인 네트워크 접근 허용</string>
     <string name="js_voice_network_install_approve">설치 및 호스트 허용</string>
     <string name="js_voice_network_not_approved">플러그인의 네트워크 접근이 허용되지 않았습니다. JS 음성 플러그인 설정에서 호스트를 확인하세요.</string>

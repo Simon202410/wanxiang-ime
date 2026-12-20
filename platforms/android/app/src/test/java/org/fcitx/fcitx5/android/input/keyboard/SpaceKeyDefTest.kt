@@ -61,4 +61,11 @@ class SpaceKeyDefTest {
         assertTrue(labelled is KeyDef.Appearance.AltText)
         assertEquals("←", (labelled as KeyDef.Appearance.AltText).altText)
     }
+
+    @Test fun storedSpaceActionsKeepTheirMeaningAndOldVoiceToggleBecomesHold() {
+        for (behavior in SpaceLongPressBehavior.entries) {
+            assertEquals(behavior, SpaceLongPressBehavior.decode(behavior.name))
+        }
+        assertEquals(SpaceLongPressBehavior.VoiceInputHold, SpaceLongPressBehavior.decode("VoiceInput"))
+    }
 }

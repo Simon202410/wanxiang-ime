@@ -62,6 +62,7 @@ import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.core.FcitxEvent
 import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
+import org.fcitx.fcitx5.android.input.EditorSessionTracker
 import org.fcitx.fcitx5.android.input.keyboard.AuxBarPosition
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.font.FontProviders
@@ -120,7 +121,7 @@ abstract class BaseKeyboard(
     private data class MacroContext(
         val execution: MacroInputController.Execution,
         val service: org.fcitx.fcitx5.android.input.FcitxInputMethodService?,
-        val editor: org.fcitx.fcitx5.android.input.EditorSessionTracker.Token?
+        val editor: EditorSessionTracker.Token?
     )
 
     override fun onDetachedFromWindow() {
@@ -2098,6 +2099,12 @@ abstract class BaseKeyboard(
                 (this as? TextKeyView)?.spaceLabelOverride =
                     (activeDef as? SpaceKey)?.label?.takeIf { it.isNotBlank() }
                 if (registerSpaceKey) registerSpaceKeyView(this)
+                if (def is SpaceKey) {
+                    onTrackedPressStart = { getService()?.editorSession?.capture() }
+                    onTrackedPressEnd = { press, cancelled ->
+                        onAction(KeyAction.VoiceInputHoldEnd(press, cancelled))
+                    }
+                }
                 swipeRepeatEnabled = true
                 finalizeSwipeOnRelease = true
                 var swipeDirectionLocked: SwipeAxis? = null
@@ -2145,7 +2152,6 @@ abstract class BaseKeyboard(
                         GestureType.Up -> {
                             val axis = swipeDirectionLocked
                             swipeDirectionLocked = null
-                            onAction(KeyAction.VoiceInputHoldEnd)
                             // A vertical macro runs once, only on a real release. Horizontal
                             // cursor movement, long presses and cancelled touches never run it.
                             if (shouldRunSpaceSwipeMacro(axis, swipeAction, event) &&
@@ -2910,7 +2916,15 @@ abstract class BaseKeyboard(
                 is KeyDef.Behavior.LongPress -> {
                     hasLongPressBehavior = true
                     view.setOnLongClickListener { _ ->
-                        onAction(it.action)
+                        val action = it.action
+                        if (action == KeyAction.SpaceLongPressAction &&
+                            spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.VoiceInputHold
+                        ) {
+                            val press = view.trackedPress as? EditorSessionTracker.Token
+                            if (press?.isCurrent() == true) onAction(KeyAction.VoiceInputHoldStart(press))
+                        } else {
+                            onAction(action)
+                        }
                         true
                     }
                 }
@@ -3211,6 +3225,7 @@ abstract class BaseKeyboard(
             .filterIsInstance<KeyView>()
             .find { it.isEnabled && it.bounds.contains(x, y) }
             ?: return null
+        if (key.onTrackedPressEnd != null && touchTargets.values.any { it.view === key }) return null
         return TouchTarget(key)
     }
 
@@ -3239,6 +3254,9 @@ abstract class BaseKeyboard(
             e.recycle()
         }
     }
+
+    private fun MotionEvent.keyReleaseAction(): Int =
+        if (flags and MotionEvent.FLAG_CANCELED != 0) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         // Intercept only key presses for the workaround. Auxiliary bar RecyclerViews
@@ -3300,7 +3318,7 @@ abstract class BaseKeyboard(
                     val i = event.actionIndex
                     val pid = event.getPointerId(i)
                     val target = touchTargets[pid] ?: return true
-                    dispatchMotionEventToTarget(event, MotionEvent.ACTION_UP, i, target)
+                    dispatchMotionEventToTarget(event, event.keyReleaseAction(), i, target)
                     touchTargets.remove(pid)
                     if (touchTargets.isEmpty()) flushDeferredComposeRecreations()
                     return true
@@ -3312,7 +3330,7 @@ abstract class BaseKeyboard(
                         releaseAllTouchTargets()
                         return true
                     }
-                    dispatchMotionEventToTarget(event, MotionEvent.ACTION_UP, 0, target)
+                    dispatchMotionEventToTarget(event, event.keyReleaseAction(), 0, target)
                     touchTargets.remove(pid)
                     if (touchTargets.isEmpty()) flushDeferredComposeRecreations()
                     return true
@@ -4146,6 +4164,8 @@ abstract class BaseKeyboard(
         // 屏幕上，且持有已脱树的锚点视图。
         dismissBackspaceClearPopup()
         releaseAllTouchTargets()
+        // A detached keyboard can lose its action listener before the child gets ACTION_CANCEL.
+        spaceKeys.forEach { if (it.trackedPress != null) it.cancelGestures() }
     }
 
 }

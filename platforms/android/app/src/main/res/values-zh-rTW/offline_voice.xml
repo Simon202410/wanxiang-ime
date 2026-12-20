@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="offline_voice_settings_summary">按住空白鍵說話，管理離線語音模型</string>
     <string name="offline_voice_name">萬象離線語音</string>
     <string name="offline_voice_source">本機辨識</string>
     <string name="offline_voice_download_message">下載中英雙語模型，約 %1$s。語音在本機辨識。</string>
@@ -14,7 +15,7 @@
     <string name="offline_voice_download">下載模型</string>
     <string name="offline_voice_download_progress">正在下載模型… %1$d%%</string>
     <string name="offline_voice_unpacking">正在驗證並安裝模型…</string>
-    <string name="offline_voice_download_done">模型已就緒，點麥克風開始說話。</string>
+    <string name="offline_voice_download_done">模型已就緒，按住空白鍵說話。</string>
     <string name="offline_voice_download_failed">語音模型下載失敗，請重試。</string>
     <string name="offline_voice_storage">儲存空間不足，清理空間後再試。</string>
     <string name="offline_voice_unlock_required">請先解鎖裝置再使用離線語音。</string>

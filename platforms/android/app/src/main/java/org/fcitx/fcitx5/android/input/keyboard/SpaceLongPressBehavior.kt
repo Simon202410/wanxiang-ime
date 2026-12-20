@@ -5,6 +5,7 @@
 package org.fcitx.fcitx5.android.input.keyboard
 
 import org.fcitx.fcitx5.android.R
+import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceEnum
 
 enum class SpaceLongPressBehavior(override val stringRes: Int) : ManagedPreferenceEnum {
@@ -23,6 +24,12 @@ enum class SpaceLongPressBehavior(override val stringRes: Int) : ManagedPreferen
     Enumerate(R.string.space_behavior_enumerate),
     ToggleActivate(R.string.space_behavior_activate),
     ShowPicker(R.string.space_behavior_picker),
-    VoiceInput(R.string.space_behavior_voice_input),
     VoiceInputHold(R.string.space_behavior_voice_input_hold);
+
+    companion object : ManagedPreference.StringLikeCodec<SpaceLongPressBehavior> {
+        internal const val LEGACY_VOICE_INPUT = "VoiceInput"
+
+        override fun decode(raw: String): SpaceLongPressBehavior? =
+            if (raw == LEGACY_VOICE_INPUT) VoiceInputHold else entries.firstOrNull { it.name == raw }
+    }
 }

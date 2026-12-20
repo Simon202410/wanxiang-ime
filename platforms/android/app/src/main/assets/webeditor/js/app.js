@@ -438,7 +438,7 @@
     "browse_user_data_dir", "clipboard", "cursor_move", "floating_toggle",
     "language_switch", "reload_config", "one_handed_keyboard", "input_method_options",
     "undo", "redo",
-    "split_keyboard", "voice_input", "ai_assistant", "js_tools", "random_theme",
+    "split_keyboard", "ai_assistant", "js_tools", "random_theme",
     "settings_global_options", "settings_input_methods", "settings_candidates_window",
     "settings_clipboard", "settings_symbol", "settings_advanced",
     "settings_developer", "settings_about", "settings_license",
@@ -462,7 +462,6 @@
     undo: "撤销",
     redo: "重做",
     split_keyboard: "分体键盘",
-    voice_input: "语音输入",
     ai_assistant: "AI 助手",
     js_tools: "JS 工具",
     random_theme: "随机主题",
@@ -14337,7 +14336,6 @@
     if (state.previewSplit) activeIds.push("split_keyboard");
     if (preview.floating) activeIds.push("floating_toggle");
     if (preview.oneHanded) activeIds.push("one_handed_keyboard");
-    if (preview.voice) activeIds.push("voice_input");
     if (currentThemeEntry()?.isDark) activeIds.push("theme_toggle");
     return { activeIds, ascii: !!preview.ascii };
   }
@@ -14364,7 +14362,6 @@
     if (preview.activeIds.includes(button.id)) slots.push(slot + "_active");
     if (button.id === "language_switch" && preview.ascii) slots.push("toolbar.language_switch_ascii");
     slots.push(slot);
-    if (button.id === "voice_input") slots.push("system.voice_input");
     const entry = currentIconThemeEntry();
     const fromValue = (raw, selectedSlot, scale) => {
       if (typeof raw !== "string" || !raw.trim()) return null;
@@ -14393,7 +14390,7 @@
     }
     if (configured) return configured;
     const fallbackSlot = button.id === "language_switch" && preview.ascii ? "toolbar.language_switch_ascii" : slot;
-    const fallback = DEFAULT_ICON_SVGS[fallbackSlot] || (button.id === "voice_input" ? DEFAULT_ICON_SVGS["system.voice_input"] : null);
+    const fallback = DEFAULT_ICON_SVGS[fallbackSlot];
     return fallback ? { kind: "svg", value: fallback } : null;
   }
 
@@ -14683,7 +14680,7 @@
       syncPreviewToolbarUi();
       renderLayoutPreview();
     });
-    for (const name of ["ascii", "floating", "oneHanded", "voice"]) {
+    for (const name of ["ascii", "floating", "oneHanded"]) {
       el("pt-toolbar-" + name)?.addEventListener("change", event => {
         state.previewToolbarStates = { ...(state.previewToolbarStates || {}), [name]: !!event.target.checked };
         renderLayoutPreview();

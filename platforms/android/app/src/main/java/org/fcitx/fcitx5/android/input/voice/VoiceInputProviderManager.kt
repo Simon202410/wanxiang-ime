@@ -27,8 +27,11 @@ import org.fcitx.fcitx5.android.BuildConfig
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputProvider
 import org.fcitx.fcitx5.android.common.ipc.VoiceInputIpc
+import org.fcitx.fcitx5.android.core.CapabilityFlag
+import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.EditorSessionTracker
+import org.fcitx.fcitx5.android.ui.main.settings.voice.VoiceInputPermissionActivity
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.LogTag
 import org.fcitx.fcitx5.android.utils.Logx
@@ -48,8 +51,6 @@ object VoiceInputProviderManager {
 
     // 3-second post-speech silence ⇒ provider emits a final segment.
     private const val DEFAULT_SILENCE_MS = 3000L
-    private const val KEEPALIVE_MIN_INTERVAL_MS = 10_000L
-    private const val KEEPALIVE_BIND_TIMEOUT_MS = 2_000L
     /** Hard deadline for `onServiceConnected` to fire after `bindService` returns
      *  true for an active voice session. If the plugin process hangs during startup
      *  (e.g. model init deadlocks), the IME must not stay stuck in "connecting". */
@@ -76,12 +77,11 @@ object VoiceInputProviderManager {
      *
      * After endStream the session only ends when the provider calls back onSessionEnded or
      * onError. A provider that dies or simply never answers left `finishing = true` forever,
-     * which made [toggle] refuse every later press: the microphone button was dead until the
-     * IME process restarted.
+     * which prevented later holds from starting a new session.
      */
     private const val FINISH_WATCHDOG_MS = 3_000L
 
-    // Pre-roll window: capture starts immediately on toggle so audio spoken
+    // Pre-roll window: capture starts when the hold is recognized, so audio spoken
     // before the provider reports onReady is replayed once the session opens.
     // Eliminates head-end word loss from cold-bind + model-load latency.
     private const val PRE_ROLL_MAX_MS = 3_000L
@@ -177,8 +177,7 @@ object VoiceInputProviderManager {
     private var floatingFallbackActive = false
     private var floatingFallbackComponent: ComponentName? = null
     private var warmConnectionReleaseGeneration = 0
-    private var keepAliveConnection: ServiceConnection? = null
-    private var keepAliveLastAttemptElapsed = 0L
+    private var offlineHoldPress: Any? = null
     @Volatile private var voiceSessionTerminalized = false
 
     /**
@@ -210,12 +209,12 @@ object VoiceInputProviderManager {
     private val preRollBuffer = ArrayDeque<QueuedAudio>()
     private val preRollLock = Any()
     var floatingCommitListener: ((String) -> Unit)? = null
-    // Default UI callbacks for voice status, shared across all toggle() callers.
-    var voiceStatusCallback: ((String) -> Unit)? = null    // show/hide/update bar text
-    var voiceLevelCallback: ((Int) -> Unit)? = null        // volume level
-    var voiceReadyCallback: (() -> Unit)? = null           // set "listening" status
-    var voiceFinishedCallback: (() -> Unit)? = null        // hide status on finish
-    var voiceErrorCallback: ((String) -> Unit)? = null     // show error toast
+    // UI callbacks for voice status on the active input view.
+    private var voiceStatusCallback: ((String) -> Unit)? = null    // show/hide/update bar text
+    private var voiceLevelCallback: ((Int) -> Unit)? = null        // volume level
+    private var voiceReadyCallback: (() -> Unit)? = null           // set "listening" status
+    private var voiceFinishedCallback: (() -> Unit)? = null        // hide status on finish
+    private var voiceErrorCallback: ((String) -> Unit)? = null     // show error toast
     // Layout preservation around a voice session (see KeyboardWindow.onVoiceInputStarted/Finished).
     var sessionStartedCallback: (() -> Unit)? = null
     var sessionEndedCallback: (() -> Unit)? = null
@@ -311,52 +310,48 @@ object VoiceInputProviderManager {
     fun isActive(): Boolean =
         floatingFallbackActive || sessionActive || activeCallback != null || activeCapture != null
 
-    // Toggle helper for UI buttons that should "stop if running, start otherwise".
-    // Returns true if a new session was started, false if the previous one was stopped.
-    fun toggle(
-        service: FcitxInputMethodService,
-        id: String,
-        onReady: () -> Unit,
-        onPartialResult: (String) -> Unit,
-        onError: (String) -> Unit,
-        onLevel: (Int) -> Unit = {},
-        onFinished: () -> Unit = {},
-        onStatus: (String) -> Unit = {},
-    ): Boolean {
-        if (isActive()) {
-            if (floatingFallbackActive) {
-                stopFloatingFallback(service)
-                return false
-            }
-            if (finishing) {
-                logI("toggle ignored: voice input is finishing")
-                return false
-            }
-            finish(service)
-            return false
+    internal fun startOfflineHold(service: FcitxInputMethodService, press: Any) {
+        if (isActive() || !service.isInputViewShown || service.jsAppInputConnection != null) return
+        val info = service.currentInputEditorInfo ?: return
+        if (CapabilityFlags.fromEditorInfo(info).has(CapabilityFlag.Password)) return
+        if (!OfflineVoiceModel.isUnlocked(service)) {
+            voiceErrorCallback?.invoke(service.getString(R.string.offline_voice_unlock_required))
+            return
         }
-        if (id == OfflineVoiceInputBackend.ID) {
-            if (!OfflineVoiceModel.isUnlocked(service)) {
-                onError(service.getString(R.string.offline_voice_unlock_required))
-                return false
-            }
-            if (OfflineVoiceModel.installed(service) == null) {
-                OfflineVoiceModelDialog.show(service)
-                return false
-            }
+        if (OfflineVoiceModel.installed(service) == null) {
+            OfflineVoiceModelDialog.show(service)
+            return
         }
-        start(service, id, onReady, onPartialResult, onError, onLevel, onFinished, onStatus)
-        return true
+        if (VoiceInputPermissionActivity.requestIfNeeded(service)) return
+        start(
+            service = service,
+            id = OfflineVoiceInputBackend.ID,
+            onReady = { voiceReadyCallback?.invoke() },
+            onPartialResult = {},
+            onError = { voiceErrorCallback?.invoke(it) },
+            onLevel = { voiceLevelCallback?.invoke(it) },
+            onFinished = { voiceFinishedCallback?.invoke() },
+            onStatus = { voiceStatusCallback?.invoke(it) },
+        )
+        if (sessionActive) offlineHoldPress = press
     }
 
-    fun listProviders(context: Context = appContext): List<VoiceInputProviderInfo> {
-        val offline = VoiceInputProviderInfo(
-            id = OfflineVoiceInputBackend.ID,
-            label = context.getString(R.string.offline_voice_name),
-            packageName = context.packageName,
-            serviceName = "",
-            action = "",
-        )
+    internal fun cancelOfflineHold(service: FcitxInputMethodService) {
+        if (offlineHoldPress != null) stop(service)
+    }
+
+    internal fun endOfflineHold(service: FcitxInputMethodService, press: Any, cancelled: Boolean) {
+        if (offlineHoldPress !== press) return
+        offlineHoldPress = null
+        if (cancelled || activeEditorSession?.isCurrent() != true) {
+            stop(service)
+        } else {
+            voiceStatusCallback?.invoke(service.getString(R.string.voice_status_recognizing))
+            finish(service)
+        }
+    }
+
+    private fun listProviders(context: Context = appContext): List<VoiceInputProviderInfo> {
         val services = actions.flatMap { action ->
             val intent = Intent(action)
             val results = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -381,7 +376,7 @@ object VoiceInputProviderManager {
                 action = action,
             )
         }
-        return (listOf(offline) + queried.distinctBy { it.id }.sortedBy { it.label.toString() })
+        return queried.distinctBy { it.id }.sortedBy { it.label.toString() }
             .also {
                 logI(
                     "Detected voice input providers: " +
@@ -396,120 +391,6 @@ object VoiceInputProviderManager {
             }
     }
 
-    fun isProviderId(id: String): Boolean = id == OfflineVoiceInputBackend.ID || id.startsWith(ID_PREFIX)
-
-    fun hasProvider(id: String, context: Context = appContext): Boolean =
-        listProviders(context).any { it.id == id }
-
-    /**
-     * Best-effort prewarm for external voice input plugins when the virtual keyboard is shown.
-     *
-     * Binding with BIND_AUTO_CREATE recreates the plugin service if Android killed its process in
-     * the background. We immediately call isAvailable() so heavy providers can lazily load their
-     * model before the user taps the mic button, then unbind after a short delay.
-     */
-    fun ensureProviderAvailable(service: FcitxInputMethodService, id: String) {
-        if (!id.startsWith(ID_PREFIX)) return
-        if (isActive()) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - keepAliveLastAttemptElapsed < KEEPALIVE_MIN_INTERVAL_MS) return
-        keepAliveLastAttemptElapsed = now
-
-        val providerComponent = ComponentName.unflattenFromString(id.removePrefix(ID_PREFIX))
-        if (providerComponent == null) {
-            logW("keepalive invalid provider id=$id")
-            return
-        }
-        val action = listProviders(service).firstOrNull { it.id == id }?.action
-        if (action == null) {
-            logI("keepalive skipped: provider unavailable id=$id")
-            return
-        }
-
-        keepAliveConnection?.let {
-            runCatching { service.unbindService(it) }
-                .onFailure { Timber.w(it, "keepalive unbind previous") }
-        }
-        keepAliveConnection = null
-
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                logI("keepalive provider connected: $name")
-                val provider = IVoiceInputProvider.Stub.asInterface(binder)
-                val connection = this
-                service.lifecycleScope.launch(Dispatchers.IO) {
-                    val available = runCatching { provider.isAvailable() }
-                        .onFailure { Timber.w(it, "keepalive isAvailable failed") }
-                        .getOrDefault(false)
-                    logI("keepalive provider available=$available name=$name")
-                    delay(KEEPALIVE_BIND_TIMEOUT_MS)
-                    withContext(Dispatchers.Main.immediate) {
-                        releaseKeepAlive(service, connection)
-                    }
-                }
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                logI("keepalive provider disconnected: $name")
-                if (keepAliveConnection === this) {
-                    keepAliveConnection = null
-                }
-            }
-
-            override fun onBindingDied(name: ComponentName) {
-                logW("keepalive binding died: $name")
-                releaseKeepAlive(service, this)
-            }
-
-            override fun onNullBinding(name: ComponentName) {
-                logW("keepalive null binding: $name")
-                releaseKeepAlive(service, this)
-            }
-        }
-
-        keepAliveConnection = connection
-        logI("keepalive binding provider component=$providerComponent action=$action")
-        val bound = try {
-            service.bindService(
-                Intent(action).apply {
-                    component = providerComponent
-                    // Allow waking the provider even if the user swiped it away or
-                    // force-stopped it (package in stopped state). Without this flag
-                    // Android rejects the bind and the provider can't be prewarmed.
-                    addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-                },
-                connection,
-                Context.BIND_AUTO_CREATE,
-            )
-        } catch (e: SecurityException) {
-            Timber.w(e, "keepalive bind denied"); false
-        } catch (e: RuntimeException) {
-            Timber.w(e, "keepalive bind failed"); false
-        }
-        if (!bound) {
-            logW("keepalive bindService returned false")
-            // Even when bindService returns false the ServiceConnection is
-            // registered; it must be unbound or it leaks (ServiceConnectionLeaked).
-            // This is the common case on OEMs that force-stopped the plugin
-            // process: the bind is rejected but the connection still lingers.
-            runCatching { service.unbindService(connection) }
-                .onFailure { Timber.w(it, "keepalive unbind after failed bind") }
-            keepAliveConnection = null
-            return
-        }
-        service.lifecycleScope.launch {
-            delay(KEEPALIVE_BIND_TIMEOUT_MS)
-            if (keepAliveConnection === connection) {
-                logW("keepalive bind timed out without onServiceConnected")
-                releaseKeepAlive(service, connection)
-            }
-        }
-    }
-
-    // MVP integration point. Caller wires this to whatever UI starts voice
-    // input (long-press of a key, dedicated mic button, etc.). For the MVP
-    // segment text is committed via service.commitText; later this can be
-    // replaced with a candidate-bar push.
     private fun start(
         service: FcitxInputMethodService,
         id: String,
@@ -556,7 +437,7 @@ object VoiceInputProviderManager {
             delegate = object : VoiceInputEvents {
                 override fun onReady() {
                     logI("provider ready")
-                    // Releasing the microphone while a model is loading must not start
+                    // Releasing Space while a model is loading must not start
                     // recording again when its delayed onReady finally arrives.
                     if (finishing) {
                         if (activeProvider === OfflineVoiceInputBackend) {
@@ -610,7 +491,7 @@ object VoiceInputProviderManager {
                 override fun onSessionEnded() {
                     logI("provider session ended")
                     tlogI("Voice provider session ended")
-                    // endStream is the normal user-finish path (mic toggle / hold-space release).
+                    // endStream is the normal user-finish path after Space is released.
                     // Some providers end the session without sending their final hypothesis; in
                     // that case, commit the latest partial so the text does not vanish on release.
                     // A spontaneous end/cancel still clears it, as does an explicit empty final.
@@ -971,13 +852,6 @@ object VoiceInputProviderManager {
         provider.configure(params)
     }
 
-    private fun releaseKeepAlive(context: Context, connection: ServiceConnection) {
-        if (keepAliveConnection !== connection) return
-        runCatching { context.unbindService(connection) }
-            .onFailure { Timber.w(it, "keepalive unbind") }
-        keepAliveConnection = null
-    }
-
     private inline fun callProviderSafely(
         onError: (String) -> Unit,
         block: () -> Unit,
@@ -1303,7 +1177,7 @@ object VoiceInputProviderManager {
     }
 
     /** Finish the active recording and wait for its final result; never starts a new session. */
-    fun finish(context: Context = appContext) {
+    internal fun finish(context: Context) {
         if (!isActive()) return
         if (floatingFallbackActive) {
             stopFloatingFallback(context)
@@ -1368,15 +1242,12 @@ object VoiceInputProviderManager {
      * Force the session closed if the provider never answers endStream.
      *
      * Without this, a provider that dies (or hangs) after endStream leaves `finishing = true`
-     * permanently and [toggle] refuses every subsequent press — the microphone button stays
-     * dead for the rest of the process. The generation check keeps a late fire from killing a
-     * session the user started in the meantime.
+     * permanently and prevents subsequent recordings. The generation check protects a newer
+     * session from the previous session's watchdog.
      */
     private fun armFinishWatchdog(context: Context, generation: Int, callback: VoiceInputEvents?) {
         val service = context as? FcitxInputMethodService
         if (service == null) {
-            // finish() defaults to appContext, so a caller that does not pass the IME service
-            // gets no watchdog — and with it the original "microphone button dead forever" bug.
             logW("no IME service context: finish watchdog not armed")
             return
         }
@@ -1410,10 +1281,12 @@ object VoiceInputProviderManager {
             stopFloatingFallback(context)
             return
         }
-        // 取消会话不经过 finish()，但既然不再采集，就把队列统计收尾一次。
-        // 统计字段本身不会被清零（reset 只在新会话开始时做），重复记录不会丢信息。
-        logPcmQueueSummary("stop")
+        if (!isActive()) return
+        if (activeEditorSession?.isCurrent() == true) {
+            (context as? FcitxInputMethodService)?.clearVoiceComposingText()
+        }
         stopSession(context, keepConnectionWarm = false)
+        voiceFinishedCallback?.invoke()
     }
 
     private fun stopSession(context: Context = appContext, keepConnectionWarm: Boolean) {
@@ -1450,6 +1323,7 @@ object VoiceInputProviderManager {
         }
         activeCallback = null
         activeEditorSession = null
+        offlineHoldPress = null
         finishing = false
         sessionActive = false
         floatingFallbackActive = false
@@ -1460,11 +1334,6 @@ object VoiceInputProviderManager {
         } else {
             releaseProviderConnection(context, callStopSession = false)
         }
-        keepAliveConnection?.let {
-            runCatching { context.unbindService(it) }
-                .onFailure { Timber.w(it, "keepalive unbind on stop") }
-        }
-        keepAliveConnection = null
         ContextCompat.getMainExecutor(appContext).execute {
             if (sessionGeneration == generation) sessionEndedCallback?.invoke()
         }

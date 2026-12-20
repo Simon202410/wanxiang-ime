@@ -319,6 +319,8 @@ class KeyboardWindow : InputWindow.SimpleInputWindow<KeyboardWindow>(KeyboardWin
                 it.target?.let(service::postCandidateTabAction)
             }
             KeyAction.MacroConsumedAction -> consumeOneShotLayerIfNeeded(it)
+            is KeyAction.VoiceInputHoldStart, is KeyAction.VoiceInputHoldEnd ->
+                commonKeyActionListener.listener.onKeyAction(it, source)
             else -> {
                 commonKeyActionListener.listener.onKeyAction(it, source)
                 consumeOneShotLayerIfNeeded(it)

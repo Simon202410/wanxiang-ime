@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="offline_voice_settings_summary">按住空格说话，管理离线语音模型</string>
     <string name="offline_voice_name">万象离线语音</string>
     <string name="offline_voice_source">本地识别</string>
     <string name="offline_voice_download_message">下载中英双语模型，约 %1$s。语音在本机识别。</string>
@@ -14,7 +15,7 @@
     <string name="offline_voice_download">下载模型</string>
     <string name="offline_voice_download_progress">正在下载模型… %1$d%%</string>
     <string name="offline_voice_unpacking">正在校验并安装模型…</string>
-    <string name="offline_voice_download_done">模型已就绪，点麦克风开始说话。</string>
+    <string name="offline_voice_download_done">模型已就绪，按住空格说话。</string>
     <string name="offline_voice_download_failed">语音模型下载失败，请重试。</string>
     <string name="offline_voice_storage">存储空间不足，清理空间后再试。</string>
     <string name="offline_voice_unlock_required">请先解锁设备再使用离线语音。</string>

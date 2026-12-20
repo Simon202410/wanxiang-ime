@@ -2,20 +2,10 @@
 package org.fcitx.fcitx5.android.ui.main.settings.voice
 
 import android.content.ContextWrapper
-import android.widget.CheckedTextView
-import android.graphics.Color
-import android.os.Looper
 import android.os.UserManager
-import androidx.appcompat.app.AlertDialog
 import kotlinx.coroutines.runBlocking
 import org.fcitx.fcitx5.android.FcitxApplication
-import org.fcitx.fcitx5.android.data.prefs.AppPrefs
-import org.fcitx.fcitx5.android.data.prefs.SettingsUiPreferences
-import com.google.android.material.color.MaterialColors
-import org.fcitx.fcitx5.android.input.dialog.VoiceInputPickerDialog
-import org.fcitx.fcitx5.android.input.voice.OfflineVoiceInputBackend
 import org.fcitx.fcitx5.android.input.voice.OfflineVoiceModel
-import org.fcitx.fcitx5.android.input.voice.VoiceInputChoices
 import org.fcitx.fcitx5.android.ui.common.SettingsUiActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.After
@@ -41,7 +31,6 @@ class VoiceInputDialogsTest {
 
     @Before fun setUp() {
         controller = Robolectric.buildActivity(HostActivity::class.java).setup()
-        AppPrefs.getInstance().keyboard.preferredVoiceInput.setValue("")
     }
     @After fun tearDown() {
         controller.pause().stop().destroy()
@@ -67,53 +56,5 @@ class VoiceInputDialogsTest {
         })
         assertFalse(model.exists())
         assertEquals("keep", other.readText())
-    }
-
-    @Test fun pickerChecksCurrentEnginePersistsSelectionAndCancelKeepsIt() {
-        val context = controller.get()
-        val choices = VoiceInputChoices.list(context)
-        val targetIndex = choices.indexOfFirst { it.id == OfflineVoiceInputBackend.ID }
-        assertTrue(targetIndex >= 0)
-        assertTrue(choices.none { it.id.startsWith("js:") })
-        var selected: String? = null
-        val dialog = VoiceInputPickerDialog.build(context) { selected = it }.apply { show() }
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(0, dialog.listView.firstVisiblePosition)
-        assertEquals(choices.indexOfFirst { it.id.isEmpty() }, dialog.listView.checkedItemPosition)
-        dialog.listView.performItemClick(null, targetIndex, targetIndex.toLong())
-        assertEquals(OfflineVoiceInputBackend.ID, selected)
-        assertEquals(OfflineVoiceInputBackend.ID, AppPrefs.getInstance().keyboard.preferredVoiceInput.getValue())
-
-        val next = VoiceInputPickerDialog.build(context) { fail("Cancel must not select an engine") }.apply { show() }
-        assertEquals(targetIndex, next.listView.checkedItemPosition)
-        next.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(OfflineVoiceInputBackend.ID, AppPrefs.getInstance().keyboard.preferredVoiceInput.getValue())
-    }
-
-    @Test fun pickerCheckmarkFollowsSharedChoiceColorsInLightAndDarkMode() {
-        val context = controller.get()
-        val original = SettingsUiPreferences.read(context)
-        try {
-            for (mode in listOf(SettingsUiPreferences.MODE_LIGHT, SettingsUiPreferences.MODE_DARK)) {
-                SettingsUiPreferences.save(context, original.copy(mode = mode,
-                    palette = SettingsUiPreferences.PALETTE_BERRY, followKeyboardTheme = false))
-                val dialog = VoiceInputPickerDialog.build(context) {}.apply { show() }
-                try {
-                    val row = dialog.listView.adapter.getView(0, null, dialog.listView) as CheckedTextView
-                    val tint = requireNotNull(row.checkMarkTintList)
-                    val unchecked = tint.getColorForState(intArrayOf(android.R.attr.state_enabled), Color.MAGENTA)
-                    val checked = tint.getColorForState(intArrayOf(android.R.attr.state_enabled,
-                        android.R.attr.state_checked), Color.MAGENTA)
-                    assertEquals(mode, Color.TRANSPARENT, unchecked)
-                    assertEquals(mode, MaterialColors.getColor(row, com.google.android.material.R.attr.colorOnSecondaryContainer), checked)
-                    assertNotEquals(mode, Color.MAGENTA, unchecked)
-                    assertNotEquals(mode, unchecked, checked)
-                    // Recycled rows must keep the stateful tint, rather than one flat checked color.
-                    val recycled = dialog.listView.adapter.getView(1, row, dialog.listView) as CheckedTextView
-                    assertTrue(recycled.checkMarkTintList!!.isStateful)
-                } finally { dialog.dismiss() }
-            }
-        } finally { SettingsUiPreferences.save(context, original) }
     }
 }
