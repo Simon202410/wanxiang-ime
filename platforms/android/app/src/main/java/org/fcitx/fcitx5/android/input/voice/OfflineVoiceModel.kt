@@ -4,7 +4,10 @@ package org.fcitx.fcitx5.android.input.voice
 import android.content.Context
 import android.os.UserManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,7 +48,11 @@ internal object OfflineVoiceModel {
         JOINER to 2_581_422L,
         TOKENS to 58_806L,
     )
-    private val installLock = Mutex()
+    private val modelLock = Mutex()
+    private val modelChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val changes = modelChanges.asSharedFlow()
+    val downloadBytes get() = asset.sizeBytes
+    val installedBytes = fileSizes.values.sum()
     private val client by lazy { OkHttpClient.Builder().followSslRedirects(false).build() }
 
     fun isUnlocked(context: Context): Boolean =
@@ -53,17 +60,34 @@ internal object OfflineVoiceModel {
 
     private fun root(context: Context) = File(context.noBackupFilesDir, "offline-voice")
 
+    private fun modelDirectory(context: Context) = File(root(context), VERSION)
+
     private fun isComplete(dir: File) = fileSizes.all { (name, size) ->
         File(dir, name).let { it.isFile && it.length() == size }
     }
 
     fun installed(context: Context): File? {
         if (!isUnlocked(context)) return null
-        return File(root(context), VERSION).takeIf(::isComplete)
+        return modelDirectory(context).takeIf(::isComplete)
+    }
+
+    /** Called on the recognizer worker so unloading and removing files are serialized with model loading. */
+    suspend fun remove(context: Context, releaseIfIdle: () -> Boolean): Boolean = modelLock.withLock {
+        check(isUnlocked(context))
+        if (!releaseIfIdle()) return@withLock false
+        val directory = modelDirectory(context)
+        try {
+            if (directory.exists() && !directory.deleteRecursively()) {
+                throw IOException("Cannot remove offline voice model")
+            }
+        } finally {
+            modelChanges.tryEmit(Unit)
+        }
+        true
     }
 
     suspend fun install(context: Context, progress: (Int) -> Unit): Unit = withContext(Dispatchers.IO) {
-        installLock.withLock {
+        modelLock.withLock {
             check(isUnlocked(context))
             if (installed(context) != null) return@withLock
             val root = root(context)
@@ -86,15 +110,16 @@ internal object OfflineVoiceModel {
                 stage.deleteRecursively()
                 check(stage.mkdir())
                 try {
-                    downloaded.requireSpace(fileSizes.values.sum())
+                    downloaded.requireSpace(installedBytes)
                     unpack(downloaded.part, stage) { ensureActive() }
                     ensureActive()
-                    val destination = File(root, VERSION)
+                    val destination = modelDirectory(context)
                     if (!isComplete(destination)) {
                         if (destination.exists() && !destination.deleteRecursively()) {
                             throw IOException("Cannot replace incomplete offline voice model")
                         }
                         Files.move(stage.toPath(), destination.toPath(), ATOMIC_MOVE)
+                        modelChanges.tryEmit(Unit)
                     }
                     downloaded.removePrivateContent()
                 } finally {

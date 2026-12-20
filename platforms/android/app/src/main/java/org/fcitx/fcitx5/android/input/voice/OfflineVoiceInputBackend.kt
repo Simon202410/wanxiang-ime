@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.input.voice
 
+import android.content.Context
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
@@ -121,6 +122,19 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
         }
     }
 
+    suspend fun removeModel(context: Context): Boolean = withContext(worker) {
+        OfflineVoiceModel.remove(context) {
+            if (current.get() != null) {
+                false
+            } else {
+                idleRelease?.cancel()
+                idleRelease = null
+                releaseRecognizer()
+                true
+            }
+        }
+    }
+
     private fun decodeReady(engine: OnlineRecognizer, stream: OnlineStream, session: Session): Boolean {
         var decoded = false
         while (current.get() === session && engine.isReady(stream)) {
@@ -161,10 +175,15 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
         idleRelease = scope.launch {
             delay(IDLE_RELEASE_MS)
             if (current.get() == null) {
-                recognizer?.release()
-                recognizer = null
+                releaseRecognizer()
             }
         }
+    }
+
+    private fun releaseRecognizer() {
+        val engine = recognizer
+        recognizer = null
+        engine?.release()
     }
 
     private fun createRecognizer(dir: File) = OnlineRecognizer(

@@ -861,12 +861,17 @@ object SettingsSearchIndex {
             route = keyboard(VOICE)
         ),
         SettingsSearchEntry(
+            R.string.offline_voice_model_title, P_INPUT,
+            listOf("offline voice", "speech model", "x-asr", "asr", "本地语音", "语音模型", "下载语音"),
+            route = keyboard(VOICE),
+            preferenceKey = KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY
+        ),
+        SettingsSearchEntry(
             R.string.js_voice_plugins_title, P_CONVENIENCE,
             listOf(
-                "js voice", "voice plugin", "api key", "import", "custom plugin",
+                "api key", "import", "custom plugin",
                 "JS 插件设置", "AI 助手", "LLM", "大模型", "端点", "润色", "翻译",
-                "语音插件", "语音密钥", "导入插件", "自定义插件", "语音",
-                "yuyin chajian", "daoru chajian", "qwen", "doubao", "通义", "千问", "豆包", "asr"
+                "导入插件", "自定义插件", "daoru chajian", "qwen", "doubao", "通义", "千问", "豆包"
             ),
             activityClass = JsVoicePluginsActivity::class.java
         ),
