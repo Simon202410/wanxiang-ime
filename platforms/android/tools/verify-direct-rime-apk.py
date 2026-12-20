@@ -143,7 +143,11 @@ def verify(path):
             # The upstream static AAR still uses a separate ORT library for 32-bit x86.
             return allowed | ({"libonnxruntime.so"} if abi == "x86" else set())
 
-        for abi in {n.split('/')[1] for n in libs}:
+        alignments = {
+            abi: 16384 if abi in {"arm64-v8a", "x86_64"} else 4096
+            for abi in sorted({n.split("/")[1] for n in libs})
+        }
+        for abi in alignments:
             packaged = {n.split('/')[2] for n in libs if n.split('/')[1] == abi}
             assert packaged == abi_libraries(abi), f"Unexpected {abi} libraries: {packaged}"
         native_dependencies = {}
