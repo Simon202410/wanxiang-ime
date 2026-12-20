@@ -670,6 +670,10 @@ void testCandidateSequence() {
     f = {}; auto a = api();
 #ifdef RIME_CANDIDATE_EDIT_ACTIONS
     a.edit_candidate = [](RimeSessionId, size_t index, Bool page, const char* action) -> Bool {
+        if (std::string(action).find("can_") == 0) {
+            f.editIndex = index; f.editPage = page;
+            return index != 4 && std::string(action) != "can_manual_up";
+        }
         ++f.editCalls;
         f.editIndex = index; f.editPage = page; f.editAction = action;
         return f.editAction != "bogus";
@@ -678,7 +682,15 @@ void testCandidateSequence() {
     Engine engine(&a); engine.start("shared", "user");
     auto value = engine.begin(1, "editor");
 #ifdef RIME_CANDIDATE_EDIT_ACTIONS
-    CHECK(engine.candidateEditAvailable());
+    CHECK(engine.candidateEditMask(1, value.revision, 2, false) == 25);
+    CHECK(f.editIndex == 2 && f.editPage);
+    CHECK(engine.candidateEditMask(1, value.revision, 7, true) == 25);
+    CHECK(f.editIndex == 7 && !f.editPage);
+    CHECK(engine.candidateEditMask(1, value.revision, 4, true) == 0);
+    CHECK(engine.candidateEditMask(1, value.revision - 1, 2, false) == 0);
+    CHECK(engine.candidateEditMask(2, value.revision, 2, false) == 0);
+    CHECK(engine.candidateEditMask(1, value.revision, -1, false) == 0);
+    CHECK(f.editCalls == 0);
     value = engine.action(1, value.revision, 14, 2, "manual_up");
     CHECK(value.handled && f.editCalls == 1 && f.editIndex == 2 && f.editPage && f.editAction == "manual_up");
     value = engine.action(1, value.revision, 15, 7, "manual_down");
@@ -691,7 +703,7 @@ void testCandidateSequence() {
     CHECK(f.keys == 0);
     a.edit_candidate = nullptr;
 #endif
-    CHECK(!engine.candidateEditAvailable());
+    CHECK(engine.candidateEditMask(1, value.revision, 2, true) == 1);
     value = engine.action(1, value.revision, 15, 2, "auto_delete");
     CHECK(value.handled && f.deletedGlobal == 2);
     value = engine.action(1, value.revision, 15, 2, "manual_up");

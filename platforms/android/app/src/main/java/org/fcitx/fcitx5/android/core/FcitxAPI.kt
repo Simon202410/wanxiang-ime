@@ -152,7 +152,9 @@ interface FcitxAPI {
 
     suspend fun getCandidates(offset: Int, limit: Int): Array<CandidateWord>
 
-    suspend fun getCandidateActions(idx: Int): Array<CandidateAction>
+    suspend fun getCandidateActions(
+        idx: Int, global: Boolean, expected: CandidateActionContext
+    ): Array<CandidateAction>
     suspend fun triggerCandidateAction(idx: Int, actionIdx: Int)
 
     suspend fun triggerCandidateActionIfCurrent(

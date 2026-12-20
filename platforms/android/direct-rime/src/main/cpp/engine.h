@@ -76,7 +76,7 @@ public:
                                           void* userdata = nullptr);
     void releasePrewarm();
     // Whether the loaded API exposes native candidate editing.
-    bool candidateEditAvailable();
+    int candidateEditMask(int64_t generation, int64_t revision, int index, bool global);
     bool schemaSwitchSelectionAvailable();
     std::string schemaSelection();
     // Schema activated for a new session; falls back to the first enabled schema when no

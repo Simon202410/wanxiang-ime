@@ -754,11 +754,17 @@ class DirectRimeBackend(context: Context) : InputEngine {
             }
         }.toTypedArray()
     }
-    override suspend fun getCandidateActions(idx: Int): Array<CandidateAction> {
+    override suspend fun getCandidateActions(
+        idx: Int, global: Boolean, expected: CandidateActionContext
+    ): Array<CandidateAction> {
         if (idx < 0) return emptyArray()
-        return DirectRimeCandidateSequence.actions(onOwner {
-            started && !maintenance && snapshot?.ready == true && Native.candidateEditAvailable()
-        }).toTypedArray()
+        val mask = onOwner {
+            val current = snapshot ?: return@onOwner 0
+            if (!started || maintenance || !current.ready ||
+                !interactionTargets.actionStillCurrent(current, expected, null)) return@onOwner 0
+            Native.candidateEditMask(current.generation, current.revision, idx, global)
+        }
+        return DirectRimeCandidateSequence.actions(mask).toTypedArray()
     }
     override suspend fun triggerCandidateAction(idx: Int, actionIdx: Int) { candidateAction(idx, actionIdx, false, null) }
     override suspend fun triggerGlobalCandidateAction(idx: Int, actionIdx: Int) { candidateAction(idx, actionIdx, true, null) }

@@ -300,7 +300,9 @@ abstract class BaseInputView(
         candidateActionAnchor = view
         candidateActionJob = service.lifecycleScope.launch {
             val actions = try {
-                candidateMenuRequests.loadIfCurrent(request) { fcitx.runOnReady { getCandidateActions(idx) } }
+                candidateMenuRequests.loadIfCurrent(request) {
+                    fcitx.runOnReady { getCandidateActions(idx, global, context) }
+                }
             } catch (_: FcitxDisconnectedException) { null }
             if (actions.isNullOrEmpty()) {
                 if (request.isCurrent()) {

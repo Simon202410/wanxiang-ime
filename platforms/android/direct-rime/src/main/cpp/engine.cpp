@@ -836,13 +836,25 @@ bool Engine::schemaSwitchSelectionAvailable() {
     return false;
 #endif
 }
-bool Engine::candidateEditAvailable() {
+int Engine::candidateEditMask(int64_t generation, int64_t revision, int index, bool global) {
     owner();
+    if (index < 0 || gate(generation) != Ready || revision != revision_) return 0;
 #ifdef RIME_CANDIDATE_EDIT_ACTIONS
-    return gate(generation_) == Ready && RIME_API_AVAILABLE(api_, edit_candidate);
-#else
-    return false;
+    if (RIME_API_AVAILABLE(api_, edit_candidate)) {
+        // Each bit is an existing DirectRimeCandidateSequence operation ID.
+        const auto allowed = [&](const char* action) {
+            return api_->edit_candidate(session_, static_cast<size_t>(index), !global, action);
+        };
+        if (!allowed("can_auto_delete")) return 0;
+        int mask = 1;
+        if (allowed("can_manual_up")) mask |= 1 << 2;
+        if (allowed("can_manual_down")) mask |= 1 << 3;
+        if (allowed("can_manual_delete")) mask |= 1 << 4;
+        return mask;
+    }
 #endif
+    return global ? (RIME_API_AVAILABLE(api_, delete_candidate) ? 1 : 0)
+                  : (RIME_API_AVAILABLE(api_, delete_candidate_on_current_page) ? 1 : 0);
 }
 
 std::vector<std::string> Engine::options() {

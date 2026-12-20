@@ -365,8 +365,10 @@ extern "C" JNIEXPORT jobjectArray JNICALL JNI_METHOD(prewarmAssets)(
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(releasePrewarm)(JNIEnv* env, jobject) {
     try { instance().releasePrewarm(); } catch (const std::exception& e) { error(env, e); }
 }
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(candidateEditAvailable)(JNIEnv* env, jobject) {
-    try { return instance().candidateEditAvailable(); } catch (const std::exception& e) { error(env, e); return false; }
+extern "C" JNIEXPORT jint JNICALL JNI_METHOD(candidateEditMask)(
+        JNIEnv* env, jobject, jlong generation, jlong revision, jint index, jboolean global) {
+    try { return instance().candidateEditMask(generation, revision, index, global); }
+    catch (const std::exception& e) { error(env, e); return 0; }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(schemaSwitchSelectionAvailable)(JNIEnv* env, jobject) {
     try { return instance().schemaSwitchSelectionAvailable(); } catch (const std::exception& e) { error(env, e); return false; }

@@ -145,8 +145,8 @@ internal object Native {
     /** Actual read-only resource paths from the core, before any input session. */
     external fun prewarmAssets(codeChoices: Boolean, cancelled: AtomicBoolean): Array<String>
     external fun releasePrewarm()
-    /** Whether the loaded API provides native candidate editing. */
-    external fun candidateEditAvailable(): Boolean
+    /** Read-only actions for this candidate in the current snapshot. */
+    external fun candidateEditMask(generation: Long, revision: Long, index: Int, global: Boolean): Int
     /** Available even without an input session. */
     external fun schemaSwitchSelectionAvailable(): Boolean
     external fun schemaSelection(): String
