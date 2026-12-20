@@ -1,5 +1,6 @@
 #pragma once
 
+#include "WebDavSync.h"
 #include <WanxiangMaintenance.h>
 #include <cstddef>
 #include <filesystem>
@@ -55,7 +56,12 @@ class Configurator {
   int RenameSyncId(const std::wstring& expected_id, const std::wstring& new_id,
                    SyncIdChange* outcome = nullptr);
   int SyncUserData(SyncOutcome* outcome = nullptr);
+  int SyncWebDav(const weasel::webdav::Settings& settings,
+                 weasel::webdav::Outcome& outcome);
 
  private:
+  int SyncUserDataImpl(
+      SyncOutcome* outcome, bool show_notice,
+      const std::function<bool(const std::filesystem::path&)>& prepare = {});
   size_t workspace_revision_ = 0;
 };

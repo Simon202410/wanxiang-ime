@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "WebDavClient.h"
+#include "WebDavSync.h"
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <system_error>
+
+namespace fs = std::filesystem;
+using namespace weasel::webdav;
+constexpr char kHeader[] = "#@/db_type\tuserdb\n#@/record_count\t0\n#\n";
+
+int wmain(int argc, wchar_t** argv) {
+  assert(argc == 3);
+  const fs::path workspace = argv[2];
+  const auto root = workspace / L"sync";
+  const auto windows = root / L"Windows+1" / L"wanxiang.userdb.tsv";
+  const auto android = root / L"Android" / L"wanxiang.userdb.tsv";
+  const auto state = workspace / L"state";
+  fs::create_directories(windows.parent_path());
+  {
+    std::ofstream output(windows, std::ios::binary);
+    output << kHeader << "# windows\n";
+    assert(output.good());
+  }
+
+  Settings settings;
+  settings.server = argv[1];
+  settings.username = L"tester";
+  settings.password = L"fixture";
+  std::wstring connection_error;
+  if (!TestConnection(settings, connection_error)) {
+    std::cerr << "Testing the WebDAV connection failed: "
+              << detail::Utf8(connection_error) << '\n';
+    return 1;
+  }
+  int imports = 0;
+  const auto apply = [&](const std::function<void()>& publish) {
+    ++imports;
+    assert(!fs::exists(android));
+    publish();
+    assert(fs::is_regular_file(android));
+    return true;
+  };
+  auto sync = [&](size_t sent, size_t received) {
+    Outcome result;
+    if (!SyncSnapshots(settings, root, state, L"Windows+1", apply, result)) {
+      std::cerr << "Synchronizing WebDAV snapshots failed: "
+                << detail::Utf8(result.error) << '\n';
+      for (const auto& failure : result.failures)
+        std::cerr << detail::Utf8(failure) << '\n';
+      return false;
+    }
+    if (result.uploaded != sent || result.downloaded != received ||
+        result.conflicts != 0) {
+      std::cerr << "Unexpected WebDAV transfer counts: uploaded "
+                << result.uploaded << " (expected " << sent << "), downloaded "
+                << result.downloaded << " (expected " << received
+                << "), conflicts " << result.conflicts << '\n';
+      return false;
+    }
+    return true;
+  };
+  if (!sync(1, 1))
+    return 2;
+  {
+    std::ifstream input(android, std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>{input},
+                            std::istreambuf_iterator<char>{});
+    if (bytes != std::string(kHeader) + "# android\n")
+      return 3;
+  }
+  // Rime can change the write time without changing the user dictionary.
+  fs::last_write_time(windows, fs::file_time_type::clock::now());
+  if (!sync(0, 0))
+    return 4;
+  {
+    std::ofstream output(windows, std::ios::binary | std::ios::app);
+    output << "# changed\n";
+    assert(output.good());
+  }
+  if (!sync(1, 0) || imports != 1)
+    return 5;
+  return 0;
+}

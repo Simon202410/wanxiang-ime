@@ -4411,6 +4411,139 @@ class SettingsCenter {
     in_card_ = false;
     cards_.push_back({kMargin, top, kMargin + width, y});
     y += 16;
+    BuildWebDav(width, y);
+  }
+
+  void BuildWebDav(int width, int& y) {
+    const int top = y, left = kMargin + 16, inner = width - 32;
+    in_card_ = true;
+    y += 16;
+    IconLabel(Glyph::Globe, L"WebDAV 同步", left, y, inner - 112, 26);
+    IconButton(webdav_open_ ? Glyph::ChevronUp : Glyph::ChevronDown,
+               webdav_open_ ? L"收起设置" : L"展开设置",
+               left + inner - 106, y - 3, 106, 32, [this] {
+                 webdav_open_ = !webdav_open_;
+                 if (webdav_open_ && !webdav_draft_) {
+                   std::wstring error;
+                   auto saved = weasel::webdav::LoadSettings(error);
+                   webdav_draft_ = saved ? std::move(*saved) : weasel::webdav::Settings{};
+                   if (!error.empty()) SetStatus(error, StatusKind::Error);
+                 }
+                 BuildPage();
+               });
+    y += 43;
+    if (webdav_open_ && webdav_draft_) {
+      using Settings = weasel::webdav::Settings;
+      struct Field {
+        const wchar_t* label;
+        std::wstring Settings::* member;
+        unsigned limit;
+      };
+      static constexpr Field fields[] = {
+          {L"服务器地址", &Settings::server, 1024},
+          {L"远端目录", &Settings::collection, 512},
+          {L"用户名", &Settings::username, 256},
+          {L"密码或授权码", &Settings::password, 512},
+      };
+      for (const auto& field : fields) {
+        const int label_width = 104;
+        Label(field.label, left, y + 5, label_width - 8, 26);
+        const DWORD style = WS_TABSTOP | ES_AUTOHSCROLL |
+            (field.member == &Settings::password ? ES_PASSWORD : 0);
+        const auto input = Control(page_hwnd_, L"EDIT", (*webdav_draft_).*field.member,
+                                   style, WS_EX_CLIENTEDGE);
+        if (input) {
+          SendMessageW(input, EM_SETLIMITTEXT, field.limit, 0);
+          if (field.member == &Settings::server)
+            SendMessageW(input, EM_SETCUEBANNER, TRUE,
+                         reinterpret_cast<LPARAM>(L"https://nas.example.com:5006/"));
+          actions_[input] = [this, member = field.member](WORD code, HWND ctl) {
+            if (code == EN_CHANGE) (*webdav_draft_).*member = ControlText(ctl);
+          };
+          Add(input, left + label_width, y, inner - label_width, 34);
+        }
+        y += 42;
+      }
+      Label(L"与安卓使用同一远端目录，每台设备使用不同的同步 ID。",
+            left, y, inner, 35, false, true);
+      y += 42;
+      constexpr int gap = 8;
+      const int button = (inner - 2 * gap) / 3;
+      IconButton(Glyph::Check, L"保存设置", left, y, button, 34,
+                 [this] { SaveWebDavConfig(true); });
+      IconButton(Glyph::Link, L"测试连接", left + button + gap, y, button, 34,
+                 [this] { TestWebDav(); });
+      IconButton(Glyph::Refresh, L"保存并同步", left + 2 * (button + gap),
+                 y, button, 34, [this] { StartWebDav(); }, ButtonKind::Primary);
+      y += 48;
+    }
+    in_card_ = false;
+    cards_.push_back({kMargin, top, kMargin + width, y});
+    y += 16;
+  }
+
+  bool SaveWebDavConfig(bool report) {
+    if (!webdav_draft_ || busy_) return false;
+    std::wstring error;
+    if (!weasel::webdav::SaveSettings(*webdav_draft_, error)) {
+      SetStatus(error, StatusKind::Error);
+      UpdateChrome();
+      return false;
+    }
+    if (report) {
+      const bool cleared = webdav_draft_->server.find_first_not_of(L" \t\r\n") ==
+                           std::wstring::npos;
+      SetStatus(cleared ? L"已清除 WebDAV 设置" : L"WebDAV 设置已保存",
+                StatusKind::Success);
+      UpdateChrome();
+    }
+    return true;
+  }
+
+  void TestWebDav() {
+    if (busy_ || !webdav_draft_) return;
+    auto error = std::make_shared<std::wstring>();
+    RunJob(L"正在测试 WebDAV 连接…", [settings = *webdav_draft_, error] {
+      return weasel::webdav::TestConnection(settings, *error) ? 0 : 1;
+    }, [this, error](bool ok) {
+      SetStatus(ok ? L"WebDAV 服务器目录可访问"
+                   : error->empty() ? L"WebDAV 连接测试失败" : *error,
+                ok ? StatusKind::Success : StatusKind::Error);
+      UpdateChrome();
+    });
+  }
+
+  void StartWebDav() {
+    if (busy_ || !webdav_draft_ || weasel::MaintenanceOperationActive()) return;
+    if (webdav_draft_->server.find_first_not_of(L" \t\r\n") == std::wstring::npos) {
+      SetStatus(L"请先填写 WebDAV 服务器地址", StatusKind::Error);
+      UpdateChrome();
+      return;
+    }
+    if (!SaveWebDavConfig(false)) return;
+    auto result = std::make_shared<weasel::webdav::Outcome>();
+    RunJob(L"正在通过 WebDAV 同步用户词库…",
+           [this, settings = *webdav_draft_, result] {
+             return configurator_.SyncWebDav(settings, *result);
+           }, [this, result](bool ok) {
+             auto summary = L"上传 " + std::to_wstring(result->uploaded) +
+                            L" 个，下载 " + std::to_wstring(result->downloaded) + L" 个";
+             if (result->conflicts)
+               summary += L"，同名冲突 " + std::to_wstring(result->conflicts) + L" 个";
+             if (ok) {
+               SetStatus(L"WebDAV 同步完成，" + summary, StatusKind::Success);
+               UpdateChrome();
+               return;
+             }
+             SetStatus(L"WebDAV 同步有未完成项，" + summary, StatusKind::Error);
+             UpdateChrome();
+             auto details = result->error.empty() ? summary : result->error + L"\n" + summary;
+             for (size_t i = 0; i < result->failures.size() && i < 4; ++i)
+               details += L"\n" + result->failures[i];
+             if (result->failures.size() > 4)
+               details += L"\n另有 " + std::to_wstring(result->failures.size() - 4) + L" 项失败";
+             MessageBoxW(hwnd_, details.c_str(), L"WebDAV 同步", MB_OK | MB_ICONWARNING);
+           });
   }
 
   void ChangeSyncId(HWND edit, const std::wstring& original) {
@@ -5650,6 +5783,8 @@ class SettingsCenter {
   std::vector<std::wstring> dictionaries_;
   std::wstring dictionary_;
   bool dictionary_scan_failed_ = false;
+  bool webdav_open_ = false;
+  std::optional<weasel::webdav::Settings> webdav_draft_;
   HWND dictionary_combo_ = nullptr;
   std::vector<HWND> dictionary_buttons_;
   std::thread worker_;

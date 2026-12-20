@@ -170,6 +170,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\TestWanxiangDeployment.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test WebDAV snapshot planning
+        run: |
+          cl.exe /nologo /utf-8 /std:c++17 /EHsc /Iinclude test/TestWanxiangWebDav.cpp /Fo"$env:RUNNER_TEMP\TestWanxiangWebDav.obj" /Fe"$env:RUNNER_TEMP\TestWanxiangWebDav.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\TestWanxiangWebDav.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test shared popup menu icons
         run: |
           cl.exe /nologo /std:c++17 /EHsc /Iinclude test/TestWanxiangMenu.cpp /Fo"$env:RUNNER_TEMP\TestWanxiangMenu.obj" /Fe"$env:RUNNER_TEMP\TestWanxiangMenu.exe"
@@ -194,6 +200,20 @@ jobs:
         run: |
           ./build.bat installer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test Windows WebDAV against a loopback server
+        run: |
+          $source = (Get-Location).Path
+          $testBuild = Join-Path $env:RUNNER_TEMP 'wanxiang-webdav-test'
+          New-Item -ItemType Directory -Force -Path $testBuild | Out-Null
+          Push-Location $testBuild
+          try {
+            cl.exe /nologo /utf-8 /std:c++17 /EHsc /MT "/I$source\include" "/I$source\WeaselDeployer" "/I$source\deps\resource-yaml\include" "$source\test\TestWanxiangWebDavApi.cpp" "$source\WeaselDeployer\WebDavClient.cpp" "$source\WeaselDeployer\WebDavSync.cpp" /Fe:TestWanxiangWebDavApi.exe /link "/LIBPATH:$source\deps\resource-yaml\x64\Release\lib" yaml-cpp.lib
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python "$source\test\TestWanxiangWebDavServer.py" .\TestWanxiangWebDavApi.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
       - name: Test independent theme customizations
         run: |
           cl.exe /nologo /std:c++17 /EHsc /MT /Iinclude /Ideps/resource-yaml/include test/TestWanxiangThemeDocument.cpp /Fo"$env:RUNNER_TEMP\TestWanxiangThemeDocument.obj" /Fe"$env:RUNNER_TEMP\TestWanxiangThemeDocument.exe" /link /LIBPATH:deps/resource-yaml/x64/Release/lib yaml-cpp.lib

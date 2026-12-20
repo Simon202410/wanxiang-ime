@@ -618,22 +618,28 @@ int Configurator::RenameSyncId(const std::wstring& expected_id,
 }
 
 int Configurator::SyncUserData(SyncOutcome* outcome) {
+  return SyncUserDataImpl(outcome, true);
+}
+
+int Configurator::SyncUserDataImpl(
+    SyncOutcome* outcome, bool show_notice,
+    const std::function<bool(const std::filesystem::path&)>& prepare) {
   if (outcome) *outcome = {};
+  const auto kind = show_notice ? weasel::MaintenanceKind::Sync
+                                : weasel::MaintenanceKind::None;
   // A sync cannot repair incompatible/missing compiled resources. Say why
   // before touching any user dictionaries, and allow the startup deploy to run.
   if (WanxiangDeploymentPending()) {
     if (outcome) outcome->error = L"方案尚未部署，请完成部署后同步";
     RecordMaintenanceEvent("Sync refused: workspace deployment is pending.");
-    weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
-                                  weasel::MaintenancePhase::Rejected);
+    weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected);
     return 1;
   }
   const auto partial = weasel::ReadPartialDeployment(WeaselUserDataPath() / L"build");
   if (!partial || partial->degraded()) {
     if (outcome) outcome->error = L"请先修复失败方案并完成部署，再同步用户数据";
     RecordMaintenanceEvent("Sync refused: the full deployed schema list is not safe.");
-    weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
-                                  weasel::MaintenancePhase::Rejected);
+    weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Rejected);
     return 1;
   }
   const int result = WithMaintenance([&] {
@@ -645,12 +651,18 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
       return 1;
     }
     RimeApi* rime = rime_get_api();
+    if (prepare &&
+        (!RIME_API_AVAILABLE(rime, run_task) ||
+         !rime->run_task("installation_update") ||
+         !prepare(UserDataSyncDir(rime)))) {
+      if (outcome) outcome->error = L"同步目录或设备 ID 已更改，请重新运行 WebDAV 同步";
+      return 1;
+    }
     // EVO uses the deploy notification channel for synchronization too.
     // Its start/terminal events are not a deployment of schemes.
-    const DeploymentProgress progress = [](DeploymentStage stage) {
+    const DeploymentProgress progress = [kind](DeploymentStage stage) {
       if (stage == DeploymentStage::Compiling)
-        weasel::PostMaintenanceNotice(weasel::MaintenanceKind::Sync,
-                                      weasel::MaintenancePhase::Working);
+        weasel::PostMaintenanceNotice(kind, weasel::MaintenancePhase::Working);
     };
     MaintenanceNotifications state;
     state.progress = &progress;
@@ -671,9 +683,43 @@ int Configurator::SyncUserData(SyncOutcome* outcome) {
       outcome->directory = UserDataSyncDir(rime);
     }
     return 0;
-  }, false, weasel::MaintenanceKind::Sync);
+  }, false, kind);
   // Only report a completed sync after the service has acknowledged resumption.
-  if (result == 0 && outcome && !outcome->directory.empty())
+  if (show_notice && result == 0 && outcome && !outcome->directory.empty())
     outcome->notice_delivered = weasel::SendSyncCompletion(outcome->directory);
   return result;
+}
+
+int Configurator::SyncWebDav(const weasel::webdav::Settings& settings,
+                             weasel::webdav::Outcome& outcome) {
+  outcome = {};
+  weasel::MaintenanceMutex operation(L"Local\\WanxiangIME.WebDAV.Sync");
+  if (!operation) {
+    outcome.error = L"已有 WebDAV 同步任务在执行";
+    return 1;
+  }
+  SyncOutcome local;
+  if (SyncUserDataImpl(&local, false) != 0 || local.directory.empty()) {
+    outcome.error = local.error.empty()
+        ? L"无法导出本机用户词库快照，请检查同步 ID 和输入服务"
+        : local.error;
+    return 1;
+  }
+  const auto apply = [&](const std::function<void()>& publish) {
+    SyncOutcome imported;
+    const int result = SyncUserDataImpl(&imported, false, [&](const auto& actual) {
+      if (actual != local.directory) return false;
+      publish();
+      return true;
+    });
+    if (result != 0)
+      outcome.error = imported.error.empty()
+          ? L"未能完成 EVO 词库合并，请稍后重新同步"
+          : imported.error;
+    return result == 0;
+  };
+  const bool ok = weasel::webdav::SyncSnapshots(
+      settings, local.directory.parent_path(), WeaselUserDataPath() / L".webdav-state",
+      local.directory.filename().wstring(), apply, outcome);
+  return ok ? 0 : 1;
 }
