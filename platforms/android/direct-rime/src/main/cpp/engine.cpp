@@ -1167,10 +1167,8 @@ bool Engine::selectSchemas(const std::vector<std::string>& ids) {
     if (ok) deployedSchemaEntries_.reset();
     return ok;
 }
-bool Engine::sync() {
-    owner();
+bool Engine::resetForUserData() {
     if (!started_ || api_->is_maintenance_mode()) return false;
-    Trace trace("rime.direct.sync");
     try {
         // Session cleanup alone leaves Lua-owned Memory/LevelDB objects alive
         // until GC. Finalize releases plugin resources and flushes databases
@@ -1184,8 +1182,13 @@ bool Engine::sync() {
         active_ = false;
         throw;
     }
-    if (deployFailed_.load()) return false;
+    return !deployFailed_.load();
+}
 
+bool Engine::sync() {
+    owner();
+    Trace trace("rime.direct.sync");
+    if (!resetForUserData()) return false;
     // Startup maintenance has already joined. Route only the following worker's
     // notifications to the sync result, including failures to launch or complete.
     maintenanceResult_.store(MaintenanceResult::Requested);
@@ -1194,6 +1197,62 @@ bool Engine::sync() {
     const bool launched = api_->sync_user_data();
     api_->join_maintenance_thread();
     return launched && maintenanceResult_.load() == MaintenanceResult::Succeeded;
+}
+
+std::string Engine::syncId() const {
+    owner();
+    return started_ && RIME_API_AVAILABLE(api_, get_user_id) ? safe(api_->get_user_id()) : "";
+}
+
+bool Engine::changeSyncId(const std::string& expected, const std::string& replacement) {
+    owner();
+    if (expected.empty() || replacement.empty() || replacement.find('\0') != std::string::npos ||
+        syncId() != expected)
+        return false;
+    if (expected == replacement) return true;
+    if (!RIME_API_AVAILABLE(api_, user_config_open) ||
+        !RIME_API_AVAILABLE(api_, config_get_cstring) ||
+        !RIME_API_AVAILABLE(api_, config_set_string) ||
+        !RIME_API_AVAILABLE(api_, config_close) ||
+        !RIME_API_AVAILABLE(api_, run_task) || !resetForUserData())
+        return false;
+    const auto writeId = [&](const std::string& oldId, const std::string& newId) {
+        RimeConfig config{};
+        if (!api_->user_config_open("installation", &config)) return false;
+        const bool written = oldId == safe(api_->config_get_cstring(&config, "installation_id")) &&
+            api_->config_set_string(&config, "installation_id", newId.c_str());
+        const bool closed = api_->config_close(&config);
+        return written && closed;
+    };
+    if (!writeId(expected, replacement)) return false;
+    if (api_->run_task("installation_update")) {
+        const auto current = syncId();
+        if (current == replacement) return true;
+        if (current == expected) return false;
+    }
+    if (!writeId(replacement, expected) || !api_->run_task("installation_update") ||
+        syncId() != expected)
+        throw std::runtime_error("Could not roll back the Rime sync ID");
+    return false;
+}
+
+int Engine::userDictionaryOperation(UserDictionaryOperation operation, const std::string& dictionary,
+                                    const std::string& snapshot) {
+    owner();
+    if (!RIME_API_AVAILABLE(api_, run_task) || !resetForUserData() || !api_->run_task("installation_update"))
+        return -1;
+    auto* api = levers(api_);
+    switch (operation) {
+      case UserDictionaryOperation::Backup:
+        return RIME_PROVIDED(api, backup_user_dict) && api->backup_user_dict(dictionary.c_str()) ? 0 : -1;
+      case UserDictionaryOperation::Restore:
+        return RIME_PROVIDED(api, restore_user_dict) && api->restore_user_dict(snapshot.c_str()) ? 0 : -1;
+      case UserDictionaryOperation::Export:
+        return RIME_PROVIDED(api, export_user_dict) ? api->export_user_dict(dictionary.c_str(), snapshot.c_str()) : -1;
+      case UserDictionaryOperation::Import:
+        return RIME_PROVIDED(api, import_user_dict) ? api->import_user_dict(dictionary.c_str(), snapshot.c_str()) : -1;
+    }
+    return -1;
 }
 
 std::string Engine::syncDir() const {

@@ -29,6 +29,9 @@ import org.fcitx.fcitx5.android.data.RimeProfileImportTransaction
 import org.fcitx.fcitx5.android.data.RimeProfileUpdateInstaller
 import org.fcitx.fcitx5.android.data.RimeResourceImports
 import org.fcitx.fcitx5.android.data.RimeResourceCatalogCache
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryFiles
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreference
 import org.fcitx.fcitx5.android.utils.LogTag
@@ -994,6 +997,48 @@ class DirectRimeBackend(context: Context) : InputEngine {
     override suspend fun userDataSyncDirectory(): String? = onOwner {
         if (started && !directBootMode) Native.syncDir() else null
     }
+    override suspend fun userDictionaryState() = onOwner {
+        if (started && !directBootMode) readUserDictionaryState() else null
+    }
+
+    private fun readUserDictionaryState(): RimeUserDictionaryState {
+        val workspace = config.user.canonicalFile
+        return RimeUserDictionaryState(workspace, File(Native.syncDir()).canonicalFile,
+            Native.syncId(), RimeUserDictionaryFiles.dictionaries(workspace))
+    }
+
+    private fun requireUserDictionaryState(expected: RimeUserDictionaryState): RimeUserDictionaryState {
+        check(started && !directBootMode) { "Rime engine is unavailable" }
+        val current = readUserDictionaryState()
+        check(current.workspace == expected.workspace && current.syncRoot == expected.syncRoot &&
+            current.syncId == expected.syncId) { "The Rime workspace or sync ID has changed" }
+        return current
+    }
+
+    override suspend fun userDictionaryOperation(
+        state: RimeUserDictionaryState,
+        operation: RimeUserDictionaryOperation,
+        dictionary: String,
+        snapshot: String
+    ): Int = maintenanceCoordinator.run(synchronizing = true) {
+        check(dictionary in requireUserDictionaryState(state).dictionaries) { "User dictionary is unavailable" }
+        if (operation != RimeUserDictionaryOperation.BACKUP)
+            check(File(snapshot).name == RimeUserDictionaryFiles.snapshotName(dictionary)) {
+                "Snapshot filename does not match the user dictionary"
+            }
+        Native.userDictionaryOperation(operation.nativeCode, dictionary, snapshot).also {
+            check(it >= 0) { "Rime could not complete the user dictionary operation" }
+        }
+    }
+
+    override suspend fun changeUserDictionarySyncId(state: RimeUserDictionaryState, replacement: String) =
+        maintenanceCoordinator.run(synchronizing = true) {
+            val current = requireUserDictionaryState(state)
+            RimeUserDictionaryFiles.renameLocalDevice(current.syncRoot, current.syncId, replacement) {
+                check(Native.changeSyncId(current.syncId, replacement)) { "Rime could not save the sync ID" }
+            }
+        }
+
     override suspend fun synchronizeUserDataAndGetDirectory(): String {
         var syncDirectory: String? = null
         maintain {

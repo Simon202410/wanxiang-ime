@@ -85,6 +85,11 @@ public:
     bool selectSchemas(const std::vector<std::string>& ids);
     bool sync();
     std::string syncDir() const;
+    std::string syncId() const;
+    bool changeSyncId(const std::string& expected, const std::string& replacement);
+    enum class UserDictionaryOperation { Backup, Restore, Export, Import };
+    int userDictionaryOperation(UserDictionaryOperation operation, const std::string& dictionary,
+                                const std::string& snapshot);
     std::vector<std::string> candidates(int64_t generation, int offset, int limit);
     std::vector<int64_t> sessionStats() const;
     // ns: core/session, read_commit/context/status, input_tabs, core thread CPU.
@@ -100,6 +105,7 @@ private:
         bool ascii;
     };
     void owner() const;
+    bool resetForUserData();
     Gate gate(int64_t generation) const;
     enum class ChoiceRefresh { Context, Display, Replacement };
     Snapshot snapshot(int64_t generation, bool handled = true, int64_t inputStatistics = -1,

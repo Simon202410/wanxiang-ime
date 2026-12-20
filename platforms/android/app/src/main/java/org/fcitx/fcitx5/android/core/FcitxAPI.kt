@@ -6,6 +6,8 @@ package org.fcitx.fcitx5.android.core
 
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryOperation
+import org.fcitx.fcitx5.android.data.RimeUserDictionaryState
 
 /** Client API for the Rime backend. Native operations run on the engine owner. */
 interface FcitxAPI {
@@ -76,6 +78,20 @@ interface FcitxAPI {
 
     /** Run Rime's user-dictionary sync and return the exact root it wrote to. */
     suspend fun synchronizeUserDataAndGetDirectory(): String? = null
+
+    suspend fun userDictionaryState(): RimeUserDictionaryState? = null
+
+    suspend fun userDictionaryOperation(
+        state: RimeUserDictionaryState,
+        operation: RimeUserDictionaryOperation,
+        dictionary: String,
+        snapshot: String = ""
+    ): Int = error("User dictionaries are unavailable")
+
+    suspend fun changeUserDictionarySyncId(
+        state: RimeUserDictionaryState,
+        replacement: String
+    ): Unit = error("User dictionaries are unavailable")
 
     /**
      * Save the input method profile and non-Rime addon state.

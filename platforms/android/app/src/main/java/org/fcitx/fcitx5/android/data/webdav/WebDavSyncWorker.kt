@@ -254,6 +254,6 @@ class WebDavSyncWorker(context: Context, parameters: WorkerParameters) :
         const val OUT_UNCHANGED = "unchanged"
         private const val FOREGROUND_UPDATE_INTERVAL_MS = 400L
         private const val MAX_ERROR_ITEMS = 3
-        private val syncMutex = Mutex()
+        internal val syncMutex = Mutex()
     }
 }

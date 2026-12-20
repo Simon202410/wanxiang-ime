@@ -156,5 +156,8 @@ internal object Native {
     external fun sync(): Boolean
     /** Actual librime sync root after configuration/deployment, including custom sync_dir. */
     external fun syncDir(): String
+    external fun syncId(): String
+    external fun changeSyncId(expected: String, replacement: String): Boolean
+    external fun userDictionaryOperation(operation: Int, dictionary: String, snapshot: String): Int
     external fun candidates(generation: Long, offset: Int, limit: Int): Array<String>
 }

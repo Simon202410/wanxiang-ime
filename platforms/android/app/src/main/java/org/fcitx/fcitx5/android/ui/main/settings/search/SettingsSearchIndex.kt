@@ -343,6 +343,11 @@ object SettingsSearchIndex {
             )
         ),
         SettingsSearchEntry(
+            R.string.user_dictionaries, P_RIME,
+            listOf("用户词库", "词典备份", "恢复用户词", "导入词库", "导出词库", "同步 ID", "user dictionaries"),
+            activityClass = org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity::class.java
+        ),
+        SettingsSearchEntry(
             R.string.rime_resource_imports, P_RIME,
             listOf("dictionary", "packs", "词库", "导入词库", "置顶短语", "滤镜数据", "辅助码数据"),
             activityClass = org.fcitx.fcitx5.android.ui.main.settings.im.RimeResourceImportsActivity::class.java
@@ -1124,7 +1129,7 @@ object SettingsSearchIndex {
             route = SettingsRoute.DataBackup
         ),
         SettingsSearchEntry(
-            R.string.webdav_sync_title, P_DATA + R.string.webdav_sync_category,
+            R.string.webdav_sync_title, P_RIME + R.string.user_dictionaries,
             listOf("webdav", "用户词库", "同步", "sync", "nextcloud", "备份", "backup"),
             activityClass = org.fcitx.fcitx5.android.ui.main.settings.behavior.webdav.WebDavSyncActivity::class.java
         ),

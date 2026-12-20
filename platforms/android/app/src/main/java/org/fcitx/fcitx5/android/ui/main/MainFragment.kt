@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import org.fcitx.fcitx5.android.core.FcitxLifecycle
 import org.fcitx.fcitx5.android.data.BundledWanxiang
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeImportActivity
+import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
 import timber.log.Timber
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
@@ -318,6 +319,15 @@ class MainFragment : PaddingPreferenceFragment() {
                     setup(getString(R.string.rime_resource_imports), getString(R.string.rime_resource_imports_summary),
                         R.drawable.ic_settings_line_database) {
                         startActivity(Intent(requireContext(), org.fcitx.fcitx5.android.ui.main.settings.im.RimeResourceImportsActivity::class.java))
+                    }
+                    widgetLayoutResource = R.layout.preference_settings_navigation
+                })
+                addPreference(Preference(context).apply {
+                    key = "rime_user_dictionaries"
+                    isPersistent = false
+                    setup(getString(R.string.user_dictionaries), getString(R.string.user_dictionaries_summary),
+                        R.drawable.ic_settings_line_database) {
+                        startActivity(Intent(requireContext(), RimeUserDictionariesActivity::class.java))
                     }
                     widgetLayoutResource = R.layout.preference_settings_navigation
                 })

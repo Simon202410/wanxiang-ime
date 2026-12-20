@@ -66,6 +66,8 @@ struct Fake {
     // Ordered regardless of schema_list order: user.yaml restores the previously selected one.
     std::vector<std::pair<std::string, std::string>> schemas{{"test", "Test"}};
     std::string syncDirectory = "user/sync";
+    std::string installationId = "old", activeSyncId = "old";
+    bool failInstallationUpdate = false;
     std::vector<std::pair<std::string, std::string>> inputOptions;
     std::string rawInput;
     size_t rawCaret = 0;
@@ -887,6 +889,48 @@ void testSyncDirectoryIsReadFromRime() {
     CHECK(engine.syncDir() == f.syncDirectory);
     engine.stop();
 }
+
+void testUserDictionarySyncId() {
+    f = {};
+    auto a = api();
+    a.get_user_id = [] { return f.activeSyncId.c_str(); };
+    a.user_config_open = [](const char* name, RimeConfig* config) -> Bool {
+        if (std::strcmp(name, "installation")) return false;
+        config->ptr = &f;
+        return true;
+    };
+    a.config_get_cstring = [](RimeConfig*, const char* key) -> const char* {
+        return std::strcmp(key, "installation_id") == 0 ? f.installationId.c_str() : nullptr;
+    };
+    a.config_set_string = [](RimeConfig*, const char* key, const char* value) -> Bool {
+        if (std::strcmp(key, "installation_id")) return false;
+        f.installationId = value;
+        return true;
+    };
+    a.run_task = [](const char* task) -> Bool {
+        CHECK(std::strcmp(task, "installation_update") == 0);
+        if (f.failInstallationUpdate) {
+            f.failInstallationUpdate = false;
+            return false;
+        }
+        f.activeSyncId = f.installationId;
+        return true;
+    };
+
+    Engine engine(&a);
+    engine.start("shared", "user");
+    CHECK(engine.begin(1, "editor").gate == Ready);
+    CHECK(!engine.changeSyncId("stale", "new") && f.finalized == 0);
+    CHECK(engine.changeSyncId("old", "new"));
+    CHECK(f.finalized == 1 && f.installationId == "new" && engine.syncId() == "new");
+    CHECK(engine.begin(2, "editor").gate == Ready);
+    f.failInstallationUpdate = true;
+    CHECK(!engine.changeSyncId("new", "failed"));
+    CHECK(f.installationId == "new" && engine.syncId() == "new");
+    CHECK(engine.begin(3, "editor").gate == Ready);
+    engine.stop();
+}
+
 void testPresentationReuse() {
     Snapshot old;
     old.generation = 7; old.revision = 9; old.optionsRevision = 2; old.gate = Ready;
@@ -1425,6 +1469,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (argc != 1) { std::cerr << "usage: engine-test [--statistics]\n"; return 2; }
+        testUserDictionarySyncId();
         testEditorContext();
         testInputContract(); testCodeChoiceDetails(); testCodeChoiceSecondLayer(); testPositionedCodeChoices(); testEngineLogLevel(); testMaintenanceAndAbi(); testDeploymentNotifications(); testFrontendExtensions(); testCandidateSequence(); testReadOnlyRefresh(); testOptionalInputStatistics(); testInputStatisticsUnicodeAndPresentationReuse(); testSyncCompletion(); testSyncDirectoryIsReadFromRime(); testPresentationReuse(); testUnicode(); testOptionInvalidation(); testStatusCache(); testCandidateIteratorFailureDoesNotReclosePartialApiState(); testNativeSchemaSwitchSelection(); testFrontendWritesOnlySaveableOptions(); testAsciiToggleSharesSavedOptionRule(); testSessionReuseAndEditorIsolation(); testDeploymentPreservesGeneratedConfig(); testSupplementaryConfigsSkipSuccessfulDeployment(); testUsableDeploymentWarning(); testNativePrewarm(); testRuntimeSettings(); testCurrentSchemaPreference(); std::cout << "engine contract: passed\n";
     }

@@ -47,6 +47,8 @@ import org.fcitx.fcitx5.android.ui.main.settings.group.SettingsGroupSpecs
 import org.fcitx.fcitx5.android.ui.main.settings.im.InputMethodConfigFragment
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeResourceImportsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.im.RimeEngineManagerActivity
+import org.fcitx.fcitx5.android.ui.main.settings.im.RimeUserDictionariesActivity
+import org.fcitx.fcitx5.android.ui.main.settings.behavior.webdav.WebDavSyncActivity
 import org.fcitx.fcitx5.android.ui.main.settings.voice.JsVoicePluginsActivity
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.fcitx.fcitx5.android.ui.main.settings.search.SettingsSearchIndex
@@ -317,6 +319,7 @@ class SettingsEntryNavigationTest {
             listOf(
                 activity.getString(R.string.rime_schema_selector_title),
                 activity.getString(R.string.rime_resource_imports),
+                activity.getString(R.string.user_dictionaries),
                 activity.getString(R.string.settings_rime_section_data),
                 activity.getString(R.string.wanxiang_group),
                 activity.getString(R.string.rime_engine_variants_title)
@@ -345,6 +348,15 @@ class SettingsEntryNavigationTest {
         val data = rimeEngine.find(activity.getString(R.string.settings_rime_section_data))
         assertNotNull(data.icon)
         val search = SettingsSearchIndex.entries(activity)
+        val userDictionaries = search.single { it.titleRes == R.string.user_dictionaries }
+        assertEquals(indexedSchemes.pathRes, userDictionaries.pathRes)
+        assertEquals(RimeUserDictionariesActivity::class.java, userDictionaries.activityClass)
+        val webDav = search.single { it.titleRes == R.string.webdav_sync_title }
+        assertEquals(userDictionaries.pathRes + R.string.user_dictionaries, webDav.pathRes)
+        assertEquals(WebDavSyncActivity::class.java, webDav.activityClass)
+        rimeEngine.find(activity.getString(R.string.user_dictionaries)).performClick()
+        assertEquals(RimeUserDictionariesActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity.component?.className)
         val indexedData = search.single { it.titleRes == R.string.settings_rime_section_data }
         assertEquals(SettingsRoute.InputMethodConfig(activity.getString(R.string.settings_rime_section_data), "rime"), indexedData.route)
         assertEquals(indexedSchemes.pathRes, indexedData.pathRes)
