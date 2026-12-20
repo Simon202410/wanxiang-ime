@@ -106,7 +106,6 @@
     <string name="split_keyboard_duplicate_middle_summary">한 행의 키 수가 홀수이면 가운데 문자 키를 복제합니다</string>
     <string name="split_keyboard_align_halves">양쪽 분할 위치를 가운데에 맞추기</string>
     <string name="split_keyboard_align_halves_summary">켬: 양쪽이 키보드 너비의 절반씩 차지하므로 모든 행의 분할 위치가 같아집니다. 한쪽에 키가 더 많으면 해당 키의 너비가 줄어듭니다. 끔: 고정 키보드의 키 너비를 유지하고 각 절반을 바깥쪽 가장자리에 맞춥니다. 남은 공간이 가운데 간격이 되므로 빈 키를 추가하면 해당 절반이 가운데로 이동하지만 행마다 분할 위치가 달라질 수 있습니다.</string>
-    <string name="space_behavior_repeat">공백 반복 입력 (길게 누르기)</string>
     <string name="space_bar_password_hint">(비밀번호)</string>
     <string name="reset_theme_colors">테마 색상 초기화</string>
     <string name="switch_input_method">입력기 전환</string>

@@ -341,13 +341,6 @@
     <string name="toolbar_num_row_on_password">輸入密碼時在工具欄上顯示數字列</string>
     <string name="allow_ime_in_password_fields">允許在密碼欄位使用輸入法</string>
     <string name="allow_ime_in_password_fields_summary">密碼欄位也交由 Rime 處理。在密碼欄位輸入時，使用者詞彙學習、輸入統計與語音輸入仍維持關閉。</string>
-    <string name="space_long_press_behavior">空格鍵長按行為</string>
-    <string name="space_behavior_none">無</string>
-    <string name="space_behavior_repeat">重複輸入空格（按住連續輸入）</string>
-    <string name="space_behavior_enumerate">輪換目前啟用的 Rime 方案</string>
-    <string name="space_behavior_activate">在目前啟用的 Rime 方案與第一個方案間切換</string>
-    <string name="space_behavior_picker">顯示 Rime 方案選單</string>
-    <string name="space_behavior_voice_input_hold">按住說話</string>
     <string name="space_bar_password_hint">（密碼輸入）</string>
     <string name="show_lang_switch_key">顯示方案切換鍵</string>
     <string name="horizontal_candidate_style">橫向候選詞樣式</string>

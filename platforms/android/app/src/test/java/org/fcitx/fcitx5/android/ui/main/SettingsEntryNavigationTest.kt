@@ -243,6 +243,8 @@ class SettingsEntryNavigationTest {
         }
 
         val index = SettingsSearchIndex.entries(activity)
+        assertNull(AppPrefs.getInstance().keyboard.managedPreferences["space_long_press_behavior"])
+        assertFalse(index.any { it.preferenceKey == "space_long_press_behavior" })
         val tools = index.single { it.titleRes == R.string.js_voice_plugins_title }
         assertEquals(JsVoicePluginsActivity::class.java, tools.activityClass)
         assertEquals(listOf(R.string.settings_search_group_android, R.string.settings_group_convenience), tools.pathRes)

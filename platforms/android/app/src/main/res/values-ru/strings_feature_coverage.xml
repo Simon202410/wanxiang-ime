@@ -106,7 +106,6 @@
     <string name="split_keyboard_duplicate_middle_summary">При нечётном числе клавиш в строке дублировать центральную буквенную клавишу</string>
     <string name="split_keyboard_align_halves">Выравнивать обе половины по центру</string>
     <string name="split_keyboard_align_halves_summary">Включено: каждая половина занимает ровно половину клавиатуры, и все строки разделяются в одном месте. Если с одной стороны больше клавиш, они становятся уже. Выключено: сохраняется ширина клавиш закреплённой клавиатуры, а половины прижимаются к внешним краям. Оставшееся место образует зазор: пустая клавиша сдвигает свою половину к центру, но точки разделения строк могут не совпадать.</string>
-    <string name="space_behavior_repeat">Повторять пробел (удерживать)</string>
     <string name="space_bar_password_hint">(Пароль)</string>
     <string name="reset_theme_colors">Сбросить цвета темы</string>
     <string name="switch_input_method">Переключить метод ввода</string>

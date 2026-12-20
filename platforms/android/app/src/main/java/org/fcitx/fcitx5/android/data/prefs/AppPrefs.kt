@@ -19,7 +19,6 @@ import org.fcitx.fcitx5.android.input.candidates.floating.FloatingCandidatesPosi
 import org.fcitx.fcitx5.android.input.candidates.horizontal.HorizontalCandidateMode
 import org.fcitx.fcitx5.android.input.keyboard.CodeChoiceDisplay
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardHeightPercentBase
-import org.fcitx.fcitx5.android.input.keyboard.SpaceLongPressBehavior
 import org.fcitx.fcitx5.android.input.keyboard.SwipeSymbolDirection
 import org.fcitx.fcitx5.android.input.editing.TextEditingStyle
 import org.fcitx.fcitx5.android.input.config.UserConfigFiles
@@ -227,14 +226,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             700,
             "ms",
             10
-        )
-        val spaceKeyLongPressBehavior = list(
-            R.string.space_long_press_behavior,
-            "space_long_press_behavior",
-            SpaceLongPressBehavior.VoiceInputHold,
-            SpaceLongPressBehavior,
-            SpaceLongPressBehavior.entries,
-            SpaceLongPressBehavior.entries.map { it.stringRes },
         )
         val spaceSwipeMoveCursor =
             switch(R.string.space_swipe_move_cursor, "space_swipe_move_cursor", true)
@@ -830,11 +821,6 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             if (instance != null)
                 return
             instance = AppPrefs(sharedPreferences)
-            val spaceHold = getInstance().keyboard.spaceKeyLongPressBehavior
-            val savedSpaceHold = runCatching { sharedPreferences.getString(spaceHold.key, null) }.getOrNull()
-            if (savedSpaceHold == SpaceLongPressBehavior.LEGACY_VOICE_INPUT) {
-                spaceHold.setValue(SpaceLongPressBehavior.VoiceInputHold)
-            }
             sharedPreferences.registerOnSharedPreferenceChangeListener(getInstance().onSharedPreferenceChangeListener)
         }
 

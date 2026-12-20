@@ -407,13 +407,6 @@
     <string name="toolbar_num_row_on_password">Show number row on toolbar when inputting password</string>
     <string name="allow_ime_in_password_fields">Allow input method in password fields</string>
     <string name="allow_ime_in_password_fields_summary">Hand password fields to Rime as well. While typing in a password field, user word learning, input statistics and voice input stay disabled.</string>
-    <string name="space_long_press_behavior">Space key long press behavior</string>
-    <string name="space_behavior_none">None</string>
-    <string name="space_behavior_repeat">Repeat space (hold to type spaces)</string>
-    <string name="space_behavior_enumerate">Cycle through enabled Rime schemas</string>
-    <string name="space_behavior_activate">Toggle between the current and first enabled Rime schema</string>
-    <string name="space_behavior_picker">Show Rime schema menu</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
     <string name="space_bar_password_hint">(Password)</string>
     <string name="show_lang_switch_key">Show schema switch key</string>
     <string name="horizontal_candidate_style">Horizontal candidate style</string>

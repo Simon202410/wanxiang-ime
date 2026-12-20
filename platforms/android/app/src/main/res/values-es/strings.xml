@@ -134,8 +134,6 @@
     <string name="import_table">Importar tabla</string>
     <string name="table_from_zip">Desde ZIP...</string>
     <string name="table_select_files">Desde archivos separados...</string>
-    <string name="space_behavior_none">Ninguno</string>
-    <string name="space_behavior_enumerate">Recorrer los esquemas Rime habilitados</string>
     <string name="delete_theme">Eliminar tema</string>
     <string name="delete_theme_msg">¿Realmente quiere eliminar el tema «%1$s»?</string>
     <string name="plugins">Complementos</string>
@@ -657,10 +655,6 @@
     <string name="share">Compartir</string>
     <string name="show_candidates_window">Mostrar ventana de candidatos</string>
     <string name="show_lang_switch_key">Mostrar tecla de cambio de esquema</string>
-    <string name="space_behavior_activate">Alternar entre el esquema Rime actual y el primero</string>
-    <string name="space_behavior_picker">Mostrar el menú de esquemas Rime</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
-    <string name="space_long_press_behavior">Comportamiento de pulsacion larga de la barra espaciadora</string>
     <string name="space_swipe_move_cursor">Deslizar en la barra espaciadora para mover el cursor</string>
     <string name="split_keyboard_calibration_title">Calibracion de teclado dividido</string>
     <string name="split_keyboard_enabled">Teclado dividido automático</string>

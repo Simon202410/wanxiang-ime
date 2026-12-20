@@ -7294,6 +7294,7 @@
 
   function keyTypeCapabilities(type) {
     const hasActions = supportsKeyActions(type);
+    const fixedSpaceHold = type === "SpaceKey" || type === "MiniSpaceKey";
     const hasSharedLetters = type === "AlphabetKey" || type === "MacroKey";
     const hasLegacySwipeLabel = ["CapsKey", "LayoutSwitchKey", "SymbolKey", "ReturnKey",
       "BackspaceKey", "SpaceKey", "StickyModifierKey"].includes(type);
@@ -7313,8 +7314,9 @@
       hasSwipeAction: hasActions,
       hasDirectionalSwipeActions: hasActions,
       hasSpaceSwipeAction: type === "SpaceKey",
-      hasLongPressAction: hasActions,
-      hasPopupReference: hasActions,
+      hasLongPressAction: hasActions && !fixedSpaceHold,
+      hasPopupReference: hasActions && !fixedSpaceHold,
+      fixedSpaceHold,
       hasNumpadSym: type === "NumPadKey",
       hasSwitchTarget: type === "LayoutSwitchKey"
     };
@@ -7930,6 +7932,7 @@
     if (upRow) upRow.hidden = !c.hasDirectionalSwipeActions || key.type === "MacroKey";
     const downRow = el("layout-key-macro-swipe-down-row");
     if (downRow) downRow.hidden = !c.hasDirectionalSwipeActions || key.type === "MacroKey";
+    el("layout-key-macro-long-press-row").hidden = !c.hasLongPressAction;
     el("layout-key-macro-dialog").showModal();
   }
 
@@ -7949,7 +7952,7 @@
       // 一旦配了任一方向宏，就清掉旧 swipe，避免运行时从另一方向漏出来。
       if (key.swipeUp != null || key.swipeDown != null) delete key.swipe;
     }
-    if (!c.hasLongPressAction && !(c.hasPopupReference && popupKeyReference(key.longPress))) delete key.longPress;
+    if (!c.fixedSpaceHold && !c.hasLongPressAction && !(c.hasPopupReference && popupKeyReference(key.longPress))) delete key.longPress;
     keyDialogState.draft = key;
     refreshKeyDialogSummaries();
     el("layout-key-macro-dialog").close();

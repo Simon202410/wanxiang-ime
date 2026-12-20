@@ -106,7 +106,6 @@
     <string name="split_keyboard_duplicate_middle_summary">Bei ungerader Tastenzahl die einzelne Buchstabentaste in der Mitte duplizieren</string>
     <string name="split_keyboard_align_halves">Beide Hälften an der Mitte ausrichten</string>
     <string name="split_keyboard_align_halves_summary">Ein: Jede Hälfte belegt genau die halbe Tastatur, sodass alle Zeilen an derselben Stelle getrennt werden. Hat eine Hälfte mehr Tasten, werden diese schmaler. Aus: Die Tasten behalten ihre Breite aus dem angedockten Layout. Jede Hälfte bleibt am äußeren Rand; der übrige Platz bildet die Lücke. Eine leere Platzhaltertaste schiebt die betreffende Hälfte zur Mitte, aber die Trennstellen der Zeilen können abweichen.</string>
-    <string name="space_behavior_repeat">Leerzeichen wiederholen (Taste halten)</string>
     <string name="space_bar_password_hint">(Passwort)</string>
     <string name="reset_theme_colors">Designfarben zurücksetzen</string>
     <string name="switch_input_method">Eingabemethode wechseln</string>

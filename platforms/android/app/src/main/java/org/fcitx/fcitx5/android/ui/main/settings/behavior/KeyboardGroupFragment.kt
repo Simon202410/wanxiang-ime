@@ -22,7 +22,6 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.Dispatchers
@@ -71,12 +70,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
             }
         }
         toRemove.forEach { screen.removePreference(it) }
-
-        if (group == GROUP_BEHAVIOR) {
-            // A restore while the process is alive can bring back the old voice action name.
-            val spaceHold = AppPrefs.getInstance().keyboard.spaceKeyLongPressBehavior
-            screen.findPreference<ListPreference>(spaceHold.key)?.value = spaceHold.getValue().name
-        }
 
         // Group 5 extras: keyboard definition tools
         if (group == GROUP_EDITORS) {
@@ -133,7 +126,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "keyboard_long_press_delay", "button_vibration_press_milliseconds" -> R.drawable.ic_baseline_access_time_24
                 "candidate_index_badge_content" -> R.drawable.ic_baseline_text_format_24
                 "reset_keyboard_on_focus_change" -> R.drawable.ic_baseline_settings_backup_restore_24
-                "space_long_press_behavior" -> R.drawable.ic_baseline_space_bar_24
                 "space_swipe_move_cursor", "candidate_index_badge_position" -> R.drawable.ic_cursor_move
                 "show_lang_switch_key" -> R.drawable.ic_baseline_language_24
                 "haptic_on_keypress", "haptic_on_keyup", "sound_on_keypress", "custom_key_sound" -> R.drawable.ic_settings_feedback
@@ -335,7 +327,6 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "popup_on_key_press", "keyboard_long_press_delay",
                 "swipe_symbol_behavior",
                 "reset_keyboard_on_focus_change",
-                "space_long_press_behavior",
                 "space_swipe_move_cursor", "show_lang_switch_key",
             ),
             GROUP_FEEDBACK to setOf(

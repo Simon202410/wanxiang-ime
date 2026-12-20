@@ -135,7 +135,7 @@ object SettingsSearchIndex {
      * 标题 → 目标页内的偏好键，用于搜索跳转后的「滚动定位」。
      *
      * 做成集中一张表而不是写进每个条目，是因为这些键与 `AppPrefs` 里的键一一对应、
-     * 且同一个键可能被多条条目共用（例如「空格键长按行为」既是分组项也是独立项）。
+     * 且同一个键可能被多条条目共用（例如「工具栏大小」可以作为独立条目检索）。
      * 集中维护让「改键名」只需要动一处。
      *
      * ⚠️ 这里只登记**确实会在目标页单独成行**的项。分组/页面级条目（如「键盘」「候选窗口」）
@@ -166,7 +166,6 @@ object SettingsSearchIndex {
         R.string.keyboard_long_press_delay to "keyboard_long_press_delay",
         R.string.swipe_symbol_behavior to "swipe_symbol_behavior",
         R.string.reset_keyboard_on_focus_change to "reset_keyboard_on_focus_change",
-        R.string.space_long_press_behavior to "space_long_press_behavior",
         R.string.space_swipe_move_cursor to "space_swipe_move_cursor",
         R.string.show_lang_switch_key to "show_lang_switch_key",
         R.string.allow_ime_in_password_fields to "allow_ime_in_password_fields",
@@ -384,7 +383,7 @@ object SettingsSearchIndex {
         ),
         SettingsSearchEntry(
             R.string.keyboard_category_voice, P_ANDROID,
-            listOf("voice", "hold space", "语音", "yuyin", "话筒", "按住说话"),
+            listOf("voice", "hold space", "语音", "yuyin", "话筒", "按住说话", "长按空格"),
             route = keyboard(VOICE)
         ),
         SettingsSearchEntry(
@@ -704,11 +703,6 @@ object SettingsSearchIndex {
         SettingsSearchEntry(
             R.string.reset_keyboard_on_focus_change, P_KEYBOARD,
             listOf("focus", "焦点", "jiaodian", "切换"),
-            route = keyboard(BEHAVIOR)
-        ),
-        SettingsSearchEntry(
-            R.string.space_long_press_behavior, P_KEYBOARD,
-            listOf("space", "空格", "kongge", "长按"),
             route = keyboard(BEHAVIOR)
         ),
         SettingsSearchEntry(

@@ -106,7 +106,6 @@
     <string name="split_keyboard_duplicate_middle_summary">Si una fila tiene un número impar de teclas, duplica la tecla de letra central</string>
     <string name="split_keyboard_align_halves">Alinear ambas mitades en el centro</string>
     <string name="split_keyboard_align_halves_summary">Activado: cada mitad ocupa exactamente la mitad del teclado y todas las filas se dividen en el mismo punto. Si una mitad tiene más teclas, se estrechan para ajustarse. Desactivado: cada tecla conserva el ancho del teclado acoplado y cada mitad se mantiene en su borde exterior. El espacio restante forma el hueco: una tecla vacía desplaza esa mitad hacia el centro, pero las filas pueden dividirse en puntos distintos.</string>
-    <string name="space_behavior_repeat">Repetir espacios (mantener pulsado)</string>
     <string name="space_bar_password_hint">(Contraseña)</string>
     <string name="reset_theme_colors">Restablecer los colores del tema</string>
     <string name="switch_input_method">Cambiar método de entrada</string>

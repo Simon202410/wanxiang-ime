@@ -183,9 +183,6 @@
     <string name="exception_table_dict_filename">Die Erweiterung von \"%1$s\" weist nicht auf ein Wörterbuch hin (.dict oder .txt)</string>
     <string name="exception_table_import_both_files">Bitte beide Dateien oben vorm Importieren auswählen</string>
     <string name="notification_permission_title">Keine Erlaubnis für Benachrichtigungen</string>
-    <string name="space_long_press_behavior">Verhalten bei langem Tastendruck auf die Space-Taste</string>
-    <string name="space_behavior_none">Nichts</string>
-    <string name="space_behavior_activate">Zwischen aktuellem und erstem Rime-Schema wechseln</string>
     <string name="show_lang_switch_key">Schemaschalttaste anzeigen</string>
     <string name="horizontal_candidate_style">Stil der horizonttalen Kandidaten</string>
     <string name="num_items_deleted">%1$d Element(e) gelöscht</string>
@@ -660,9 +657,6 @@
     <string name="rotate">Drehen</string>
     <string name="share">Teilen</string>
     <string name="show_candidates_window">Kandidatenfenster anzeigen</string>
-    <string name="space_behavior_enumerate">Aktivierte Rime-Schemata durchlaufen</string>
-    <string name="space_behavior_picker">Rime-Schemenmenü anzeigen</string>
-    <string name="space_behavior_voice_input_hold">Voice input (hold to talk)</string>
     <string name="space_swipe_move_cursor">Über die Leertaste wischen, um den Cursor zu bewegen</string>
     <string name="split_keyboard_calibration_title">Kalibrierung der geteilten Tastatur</string>
     <string name="split_keyboard_enabled">Auto-geteilte Tastatur</string>

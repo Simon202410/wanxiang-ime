@@ -106,7 +106,6 @@
     <string name="split_keyboard_duplicate_middle_summary">キー数が奇数の行では、中央の文字キーを複製します</string>
     <string name="split_keyboard_align_halves">左右の分割位置を中央に揃える</string>
     <string name="split_keyboard_align_halves_summary">オン: 左右をそれぞれキーボード幅の半分に収め、全行の分割位置を揃えます。片側のキーが多い場合は、そのキー幅を縮めます。オフ: 固定キーボード時のキー幅を保ち、左右を外側の端に寄せ、残りを中央の空間にします。空白キーを追加するとその側が中央に寄りますが、行ごとの分割位置は揃わない場合があります。</string>
-    <string name="space_behavior_repeat">スペースを連続入力（長押し）</string>
     <string name="space_bar_password_hint">（パスワード）</string>
     <string name="reset_theme_colors">テーマの色をリセット</string>
     <string name="switch_input_method">入力方法を切り替え</string>

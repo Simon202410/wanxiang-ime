@@ -244,6 +244,7 @@ abstract class BaseKeyboard(
     private val spaceSwipeMoveCursor = prefs.keyboard.spaceSwipeMoveCursor
 
     private val spaceKeys = mutableListOf<KeyView>()
+    internal var captureSpaceEditor: (() -> EditorSessionTracker.Token?)? = null
 
     private fun KeyDef?.legacySpaceSwipe(): MacroAction? = when (this) {
         is SpaceKey -> swipe
@@ -274,45 +275,6 @@ abstract class BaseKeyboard(
     private val spaceSwipeChangeListener = ManagedPreference.OnChangeListener<Boolean> { _, _ ->
         spaceKeys.forEach(::refreshSpaceSwipeBinding)
     }
-
-    /**
-     * 「空格键长按行为」偏好。与划动开关不同，它**不是**布尔开关，而是枚举；
-     * 只有 [SpaceLongPressBehavior.Repeat] 这一个取值会改变键盘侧的行为。
-     */
-    private val spaceKeyLongPressBehavior = prefs.keyboard.spaceKeyLongPressBehavior
-
-    private fun isSpaceRepeatEnabled(): Boolean =
-        spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.Repeat
-
-    /**
-     * 按当前偏好给空格键绑定/解绑「长按重复输入空格」。
-     *
-     * **不走 [KeyDef.Behavior.Repeat]**：那要往 [SpaceKey] 的 behaviors 里加项，而 KeyDef
-     * 只在布局加载时构造一次，缓存行的签名也不含这个维度，改设置就不会重建 → 开关失效。
-     * 这里按视图绑定（与划动开关同一套做法），设置变化由 [spaceLongPressChangeListener]
-     * 同步。
-     *
-     * 必须在 [applyBehaviorPopupBindings] **之后**调用：它会先把 `repeatEnabled` 与
-     * `onRepeatListener` 清空。
-     */
-    private fun applySpaceRepeatBinding(view: KeyView) {
-        if (!isSpaceRepeatEnabled() || view.boundKeyDef?.layoutMacros?.longPress != null) {
-            view.repeatEnabled = false
-            view.onRepeatListener = null
-            return
-        }
-        view.repeatEnabled = true
-        view.onRepeatListener = { currentView ->
-            // 与空格键的 Behavior.Press 发同一个 keysym，保证重复出来的就是普通空格。
-            onAction(KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_space)))
-            if (hapticOnRepeat) InputFeedbacks.hapticFeedback(currentView)
-        }
-    }
-
-    private val spaceLongPressChangeListener =
-        ManagedPreference.OnChangeListener<SpaceLongPressBehavior> { _, _ ->
-            spaceKeys.forEach(::applySpaceRepeatBinding)
-        }
 
     private val vivoKeypressWorkaround by prefs.advanced.vivoKeypressWorkaround
 
@@ -498,7 +460,6 @@ abstract class BaseKeyboard(
         clipToPadding = false
         reloadLayout()
         spaceSwipeMoveCursor.registerOnChangeListener(spaceSwipeChangeListener)
-        spaceKeyLongPressBehavior.registerOnChangeListener(spaceLongPressChangeListener)
         // No listener registration on SplitKeyboardStateManager: it is an application-scoped
         // singleton that never notified anyone (notifyListeners had no callers), while every
         // registration pinned a keyboard view tree for the life of the process. Split state
@@ -600,7 +561,6 @@ abstract class BaseKeyboard(
                 // Reapply the current space preferences when restoring cached rows.
                 registerSpaceKeyView(keyView)
                 refreshSpaceSwipeBinding(keyView)
-                applySpaceRepeatBinding(keyView)
             }
             if (def.composeOverride != null) {
                 // Use the baseline recorded when this view was built. Deriving it from the
@@ -2099,12 +2059,6 @@ abstract class BaseKeyboard(
                 (this as? TextKeyView)?.spaceLabelOverride =
                     (activeDef as? SpaceKey)?.label?.takeIf { it.isNotBlank() }
                 if (registerSpaceKey) registerSpaceKeyView(this)
-                if (def is SpaceKey) {
-                    onTrackedPressStart = { getService()?.editorSession?.capture() }
-                    onTrackedPressEnd = { press, cancelled ->
-                        onAction(KeyAction.VoiceInputHoldEnd(press, cancelled))
-                    }
-                }
                 swipeRepeatEnabled = true
                 finalizeSwipeOnRelease = true
                 var swipeDirectionLocked: SwipeAxis? = null
@@ -2898,10 +2852,19 @@ abstract class BaseKeyboard(
         view.isClickable = interactive
         if (!interactive) return
 
-        // 空格键的「长按重复输入空格」由设置驱动，不写在 KeyDef 的 behaviors 里
-        // （那样缓存行会带着旧值，改设置不生效）。方法开头刚清空过 repeat 回调，
-        // 这里统一重绑：创建、compose 重绑、行复用之外的路径都经过本方法。
-        if (isSpace) applySpaceRepeatBinding(view)
+        val voiceSpace = activeDef is SpaceKey || activeDef is MiniSpaceKey
+        if (voiceSpace) {
+            view.onTrackedPressStart = {
+                captureSpaceEditor?.invoke()
+            }
+            view.onTrackedPressEnd = { press, cancelled ->
+                onAction(KeyAction.VoiceInputHoldEnd(press, cancelled))
+            }
+        } else if (view.onTrackedPressEnd != null) {
+            view.cancelGestures()
+            view.onTrackedPressStart = null
+            view.onTrackedPressEnd = null
+        }
 
         var hasLongPressBehavior = false
         behaviors.forEach {
@@ -2917,9 +2880,7 @@ abstract class BaseKeyboard(
                     hasLongPressBehavior = true
                     view.setOnLongClickListener { _ ->
                         val action = it.action
-                        if (action == KeyAction.SpaceLongPressAction &&
-                            spaceKeyLongPressBehavior.getValue() == SpaceLongPressBehavior.VoiceInputHold
-                        ) {
+                        if (action == KeyAction.SpaceLongPressAction) {
                             val press = view.trackedPress as? EditorSessionTracker.Token
                             if (press?.isCurrent() == true) onAction(KeyAction.VoiceInputHoldStart(press))
                         } else {
@@ -3010,6 +2971,7 @@ abstract class BaseKeyboard(
                     }
                 }
                 is KeyDef.Popup.LongPressKeyboard -> {
+                    if (voiceSpace) return@forEach
                     view.setOnLongClickListener { currentView ->
                         currentView as KeyView
                         dismissAllPopups()

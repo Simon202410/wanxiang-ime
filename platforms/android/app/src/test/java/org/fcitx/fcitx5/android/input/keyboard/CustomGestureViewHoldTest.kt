@@ -4,12 +4,19 @@ package org.fcitx.fcitx5.android.input.keyboard
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.core.view.allViews
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
+import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
+import org.fcitx.fcitx5.android.data.theme.ThemePreset
+import org.fcitx.fcitx5.android.input.EditorSessionTracker
 import org.fcitx.fcitx5.android.ui.main.settings.behavior.editor.EditorApplicationShadow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -106,6 +113,51 @@ class CustomGestureViewHoldTest {
                 touch(MotionEvent.ACTION_UP, 2)
                 assertEquals(listOf(press to false, press to true), ended)
                 assertEquals(0, clicks)
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun keyboardSpaceKeysDispatchVoiceWithTheSamePressOnRelease() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            SplitKeyboardStateManager.init(activity)
+            val editor = EditorSessionTracker().apply {
+                start(EditorSessionTracker.Editor("test", 1, 1, 0), restarting = false)
+            }
+            val actions = mutableListOf<KeyAction>()
+            val keyboard = object : BaseKeyboard(activity, ThemePreset.PixelLight,
+                { listOf(listOf(SpaceKey(percentWidth = 0.6f), MiniSpaceKey(percentWidth = 0.4f))) }) {
+                override fun currentLayoutSignature() = "voice-space"
+            }
+            keyboard.captureSpaceEditor = editor::capture
+            keyboard.keyActionListener = KeyActionListener { action, _ -> actions.add(action) }
+            activity.setContentView(keyboard)
+            keyboard.setViewTreeLifecycleOwner(activity)
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(60, View.MeasureSpec.EXACTLY))
+            keyboard.layout(0, 0, 400, 60)
+
+            for (id in listOf(R.id.button_space, R.id.button_mini_space)) {
+                val key = keyboard.allViews.filterIsInstance<KeyView>().single { it.def.viewId == id }
+                val down = SystemClock.uptimeMillis()
+                fun touch(action: Int) {
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        key.width / 2f, key.height / 2f, 0)
+                    try { key.onTouchEvent(event) } finally { event.recycle() }
+                }
+                actions.clear()
+                touch(MotionEvent.ACTION_DOWN)
+                val main = shadowOf(Looper.getMainLooper())
+                main.idleFor(Duration.ofMillis(CustomGestureView.longPressDelay.toLong() + 1))
+                val start = actions.single() as KeyAction.VoiceInputHoldStart
+                touch(MotionEvent.ACTION_UP)
+                assertEquals(2, actions.size)
+                val end = actions.last() as KeyAction.VoiceInputHoldEnd
+                assertSame(start.press, end.press)
+                assertEquals(false, end.cancelled)
             }
         } finally {
             controller.pause().stop().destroy()
