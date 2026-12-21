@@ -216,7 +216,7 @@ class SettingsEntryNavigationTest {
         assertEquals(listOf(R.string.about), indexed.pathRes)
     }
 
-    @Test fun offlineVoiceOpensFromHomeAndJsToolsOpenFromConvenience() = page { activity, current ->
+    @Test fun voiceServiceAndOfflineModelOpenFromHomeAndJsToolsRemainInConvenience() = page { activity, current ->
         shadowOf(activity.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         current().preferenceScreen.find(activity.getString(R.string.settings_group_convenience)).performClick()
         val convenience = current() as SettingsGroupFragment
@@ -229,10 +229,15 @@ class SettingsEntryNavigationTest {
         assertFalse(inputGroup.entries(activity).any { it.title == R.string.keyboard_category_voice })
         current().preferenceScreen.find(voiceTitle).performClick()
         val voice = current() as KeyboardGroupFragment
-        val model = voice.preferenceScreen.entries().single()
+        val entries = voice.preferenceScreen.entries()
+        assertEquals(listOf(KeyboardGroupFragment.VOICE_SERVICE_KEY, KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY,
+            KeyboardGroupFragment.VOICE_PLUGINS_KEY), entries.map { it.key })
+        assertEquals(activity.getString(R.string.offline_voice_model_title), entries.first().summary)
+        val model = entries[1]
         assertEquals(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY, model.key)
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
-        assertNull(voice.findPreference<Preference>("tool_js_voice_plugins"))
+        entries.last().performClick()
+        assertEquals(JsVoicePluginsActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
         model.performClick()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         try {
@@ -251,6 +256,9 @@ class SettingsEntryNavigationTest {
         val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
         assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
         assertEquals(model.key, modelEntry.preferenceKey)
+        val serviceEntry = index.single { it.titleRes == R.string.voice_service_title }
+        assertEquals(modelEntry.route, serviceEntry.route)
+        assertEquals(KeyboardGroupFragment.VOICE_SERVICE_KEY, serviceEntry.preferenceKey)
         val voiceEntry = index.single { it.titleRes == R.string.keyboard_category_voice }
         assertEquals(voiceEntry.route, modelEntry.route)
         assertEquals(listOf(R.string.settings_search_group_android), voiceEntry.pathRes)

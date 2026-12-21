@@ -557,7 +557,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
 
     private fun replaceInputView(theme: Theme): InputView {
         // An input view swap ends the touch stream before the old keyboard loses its listeners.
-        VoiceInputProviderManager.cancelOfflineHold(this)
+        VoiceInputProviderManager.cancelVoiceHold(this)
         val startedAt = SystemClock.elapsedRealtime()
         val newInputView = InputView(this, fcitx, theme)
         setInputView(newInputView)

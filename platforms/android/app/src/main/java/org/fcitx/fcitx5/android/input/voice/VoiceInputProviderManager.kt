@@ -31,6 +31,9 @@ import org.fcitx.fcitx5.android.core.CapabilityFlag
 import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.EditorSessionTracker
+import org.fcitx.fcitx5.android.input.voice.js.JsVoiceInputProvider
+import org.fcitx.fcitx5.android.input.voice.js.JsVoiceProviders
+import org.fcitx.fcitx5.android.input.voice.js.JsVoiceSelection
 import org.fcitx.fcitx5.android.ui.main.settings.voice.VoiceInputPermissionActivity
 import org.fcitx.fcitx5.android.utils.appContext
 import org.fcitx.fcitx5.android.utils.LogTag
@@ -150,7 +153,7 @@ object VoiceInputProviderManager {
     }.map { it + VoiceInputIpc.SERVICE_ACTION_SUFFIX }
 
     private var activeConnection: ServiceConnection? = null
-    private var activeProvider: VoiceInputBackend? = null
+    @Volatile private var activeProvider: VoiceInputBackend? = null
     private val providerDeathLink = VoiceProviderDeathLink()
     private var activeCallback: VoiceInputEvents? = null
     private var activeEditorSession: EditorSessionTracker.Token? = null
@@ -177,7 +180,7 @@ object VoiceInputProviderManager {
     private var floatingFallbackActive = false
     private var floatingFallbackComponent: ComponentName? = null
     private var warmConnectionReleaseGeneration = 0
-    private var offlineHoldPress: Any? = null
+    private var voiceHoldPress: Any? = null
     @Volatile private var voiceSessionTerminalized = false
 
     /**
@@ -310,7 +313,21 @@ object VoiceInputProviderManager {
     fun isActive(): Boolean =
         floatingFallbackActive || sessionActive || activeCallback != null || activeCapture != null
 
-    internal fun startOfflineHold(service: FcitxInputMethodService, press: Any) {
+    internal fun invalidateProvider(id: String) {
+        val backend = activeProvider as? JsVoiceInputProvider ?: return
+        if (backend.pluginId != id) return
+        backend.stopSession()
+        ContextCompat.getMainExecutor(appContext).execute {
+            if (activeProvider !== backend) return@execute
+            activeCallback?.onError(VoiceInputIpc.ErrorCodes.NOT_AVAILABLE,
+                appContext.getString(R.string.voice_error_disconnected))
+        }
+    }
+
+    private fun isInProcessBackend() =
+        activeProvider === OfflineVoiceInputBackend || activeProvider is JsVoiceInputProvider
+
+    internal fun startVoiceHold(service: FcitxInputMethodService, press: Any) {
         if (isActive() || !service.isInputViewShown || service.jsAppInputConnection != null) return
         val info = service.currentInputEditorInfo ?: return
         if (CapabilityFlags.fromEditorInfo(info).has(CapabilityFlag.Password)) return
@@ -318,31 +335,36 @@ object VoiceInputProviderManager {
             voiceErrorCallback?.invoke(service.getString(R.string.offline_voice_unlock_required))
             return
         }
-        if (OfflineVoiceModel.installed(service) == null) {
+        val cloud = JsVoiceSelection.selected()
+        if (cloud == null && OfflineVoiceModel.installed(service) == null) {
             OfflineVoiceModelDialog.show(service)
             return
         }
         if (VoiceInputPermissionActivity.requestIfNeeded(service)) return
         start(
             service = service,
-            id = OfflineVoiceInputBackend.ID,
+            id = cloud?.id ?: OfflineVoiceInputBackend.ID,
+            cloud = cloud,
             onReady = { voiceReadyCallback?.invoke() },
             onPartialResult = {},
-            onError = { voiceErrorCallback?.invoke(it) },
+            onError = { message ->
+                voiceErrorCallback?.invoke(message)
+                    ?: android.widget.Toast.makeText(service, message, android.widget.Toast.LENGTH_LONG).show()
+            },
             onLevel = { voiceLevelCallback?.invoke(it) },
             onFinished = { voiceFinishedCallback?.invoke() },
             onStatus = { voiceStatusCallback?.invoke(it) },
         )
-        if (sessionActive) offlineHoldPress = press
+        if (sessionActive) voiceHoldPress = press
     }
 
-    internal fun cancelOfflineHold(service: FcitxInputMethodService) {
-        if (offlineHoldPress != null) stop(service)
+    internal fun cancelVoiceHold(service: FcitxInputMethodService) {
+        if (voiceHoldPress != null) stop(service)
     }
 
-    internal fun endOfflineHold(service: FcitxInputMethodService, press: Any, cancelled: Boolean) {
-        if (offlineHoldPress !== press) return
-        offlineHoldPress = null
+    internal fun endVoiceHold(service: FcitxInputMethodService, press: Any, cancelled: Boolean) {
+        if (voiceHoldPress !== press) return
+        voiceHoldPress = null
         if (cancelled || activeEditorSession?.isCurrent() != true) {
             stop(service)
         } else {
@@ -394,6 +416,7 @@ object VoiceInputProviderManager {
     private fun start(
         service: FcitxInputMethodService,
         id: String,
+        cloud: JsVoiceProviders.Spec?,
         onReady: () -> Unit,
         onPartialResult: (String) -> Unit,
         onError: (String) -> Unit,
@@ -440,7 +463,7 @@ object VoiceInputProviderManager {
                     // Releasing Space while a model is loading must not start
                     // recording again when its delayed onReady finally arrives.
                     if (finishing) {
-                        if (activeProvider === OfflineVoiceInputBackend) {
+                        if (isInProcessBackend()) {
                             if (!sessionReady) {
                                 sessionReady = true
                                 startFeedFromPreRoll(service)
@@ -541,21 +564,32 @@ object VoiceInputProviderManager {
             if (isCurrentVoiceSession(generation, callback)) sessionStartedCallback?.invoke()
         }
 
+        // Configure before capture so even a short press uses the script's declared rate.
+        val backend = when {
+            cloud != null -> JsVoiceProviders.backend(cloud)
+            id == OfflineVoiceInputBackend.ID -> OfflineVoiceInputBackend
+            else -> null
+        }
+        if (backend != null) {
+            activeProviderId = id
+            activeProvider = backend
+            activeSessionConfig = getPreferredSessionConfig(backend)
+        }
         startPreRollCapture(service, { callback.onVolumeLevel(it) },
             { callback.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, it) })
         if (!isCurrentVoiceSession(generation, callback)) return
 
-        if (id == OfflineVoiceInputBackend.ID) {
-            activeProviderId = id
-            activeProvider = OfflineVoiceInputBackend
-            activeSessionConfig = SessionConfig()
-            onStatus(service.getString(R.string.voice_status_loading))
-            OfflineVoiceInputBackend.startSession(callback)
+        if (backend != null) {
+            if (cloud == null) onStatus(service.getString(R.string.voice_status_loading))
+            if (!callProviderSafely({ callback.onError(VoiceInputIpc.ErrorCodes.UNKNOWN, it) }) {
+                    configureProvider(backend, activeSessionConfig)
+                    backend.startSession(callback)
+                }) return
             service.lifecycleScope.launch {
                 delay(ACTIVE_READY_TIMEOUT_MS)
                 if (isCurrentVoiceSession(generation, callback) && !sessionReady) {
                     callback.onError(VoiceInputIpc.ErrorCodes.NOT_AVAILABLE,
-                        service.getString(R.string.offline_voice_recognition_failed))
+                        service.getString(if (cloud == null) R.string.offline_voice_recognition_failed else R.string.voice_error_disconnected))
                 }
             }
             return
@@ -581,7 +615,7 @@ object VoiceInputProviderManager {
                     releaseProviderConnection(service, callStopSession = true)
                     // activeProvider is now null, so this re-entry takes the cold-bind
                     // path (with its own bounded retry), not the warm-reuse path.
-                    start(service, id, onReady, onPartialResult, onError, onLevel, onFinished, onStatus)
+                    start(service, id, cloud, onReady, onPartialResult, onError, onLevel, onFinished, onStatus)
                 }
             }
             return
@@ -874,7 +908,7 @@ object VoiceInputProviderManager {
             preRollBuffer.clear()
             preRollActive = true
         }
-        val preRollConfig = VoiceInputAudioCapture.Config()
+        val preRollConfig = if (isInProcessBackend()) activeSessionConfig.audio else VoiceInputAudioCapture.Config()
         val capture = VoiceInputAudioCapture(
             context = service,
             config = preRollConfig,
@@ -926,7 +960,7 @@ object VoiceInputProviderManager {
         val duplicateReady = readyHandledGeneration == sessionGeneration
         readyHandledGeneration = sessionGeneration
         val preRollCapture = activeCapture
-        val configMatches = activeSessionConfig.audio == VoiceInputAudioCapture.Config()
+        val configMatches = isInProcessBackend() || activeSessionConfig.audio == VoiceInputAudioCapture.Config()
         if (preRollCapture == null || !configMatches) {
             if (duplicateReady && preRollCapture != null) {
                 // Already capturing for this session: a repeated onReady must not tear the
@@ -1200,9 +1234,9 @@ object VoiceInputProviderManager {
             runCatching { it.stop() }.onFailure { Timber.w(it, "capture stop") }
         }
         activeCapture = null
-        // The local model may still be loading when a short utterance ends. Keep the
+        // The model may still be loading or the socket connecting on release. Keep the
         // recorded audio for onReady, which drains it without restarting AudioRecord.
-        if (activeProvider === OfflineVoiceInputBackend && !sessionReady) return
+        if (isInProcessBackend() && !sessionReady) return
         resetPreRoll()
         finishAfterDraining(context)
     }
@@ -1215,16 +1249,16 @@ object VoiceInputProviderManager {
         val feedJob = activeAudioFeedJob
         val scope = (context as? FcitxInputMethodService)?.lifecycleScope
         if (queue != null && feedJob != null && scope != null) {
-            val offline = activeProvider === OfflineVoiceInputBackend
-            val timeout = if (offline) MAX_BUFFERED_AUDIO_MS else FEED_DRAIN_TIMEOUT_MS
+            val inProcess = isInProcessBackend()
+            val timeout = if (inProcess) MAX_BUFFERED_AUDIO_MS else FEED_DRAIN_TIMEOUT_MS
             scope.launch {
                 queue.close()
                 val drained = withTimeoutOrNull(timeout) { feedJob.join() } != null
                 if (!drained) logW("feed queue drain timed out before endStream")
-                if (!drained && offline) {
+                if (!drained && inProcess) {
                     if (isCurrentVoiceSession(generation, callback)) {
                         callback?.onError(VoiceInputIpc.ErrorCodes.UNKNOWN,
-                            context.getString(R.string.offline_voice_recognition_failed))
+                            context.getString(R.string.voice_error_failed))
                     }
                     return@launch
                 }
@@ -1253,11 +1287,13 @@ object VoiceInputProviderManager {
         }
         finishWatchdogJob?.cancel()
         finishWatchdogJob = service.lifecycleScope.launch {
-            delay(FINISH_WATCHDOG_MS)
+            val budget = if (activeProvider is JsVoiceInputProvider) JsVoiceInputProvider.FINISH_WATCHDOG_MS
+                else FINISH_WATCHDOG_MS
+            delay(budget)
             // A newer session already started, or the provider answered and cleared
             // `finishing` — either way there is nothing to force.
             if (!isCurrentVoiceSession(generation, callback) || !finishing) return@launch
-            logW("provider did not acknowledge endStream in ${FINISH_WATCHDOG_MS}ms; forcing teardown")
+            logW("provider did not acknowledge endStream in ${budget}ms; forcing teardown")
             Timber.w("Voice provider did not acknowledge endStream; forcing teardown")
             runCatching { service.clearVoiceComposingText() }
             val editor = activeEditorSession
@@ -1323,7 +1359,7 @@ object VoiceInputProviderManager {
         }
         activeCallback = null
         activeEditorSession = null
-        offlineHoldPress = null
+        voiceHoldPress = null
         finishing = false
         sessionActive = false
         floatingFallbackActive = false

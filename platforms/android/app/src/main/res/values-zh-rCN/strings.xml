@@ -1218,14 +1218,14 @@
     <string name="js_voice_undeclared_host">插件要连接的域名未获授权：%1$s</string>
 
     <string name="js_voice_plugins_title">JS 插件设置</string>
-    <string name="js_voice_plugins_summary">管理内置和导入的 JS 工具</string>
+    <string name="js_voice_plugins_summary">管理 JS 工具和语音服务</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">移除插件？</string>
     <string name="js_voice_plugins_delete_message">将移除 %1$s。已保存的设置与密钥会保留。</string>
     <string name="js_voice_plugins_delete_confirm">移除</string>
     <string name="js_voice_plugins_deleted">已移除 %1$s</string>
     <string name="js_voice_import">导入插件…</string>
-    <string name="js_voice_import_summary">选择 JS 工具的 .js 文件</string>
+    <string name="js_voice_import_summary">选择 JS 工具或语音插件的 .js 文件</string>
     <string name="js_voice_import_loading">正在识别插件…</string>
     <string name="js_voice_import_dialog_title">导入插件</string>
     <string name="js_voice_import_dialog_confirm">导入</string>

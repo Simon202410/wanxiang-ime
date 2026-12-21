@@ -1171,14 +1171,14 @@
     <string name="js_voice_undeclared_host">外掛要連線的網域未獲授權：%1$s</string>
 
     <string name="js_voice_plugins_title">JS 外掛設定</string>
-    <string name="js_voice_plugins_summary">管理內建和匯入的 JS 工具</string>
+    <string name="js_voice_plugins_summary">管理 JS 工具和語音服務</string>
     <string name="js_voice_plugins_entry_summary">v%1$s · %2$s</string>
     <string name="js_voice_plugins_delete_title">移除外掛？</string>
     <string name="js_voice_plugins_delete_message">將移除 %1$s。已儲存的設定與金鑰會保留。</string>
     <string name="js_voice_plugins_delete_confirm">移除</string>
     <string name="js_voice_plugins_deleted">已移除 %1$s</string>
     <string name="js_voice_import">匯入外掛…</string>
-    <string name="js_voice_import_summary">選擇 JS 工具的 .js 檔案</string>
+    <string name="js_voice_import_summary">選擇 JS 工具或語音外掛的 .js 檔案</string>
     <string name="js_voice_import_loading">正在辨識外掛…</string>
     <string name="js_voice_import_dialog_title">匯入外掛</string>
     <string name="js_voice_import_dialog_confirm">匯入</string>

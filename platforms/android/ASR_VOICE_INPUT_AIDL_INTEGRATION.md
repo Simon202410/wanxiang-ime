@@ -2,7 +2,7 @@
 
 本文说明万象拼音的语音输入桥接协议（IME 录音、插件识别）。正式宿主应用 ID 为 `wanxiang.pinyin.ime`，Debug 为 `wanxiang.pinyin.ime.debug`。主程序只查询当前宿主 ID 对应的 Action，不再扫描旧宿主 ID；AIDL 接口包名保持不变。
 
-日常语音输入由[按住空格的万象离线语音](docs/offline-voice.md)提供。本文保留 AIDL 兼容协议说明。
+日常语音输入支持[长按空格使用离线模型或 JS 语音服务](docs/offline-voice.md)。本文保留 AIDL 兼容协议说明。
 
 ## 1. 协议文件（必须保持包名）
 

@@ -50,7 +50,7 @@ class VoiceFinishIntegrationTest {
     private val fields = listOf("activeProvider", "activeCallback", "activeEditorSession", "sessionGeneration",
         "sessionActive", "voiceSessionTerminalized", "finishing", "floatingFallbackActive",
         "activeAudioFeedQueue", "activeAudioFeedJob", "activeCapture", "finishWatchdogJob",
-        "sessionReady", "preRollActive", "offlineHoldPress")
+        "sessionReady", "preRollActive", "voiceHoldPress")
     private lateinit var saved: Map<String, Any?>
     private val feed = Job()
     private val queue = Channel<Any>(2)
@@ -121,16 +121,16 @@ class VoiceFinishIntegrationTest {
 
     @Test fun onlyThePressThatStartedRecordingCanFinishWhileTheModelLoads() {
         val press = Any()
-        ReflectionHelpers.setField(manager, "offlineHoldPress", press)
+        ReflectionHelpers.setField(manager, "voiceHoldPress", press)
         ReflectionHelpers.setField(manager, "activeProvider", OfflineVoiceInputBackend)
         ReflectionHelpers.setField(manager, "sessionReady", false)
         ReflectionHelpers.setField(manager, "preRollActive", true)
-        manager.endOfflineHold(service, Any(), cancelled = false)
+        manager.endVoiceHold(service, Any(), cancelled = false)
         assertFalse(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
-        manager.endOfflineHold(service, press, cancelled = false)
+        manager.endVoiceHold(service, press, cancelled = false)
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
-        assertNull(ReflectionHelpers.getField<Any?>(manager, "offlineHoldPress"))
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "voiceHoldPress"))
         assertTrue(ReflectionHelpers.getField<Boolean>(manager, "preRollActive"))
         assertFalse(queue.isClosedForSend)
         assertNull(ReflectionHelpers.getField<Job?>(manager, "finishWatchdogJob"))
@@ -138,13 +138,13 @@ class VoiceFinishIntegrationTest {
 
     @Test fun cancellingTheOwningPressDiscardsTheStream() {
         val press = Any()
-        ReflectionHelpers.setField(manager, "offlineHoldPress", press)
-        manager.endOfflineHold(service, press, cancelled = true)
+        ReflectionHelpers.setField(manager, "voiceHoldPress", press)
+        manager.endVoiceHold(service, press, cancelled = true)
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(manager.isActive())
         assertTrue(queue.isClosedForSend)
         assertEquals(0, original.ends)
-        assertNull(ReflectionHelpers.getField<Any?>(manager, "offlineHoldPress"))
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "voiceHoldPress"))
     }
 
     @Test fun staleFinishAfterTheSessionEndsDoesNotStartFinishingAgain() {
