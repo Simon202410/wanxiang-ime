@@ -22,6 +22,9 @@ internal object JsVoiceSelection {
             JsVoiceServices.catalog(Locale.getDefault().toLanguageTag(), excludePluginId = id)
         else emptyList()
 
+    /** Only saved, authorized services with a valid configuration belong in the picker. */
+    suspend fun available(): List<JsVoiceProviders.Spec> = JsVoiceProviders.all().filter { ready(it) }
+
     /** Description runs with stub bindings only, without microphone or network privileges. */
     suspend fun ready(spec: JsVoiceProviders.Spec): Boolean {
         if (!spec.hasVoice || !prefs().contains(savedKey(spec.id))) return false

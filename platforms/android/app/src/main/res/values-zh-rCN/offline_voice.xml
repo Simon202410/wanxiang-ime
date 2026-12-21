@@ -27,8 +27,6 @@
     <string name="js_voice_provider_tencent_asr">腾讯云语音</string>
     <string name="js_voice_provider_qwen_asr">通义千问语音</string>
     <string name="voice_service_title">语音服务</string>
-    <string name="voice_plugins_hint">在线识别会发送录音。请先配置并保存插件，再到「语音服务」中选择。</string>
-    <string name="voice_configure_service">%1$s · 去配置</string>
     <string name="voice_invalid_field">请检查「%1$s」是否已正确填写。</string>
     <string name="voice_save">保存并授权</string>
     <string name="voice_save_hint">修改后请在这里确认接收音频的域名并保存。未保存的修改不会生效。</string>

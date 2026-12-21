@@ -27,8 +27,6 @@
     <string name="js_voice_provider_tencent_asr">Tencent Cloud ASR</string>
     <string name="js_voice_provider_qwen_asr">Qwen ASR</string>
     <string name="voice_service_title">Voice service</string>
-    <string name="voice_plugins_hint">Online services receive your audio. Configure and save a plugin before selecting it.</string>
-    <string name="voice_configure_service">%1$s · Set up</string>
     <string name="voice_invalid_field">Check the required field %1$s.</string>
     <string name="voice_save">Save and authorize</string>
     <string name="voice_save_hint">Changes take effect only after saving. Check the destinations before authorizing.</string>

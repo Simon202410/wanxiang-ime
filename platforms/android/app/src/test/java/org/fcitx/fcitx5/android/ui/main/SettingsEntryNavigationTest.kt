@@ -230,14 +230,13 @@ class SettingsEntryNavigationTest {
         current().preferenceScreen.find(voiceTitle).performClick()
         val voice = current() as KeyboardGroupFragment
         val entries = voice.preferenceScreen.entries()
-        assertEquals(listOf(KeyboardGroupFragment.VOICE_SERVICE_KEY, KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY,
-            KeyboardGroupFragment.VOICE_PLUGINS_KEY), entries.map { it.key })
+        assertEquals(listOf(KeyboardGroupFragment.VOICE_SERVICE_KEY, KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY),
+            entries.map { it.key })
+        assertEquals(activity.getString(R.string.voice_service_title), entries.first().title)
         assertEquals(activity.getString(R.string.offline_voice_model_title), entries.first().summary)
         val model = entries[1]
         assertEquals(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY, model.key)
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
-        entries.last().performClick()
-        assertEquals(JsVoicePluginsActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
         model.performClick()
         val dialog = ShadowDialog.getLatestDialog() as AlertDialog
         try {
