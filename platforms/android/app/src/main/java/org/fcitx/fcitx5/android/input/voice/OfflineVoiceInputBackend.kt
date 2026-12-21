@@ -43,6 +43,18 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
         var receivedAudio = false
     }
 
+    /** Run on the same serial worker as startSession/removeModel. Never open a stream or recorder. */
+    suspend fun prewarm() = withContext(worker) {
+        if (current.get() != null) return@withContext
+        if (recognizer == null) {
+            val dir = OfflineVoiceModel.installed(appContext) ?: return@withContext
+            recognizer = createRecognizer(dir)
+        }
+        // A hold arriving during native initialization reuses the same recognizer. If the
+        // keyboard closed during loading the idle timer still owns the native allocation.
+        releaseWhenIdle()
+    }
+
     override fun startSession(callback: VoiceInputEvents) {
         val session = Session(callback)
         val previous = current.getAndSet(session)

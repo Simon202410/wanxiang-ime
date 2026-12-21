@@ -194,6 +194,18 @@ internal object JsVoiceProviders {
         return JsVoiceScript.describe(readScript(spec), locale)
     }
 
+    // Load the local runtime and the shared client once. Do not execute plugins, read keys,
+    // resolve hosts, open sockets, or retain a live JavaScript context before a voice hold.
+    private val voiceRuntimeReady by lazy {
+        JsVoiceRuntime.create().close()
+        http
+        Unit
+    }
+
+    fun prewarm() {
+        voiceRuntimeReady
+    }
+
     fun backend(spec: Spec): JsVoiceInputProvider {
         require(spec.hasVoice)
         return JsVoiceInputProvider(

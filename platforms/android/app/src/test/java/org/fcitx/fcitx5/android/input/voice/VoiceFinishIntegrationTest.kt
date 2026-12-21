@@ -147,6 +147,25 @@ class VoiceFinishIntegrationTest {
         assertNull(ReflectionHelpers.getField<Any?>(manager, "voiceHoldPress"))
     }
 
+    @Test fun hidingKeyboardCancelsPendingWarmupAndStopsCaptureEvenBeforeReady() {
+        val capture = VoiceInputAudioCapture(service, onPcm = { _, _, _, _ -> }, onError = { fail(it) })
+        ReflectionHelpers.setField(capture, "running", true)
+        ReflectionHelpers.setField(manager, "activeCapture", capture)
+        ReflectionHelpers.setField(manager, "sessionReady", false)
+        ReflectionHelpers.setField(manager, "voiceHoldPress", Any())
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "prepareVoiceInput")
+        val job = ReflectionHelpers.getField<Job>(service, "voiceWarmup")
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "finishVoiceInput")
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "finishVoiceInput")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(job.isCancelled)
+        assertFalse(ReflectionHelpers.getField<Boolean>(capture, "running"))
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "activeCapture"))
+        assertNull(ReflectionHelpers.getField<Any?>(manager, "voiceHoldPress"))
+        assertFalse(manager.isActive())
+        assertEquals(0, original.ends)
+    }
+
     @Test fun staleFinishAfterTheSessionEndsDoesNotStartFinishingAgain() {
         ReflectionHelpers.setField(manager, "activeCallback", null)
         ReflectionHelpers.setField(manager, "sessionActive", false)

@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -327,10 +328,33 @@ object VoiceInputProviderManager {
     private fun isInProcessBackend() =
         activeProvider === OfflineVoiceInputBackend || activeProvider is JsVoiceInputProvider
 
+    private fun canUseVoice(service: FcitxInputMethodService): Boolean {
+        if (isActive() || !service.isInputViewShown || service.jsAppInputConnection != null) return false
+        val info = service.currentInputEditorInfo ?: return false
+        return !CapabilityFlags.fromEditorInfo(info).has(CapabilityFlag.Password)
+    }
+
+    internal suspend fun prewarm(service: FcitxInputMethodService) {
+        if (!canUseVoice(service)) return
+        try {
+            withContext(Dispatchers.IO) {
+                if (!OfflineVoiceModel.isUnlocked(service) || !VoiceInputAudioCapture.hasPermission(service)) {
+                    return@withContext
+                }
+                if (JsVoiceSelection.selected() == null) OfflineVoiceInputBackend.prewarm()
+                else JsVoiceProviders.prewarm()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Timber.w(error, "Voice warmup failed, will retry on hold")
+        } catch (error: LinkageError) {
+            Timber.w(error, "Voice runtime unavailable during warmup")
+        }
+    }
+
     internal fun startVoiceHold(service: FcitxInputMethodService, press: Any) {
-        if (isActive() || !service.isInputViewShown || service.jsAppInputConnection != null) return
-        val info = service.currentInputEditorInfo ?: return
-        if (CapabilityFlags.fromEditorInfo(info).has(CapabilityFlag.Password)) return
+        if (!canUseVoice(service)) return
         if (!OfflineVoiceModel.isUnlocked(service)) {
             voiceErrorCallback?.invoke(service.getString(R.string.offline_voice_unlock_required))
             return

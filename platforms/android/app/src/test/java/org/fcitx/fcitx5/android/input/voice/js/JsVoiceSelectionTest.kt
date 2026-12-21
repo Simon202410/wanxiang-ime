@@ -13,6 +13,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
 class JsVoiceSelectionTest {
+    @Test fun localWarmupDoesNotStartRecordingSelectOrAuthorizeAnyService() = runBlocking {
+        val manager = org.fcitx.fcitx5.android.input.voice.VoiceInputProviderManager
+        val spec = requireNotNull(JsVoiceProviders.specOf("js:doubao-asr"))
+        JsVoiceHostPermissions.revoke(spec.id)
+        JsVoiceProviders.prewarm()
+        JsVoiceProviders.prewarm()
+        org.fcitx.fcitx5.android.input.voice.OfflineVoiceInputBackend.prewarm()
+        assertFalse(manager.isActive())
+        assertFalse(JsVoiceHostPermissions.isApproved(spec.id, spec.hosts))
+        assertNull(JsVoiceSelection.selected())
+    }
+
     @Test fun bundledFormsRequireOnlyActiveCredentialsAndValidDestinations() = runBlocking {
         for (id in listOf("js:doubao-asr", "js:tencent-asr", "js:qwen-asr")) {
             val spec = requireNotNull(JsVoiceProviders.specOf(id))
