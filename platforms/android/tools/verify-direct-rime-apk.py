@@ -178,8 +178,8 @@ def verify(path):
         assert settings == ["config_version: '0'", "schema_list: []"], "Shared workspace must be empty"
         descriptor = json.loads(apk.read("assets/descriptor.json"))
         for service in ("doubao", "tencent", "qwen"):
-            path = f"assets/bundled/js-voice/{service}-asr.js"
-            assert path in names and b"voice.asr" in apk.read(path), f"Missing JS voice service: {service}"
+            script_name = f"assets/bundled/js-voice/{service}-asr.js"
+            assert script_name in names and b"voice.asr" in apk.read(script_name), f"Missing JS voice service: {service}"
         voice_license_files = {
             "X-ASR-LICENSE.txt", "sherpa-onnx-LICENSE.txt",
             "onnxruntime-LICENSE.txt", "onnxruntime-ThirdPartyNotices.txt",
