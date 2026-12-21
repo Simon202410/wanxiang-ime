@@ -399,8 +399,6 @@
     <string name="show_lang_switch_key">显示方案切换键</string>
     <string name="horizontal_candidate_style">横向候选词样式</string>
     <string name="code_choice_settings">编码筛选器</string>
-    <string name="code_choice_second_layer">第二层筛选</string>
-    <string name="code_choice_second_layer_summary">选定编码后，继续显示该编码下可细分的选项。</string>
     <string name="code_choice_display">筛选项显示</string>
     <string name="code_choice_display_original">输入编码</string>
     <string name="code_choice_display_converted">可读标签</string>

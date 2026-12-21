@@ -411,8 +411,6 @@
     <string name="show_lang_switch_key">Show schema switch key</string>
     <string name="horizontal_candidate_style">Horizontal candidate style</string>
     <string name="code_choice_settings">Code selector</string>
-    <string name="code_choice_second_layer">Second-level filtering</string>
-    <string name="code_choice_second_layer_summary">Show finer options for a code after selecting it.</string>
     <string name="code_choice_display">Filter label display</string>
     <string name="code_choice_display_original">Input codes</string>
     <string name="code_choice_display_converted">Readable labels</string>

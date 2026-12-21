@@ -345,8 +345,6 @@
     <string name="show_lang_switch_key">顯示方案切換鍵</string>
     <string name="horizontal_candidate_style">橫向候選詞樣式</string>
     <string name="code_choice_settings">編碼篩選器</string>
-    <string name="code_choice_second_layer">第二層篩選</string>
-    <string name="code_choice_second_layer_summary">選定編碼後，繼續顯示該編碼下可細分的選項。</string>
     <string name="code_choice_display">篩選項目顯示</string>
     <string name="code_choice_display_original">輸入編碼</string>
     <string name="code_choice_display_converted">易讀標籤</string>
