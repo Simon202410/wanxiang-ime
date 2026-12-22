@@ -65,13 +65,16 @@ def build_rule():
     )
     sign = pynini.cross("负", "-").ques
 
-    # 幺 marks digit-by-digit reading. Keep short names such as 幺幺 intact.
+    # 幺 and longer runs with zero signal digit-by-digit reading.
     arabic_digit = pynini.union(*"0123456789")
     written_digit = digit | write_zero | arabic_digit
     serial_digit = written_digit | pynini.cross("幺", "1")
     serial_chars = pynini.project(serial_digit, "input").star
     digit_sequence = pynini.closure(serial_digit, 3)
-    serial_number = ((serial_chars + "幺" + serial_chars) @ digit_sequence).optimize()
+    serial_number = (
+        ((serial_chars + "幺" + serial_chars) @ digit_sequence)
+        | ((serial_chars + (zero | "0") + serial_chars) @ pynini.closure(serial_digit, 5))
+    ).optimize()
 
     # Explicit labels and actions also disambiguate sequences without 幺.
     number_label = pynini.union(
