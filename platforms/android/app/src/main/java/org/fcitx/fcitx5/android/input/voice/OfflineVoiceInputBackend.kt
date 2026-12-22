@@ -20,6 +20,7 @@ import org.fcitx.fcitx5.android.common.ipc.VoiceInputIpc
 import org.fcitx.fcitx5.android.utils.appContext
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
 /** Native recognizer and streams are owned by one worker. The IME owns recording and its PCM queue. */
@@ -27,14 +28,13 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
     const val ID = "offline:x-asr"
     private const val SAMPLE_RATE = VoiceInputAudioCapture.DEFAULT_SAMPLE_RATE
     private const val IDLE_RELEASE_MS = 60_000L
-    private const val TAIL_PADDING_MS = 960
 
     private val worker = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + worker)
     private val current = AtomicReference<Session?>(null)
     private var recognizer: OnlineRecognizer? = null
     private var idleRelease: Job? = null
-    private val tailPadding = FloatArray(SAMPLE_RATE * TAIL_PADDING_MS / 1000)
+    private val tailPadding = FloatArray(SAMPLE_RATE * OfflineVoiceModel.TAIL_PADDING_MS / 1000)
 
     private class Session(val callback: VoiceInputEvents) {
         var stream: OnlineStream? = null
@@ -109,7 +109,7 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
                 val engine = checkNotNull(recognizer)
                 val stream = checkNotNull(session.stream)
                 val text = if (session.receivedAudio) {
-                    // Allow two encoder steps for the lookahead at the last partial block.
+                    // Flush the encoder lookahead so the last words can be decoded.
                     stream.acceptWaveform(tailPadding, SAMPLE_RATE)
                     stream.inputFinished()
                     decodeReady(engine, stream, session)
@@ -198,6 +198,27 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
         engine?.release()
     }
 
+    private fun numberRulesPath(): String {
+        val rules = File(appContext.codeCacheDir, "offline-voice-number-itn.fst")
+        if (rules.isFile) return rules.path
+
+        return try {
+            val pending = File.createTempFile("voice-number-itn-", ".fst", appContext.codeCacheDir)
+            try {
+                appContext.assets.open("offline-voice/number-itn.fst").use { input ->
+                    pending.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (!pending.renameTo(rules)) throw IOException("Cannot cache offline voice number rules")
+                rules.path
+            } finally {
+                pending.delete()
+            }
+        } catch (error: IOException) {
+            Timber.w(error, "Preparing offline voice number rules")
+            ""
+        }
+    }
+
     private fun createRecognizer(dir: File) = OnlineRecognizer(
         config = OnlineRecognizerConfig(
             modelConfig = OnlineModelConfig(
@@ -210,6 +231,7 @@ internal object OfflineVoiceInputBackend : VoiceInputBackend {
                 numThreads = 2,
             ),
             enableEndpoint = false,
+            ruleFsts = numberRulesPath(),
         ),
     )
 }

@@ -25,16 +25,20 @@
 
 旧工具栏配置里的麦克风会在读取时跳过。语音插件和文字工具统一在「便捷功能 → JS 插件设置」里管理。
 
+离线语音会把明确的中文数字写成阿拉伯数字。例如「二百五十」写作「250」，「二百五块」写作「250块」。「他是个二百五」里的「二百五」保留原样。数字规则随应用安装。
+
 ## 模型分发
 
-- 模型为 X-ASR 480 ms 中英流式带标点 INT8，固定使用 2026-06-05 发布包。压缩包 133,895,136 字节，SHA-256 为 `fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74`。
-- 下载先走 [CNB model Release](https://cnb.cool/amzxyz/rime-wanxiang/-/releases/tag/model)，失败时回退到 [sherpa-onnx 官方发布](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html#streaming-models)。CNB 保存官方原包。两个来源共用大小、校验值和归档结构。
-- 识别所需的三个 ONNX 文件和词表安装在应用私有的 `noBackupFilesDir/offline-voice`。安装从临时目录整体提交，取消下载时保留可续传的部分。
+- 模型为 X-ASR 160 ms 中英流式带标点 INT8，固定使用 2026-06-05 发布包。压缩包 133,898,007 字节，SHA-256 为 `8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399`。
+- 下载先走 [CNB model Release](https://cnb.cool/amzxyz/rime-wanxiang/-/releases/tag/model)，失败时回退到 [sherpa-onnx 官方发布](https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html#streaming-models)。两个来源均用官方原包的大小、校验值和归档结构校验。
+- 识别所需的三个 ONNX 文件和词表安装在应用私有的 `noBackupFilesDir/offline-voice`。安装从临时目录整体提交，取消下载时保留可续传的部分。已安装 480 ms 版的设备需要重新下载。160 ms 版安装成功后清理旧模型。
 
 ## 运行与验证
 
 录音、PCM 队列和输入框代次校验由现有语音管理器负责。内置识别器在输入法进程内通过 Kotlin 调用 sherpa-onnx 2.0.4，后台串行处理流状态，CPU 推理使用两线程，空闲 60 秒释放识别器。第三方 AIDL 兼容协议见 [ASR 语音接入说明](../ASR_VOICE_INPUT_AIDL_INTEGRATION.md)。
 
-结束录音后，直接向识别器补两个 480 ms 步长的静音帧。用官方归档中的 `test_wavs/0.wav` 回放时，500 ms 补帧得到「星期」，两个步长能得到完整的「星期三」。
+中文数字规则通过 sherpa-onnx 的 `ruleFsts` 加载。用 Pynini 2.1.7 运行 `python tools/build-offline-voice-number-itn.py` 可重新生成应用内的规则文件。用 kaldifst 运行 `python tools/test_offline_voice_number_itn.py` 可验证规则输出。
+
+结束录音后，直接向识别器补 640 ms 静音，供解码器识别句尾。桌面回放官方归档的 `test_wavs/0.wav` 时，补 320 ms 得到「星期」，补 640 ms 得到完整的「星期三」。
 
 设备验证应覆盖首次下载与移除、断网启动、短句在模型就绪前松手、多指松手顺序、触摸取消、切换输入框、静态语音图标与键面文字间距、点按与滑动空格、中英混读、句尾上屏、连续两轮语音和空闲释放。性能对照记录首字延迟、结束到上屏的延迟及推理前后的进程 PSS。
