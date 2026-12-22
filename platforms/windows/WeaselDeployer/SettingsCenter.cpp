@@ -3110,8 +3110,8 @@ class SettingsCenter {
     if (font_picker_open_) BuildFontOrder(roles[font_role_], width, y);
     // All three roles preview in the same embedded control, at their draft
     // sizes. Zero-sized labels/comments are intentionally not drawn.
-    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC", L"聪明的输入法懂我心意",
-        SS_OWNERDRAW | SS_NOPREFIX);
+    font_preview_hwnd_ = Control(page_hwnd_, L"STATIC",
+        weasel::font_preview::kCandidateSample, SS_OWNERDRAW | SS_NOPREFIX);
     Add(font_preview_hwnd_, kMargin, y, width, 130);
     y += 142;
   }
@@ -5532,7 +5532,7 @@ class SettingsCenter {
       const auto fonts = FontSeed();
       if (!weasel::font_preview::Draw(item.hDC, box, fonts, palette_.surface,
                                     palette_.ink, palette_.muted, static_cast<float>(Px(96)))) {
-        Text(item.hDC, box, L"聪明的输入法懂我心意", font_, palette_.ink);
+        Text(item.hDC, box, weasel::font_preview::kCandidateSample, font_, palette_.ink);
       }
       return TRUE;
     }
