@@ -7310,7 +7310,7 @@
       hasSwipeLabel: hasLegacySwipeLabel,
       hasDirectionalSwipeLabels: hasSharedLetters || hasLegacySwipeLabel,
       hasMacroLabels: type === "MacroKey",
-      hasTapAction: hasActions,
+      hasTapAction: hasActions && type !== "LanguageKey",
       hasSwipeAction: hasActions,
       hasDirectionalSwipeActions: hasActions,
       hasSpaceSwipeAction: type === "SpaceKey",
@@ -7353,6 +7353,7 @@
     typeSelect.innerHTML = (keyTypes.includes(type) ? keyTypes : [...keyTypes, type]).map((t) =>
       `<option value="${escapeAttr(t)}">${escapeHtml(keyTypeLabel(t))}</option>`).join("");
     typeSelect.value = type;
+    typeSelect.disabled = state.composeNestedContext?.draft?.type === "LanguageKey";
     el("layout-key-main").value = type === "AlphabetKey" ? alphabetMainForEditing(key) : key.main || "";
     el("layout-key-alt").value = key.alt || "";
     const shared = normalizeSharedLetters(key.sharedLetters);
@@ -7463,6 +7464,8 @@
 
   function syncMacroEventButtonsEnabled(type) {
     const c = keyTypeCapabilities(type || "AlphabetKey");
+    const tapRow = el("layout-key-macro-tap-row");
+    if (tapRow) tapRow.hidden = !c.hasTapAction;
     [
       ["layout-key-macro-edit-tap", c.hasTapAction],
       ["layout-key-macro-clear-tap", c.hasTapAction],
@@ -7583,7 +7586,7 @@
     } else if (typeChanged) {
       delete key.literalMain;
     }
-    if (typeChanged && !c.hasTapAction) {
+    if (typeChanged && !supportsKeyActions(type)) {
       for (const field of ["tap", "swipe", "swipeUp", "swipeDown", "longPress", "swipeLabel",
         "swipeUpLabel", "swipeDownLabel", "altLabel", "longPressLabel"]) delete key[field];
     }
@@ -7593,6 +7596,7 @@
     const rowHeightRaw = el("layout-key-row-height").value.trim();
     const inComposeEdit = !!state.composeNestedContext;
     if (type) key.type = type;
+    normalizeLanguageKeyActions(key);
     if (c.hasMainAlt) {
       if (main.trim()) key.main = main; else delete key.main;
       if (alt.trim()) key.alt = alt; else delete key.alt;
@@ -7714,9 +7718,19 @@
     }
   }
 
+  function normalizeLanguageKeyActions(key) {
+    if (key.type !== "LanguageKey") return;
+    delete key.tap;
+    const override = key.composeOverride;
+    if (!override || typeof override !== "object") return;
+    if (override.type && override.type !== key.type) delete key.composeOverride;
+    else delete override.tap;
+  }
+
   function normalizeDraftForSaveByAppRules(key) {
     const type = String(key?.type || "").trim();
     if (!type) throw new Error("type 不能为空");
+    normalizeLanguageKeyActions(key);
     if (keyTypeCapabilities(type).hasSharedLetters && Object.hasOwn(key, "sharedLetters")) {
       const letters = normalizeSharedLetters(key.sharedLetters);
       if (!letters) throw new Error("共键字母必须是 2–4 个不同的英文字母，或留空");
@@ -9125,6 +9139,7 @@
     updateDraftFromMainFields();
     const parentDraft = keyDialogState.draft || {};
     const composeDraft = deepClone(parentDraft.composeOverride || parentDraft);
+    if (parentDraft.type === "LanguageKey") composeDraft.type = parentDraft.type;
     delete composeDraft.composeOverride;
     delete composeDraft.weight;
     delete composeDraft.rowHeightPercent;

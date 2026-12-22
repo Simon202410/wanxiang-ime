@@ -137,31 +137,6 @@ import kotlin.math.max
 private val NUMPAD_KEYCODE_RANGE = KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN
 
 /**
- * How long a synthesized standalone modifier key is held down.
- *
- * Only an *upper* bound matters, and this value is far below every one of them:
- * - librime's `AsciiComposer` only toggles `ascii_mode` when the modifier is released within
- *   500ms of its press (`toggle_duration_limit`);
- * - fcitx5 core's modifier-only hotkeys require release within `ModifierOnlyKeyTimeout`
- *   (default 250ms), for the branches that pass `Instance::canTrigger()`.
- *
- * There is no lower bound. What distinguishes a standalone modifier tap from a
- * "modifier + letter" combo is event *order*, not elapsed time: `AsciiComposer` clears
- * `shift_key_pressed_` as soon as any non-modifier key arrives, so a combo can never toggle.
- * Ordering is already guaranteed independently of wall-clock time — `forwardKeyEvent` tags each
- * event with a self-incrementing index precisely because down/up can share a timestamp, and
- * `postFcitxJob` drains its queue sequentially.
- *
- * So this hold is kept short: it is pure added latency on the language key (the toggle only fires
- * on release), and it is also the window in which a letter typed right after the tap could pick up
- * the shared simulated-Shift state. This value is not a safety margin against the engine — it is
- * only kept at the low end of the typical human key-hold range so the pair still looks like a real
- * keystroke to apps that receive the forwarded events. Same value as `keyHoldDelayMs` in
- * `BaseKeyboard.sendFcitxKeyTap`, which no longer holds modifiers longer than ordinary keys either.
- */
-private const val STANDALONE_MODIFIER_HOLD_MS = 50L
-
-/**
  * A service queue owns the start of every lazy job it still contains. If the queue can no
  * longer deliver one, cancel only a job that has not been started elsewhere. A job already
  * received by the consumer is no longer subject to the channel's undelivered callback.
@@ -2156,40 +2131,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         sendSimulatedKeyEvent(keyCode, scanCode, KeyEvent.ACTION_UP, fromMacro = true)
     }
 
-    /**
-     * Serializes [sendStandaloneShiftTap] so a fast double tap produces two separate taps
-     * instead of a nested down-down-up-up sequence (which the engine would see as one).
-     */
-    private var standaloneShiftTapJob: Job? = null
-
-    /**
-     * Send one standalone Shift tap (press, short hold, release).
-     *
-     * This is what the language key does: instead of switching input method itself, it hands a
-     * lone Shift to the engine and lets the engine decide. For Rime that is
-     * `ascii_composer/switch_key`, i.e. the Chinese/Latin (`ascii_mode`) toggle configured in
-     * the user's `default.custom.yaml`.
-     *
-     * Two details are load-bearing:
-     * - it goes through [sendSimulatedKeyEvent], never [sendSimulatedKeyEventOrFallback]: the
-     *   latter only reaches the application's InputConnection, so fcitx would never see the key;
-     * - the key is held for [STANDALONE_MODIFIER_HOLD_MS], comfortably inside librime's 500ms
-     *   `toggle_duration_limit`, so the release still counts as a standalone modifier tap.
-     */
-    fun sendStandaloneShiftTap() {
-        val keyCode = KeyEvent.KEYCODE_SHIFT_LEFT
-        val scanCode = getCachedScancode(keyCode)
-        val previous = standaloneShiftTapJob
-        standaloneShiftTapJob = lifecycleScope.launch {
-            previous?.join()
-            sendSimulatedKeyEvent(keyCode, scanCode, KeyEvent.ACTION_DOWN)
-            try {
-                delay(STANDALONE_MODIFIER_HOLD_MS)
-            } finally {
-                // Never leave Shift held: the modifier hold state is shared with macros and
-                // shortcuts, so a missing release would silently add Shift to later keys.
-                sendSimulatedKeyEvent(keyCode, scanCode, KeyEvent.ACTION_UP)
-            }
+    internal fun toggleKeyboardLanguage() {
+        postFcitxSessionJob(inputSessionGeneration) {
+            toggleIme()
         }
     }
 

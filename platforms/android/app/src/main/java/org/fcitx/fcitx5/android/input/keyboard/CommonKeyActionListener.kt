@@ -105,12 +105,7 @@ class CommonKeyActionListener :
                         service.lifecycleScope.launch { service.commitText(action.text) }
                     }
                 }
-                is LangSwitchAction -> {
-                    // Rime edition: the language key no longer rotates input methods. It sends
-                    // one standalone Shift tap and lets the engine act on it — for Rime that is
-                    // ascii_composer's ascii_mode (Chinese/Latin) toggle.
-                    service.sendStandaloneShiftTap()
-                }
+                is LangSwitchAction -> service.toggleKeyboardLanguage()
                 is ShowInputMethodPickerAction -> InputMethodUtil.showPicker()
                 is MoveSelectionAction -> {
                     when (backspaceSwipeState) {
