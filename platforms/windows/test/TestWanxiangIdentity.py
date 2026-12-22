@@ -375,7 +375,12 @@ assert "IDD_DIALOG_FONT" not in theme_rc
 assert not (ROOT / "WeaselDeployer/FontSettingDialog.cpp").exists()
 assert not (ROOT / "WeaselDeployer/FontSettingDialog.h").exists()
 assert all(word in font_block for word in ("候选文字", "候选序号", "注释文字", "设为首选",
-                                            "聪明的输入法懂我心意", "字形", "字重", "置顶", "上移", "下移", "移除"))
+                                            "weasel::font_preview::kCandidateSample",
+                                            "字形", "字重", "置顶", "上移", "下移", "移除"))
+preview = (ROOT / "WeaselDeployer/InlineFontPreview.h").read_text(encoding="utf-8-sig")
+assert re.search(r'kCandidateSample\[\] =\s*L"聪明的输入法懂我心意  Hello world  \\U0001F389 \\U0001F60A"', preview)
+assert "draw(kCandidateSample, fonts.font_face" in preview
+assert "D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT" in preview
 assert all(word not in font_block for word in ("追加回退", "回退目标", "font_fallback_", "ReplacePrimary"))
 assert "FontDraftValid()" in center and "weasel::font_preview::Draw" in center
 assert "SS_OWNERDRAW" in font_block and "LBS_OWNERDRAWFIXED" in font_block

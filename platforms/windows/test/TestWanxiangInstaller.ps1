@@ -1502,7 +1502,9 @@ try {
         Click-GuideButton $fontSettings $fontWindow '候选样式'
         [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '候选排列')
         [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '字体与字号')
-        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' '聪明的输入法懂我心意')
+        $previewSample = '聪明的输入法懂我心意  Hello world  ' +
+            [char]::ConvertFromUtf32(0x1F389) + ' ' + [char]::ConvertFromUtf32(0x1F60A)
+        [void](Wait-GuideControl $fontSettings $fontWindow 'Static' $previewSample)
         foreach ($role in @('候选文字', '候选序号', '注释文字')) {
             Click-GuideButton $fontSettings $fontWindow $role
             [void](Wait-GuideControl $fontSettings $fontWindow 'Static' "$role · 使用顺序")
