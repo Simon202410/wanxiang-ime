@@ -35,11 +35,28 @@ class OfflineVoiceNumberItnTest(unittest.TestCase):
                 self.assertEqual(expected, self.normalizer.normalize(text))
                 self.assertEqual(expected, self.normalizer.normalize(expected))
 
+    def test_spoken_digit_sequences(self):
+        for text, expected in (
+            ("你给幺零零八六打个电话", "你给10086打个电话"),
+            ("幺〇〇八六", "10086"),
+            ("拨打幺0086。", "拨打10086。"),
+            ("幺幺零、幺二零、幺幺九", "110、120、119"),
+            ("联系幺三八零零幺二三四五六", "联系13800123456"),
+            ("号码零幺〇，金额二百五十元", "号码010，金额250元"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.normalizer.normalize(text))
+                self.assertEqual(expected, self.normalizer.normalize(expected))
+
     def test_preserves_ambiguous_spans(self):
         for text in (
             "二百五",
             "他是个二百五。",
             "两百五",
+            "幺幺",
+            "幺蛾子",
+            "十三幺",
+            "七七八八",
             "一千五",
             "下午两点三分",
             "十一点二十上课",

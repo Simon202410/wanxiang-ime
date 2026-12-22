@@ -60,9 +60,16 @@ def build_rule():
     )
     sign = pynini.cross("负", "-").ques
 
+    # 幺 marks digit-by-digit reading. Keep short names such as 幺幺 intact.
+    serial_digit = digit | write_zero | pynini.cross("幺", "1") | pynini.union(*"0123456789")
+    serial_chars = pynini.project(serial_digit, "input").star
+    serial_number = (
+        (serial_chars + "幺" + serial_chars) @ pynini.closure(serial_digit, 3)
+    ).optimize()
+
     # Treat the span of numeral characters as a unit so a failed match
     # cannot rewrite a shorter prefix or suffix.
-    numeral_char = pynini.union(*"零〇一二两三四五六七八九十百千万亿点负0123456789－-")
+    numeral_char = pynini.union(*"零〇一二两三四五六七八九幺十百千万亿点负0123456789－-")
     boundary = pynini.difference(utf8.VALID_UTF8_CHAR, numeral_char)
     left = boundary | "[BOS]"
     right = boundary | "[EOS]"
@@ -80,7 +87,7 @@ def build_rule():
         "吨", "公里", "千米", "米", "厘米", "毫米",
     )
     short_numbers = pynini.cdrewrite(sign + shorthand, left, measures, sigma)
-    whole_numbers = pynini.cdrewrite(sign + integer, left, right, sigma)
+    whole_numbers = pynini.cdrewrite(sign + integer | serial_number, left, right, sigma)
     # Decimal notation and spoken times overlap before 分、刻、秒 and 半.
     decimal_right = pynini.difference(boundary, pynini.union("分", "刻", "秒", "半", "整")) | "[EOS]"
     decimal_numbers = pynini.cdrewrite(sign + decimal, left, decimal_right, sigma)
