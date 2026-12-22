@@ -801,4 +801,6 @@
     <string name="icon_theme_letter_keys">Буквенные клавиши</string>
     <string name="icon_theme_numpad_keys">Цифровые клавиши</string>
     <string name="rime_schema_switching">Переключение схемы…</string>
+    <string name="show_voice_input_button">Показывать кнопку голосового ввода</string>
+    <string name="voice_input_finish">Завершить запись</string>
 </resources>

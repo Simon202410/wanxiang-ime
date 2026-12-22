@@ -802,4 +802,6 @@
     <string name="icon_theme_letter_keys">영문 키</string>
     <string name="icon_theme_numpad_keys">숫자 키</string>
     <string name="rime_schema_switching">스키마 전환 중…</string>
+    <string name="show_voice_input_button">음성 입력 버튼 표시</string>
+    <string name="voice_input_finish">녹음 종료</string>
 </resources>

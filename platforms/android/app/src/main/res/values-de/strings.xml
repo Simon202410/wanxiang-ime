@@ -798,4 +798,6 @@
     <string name="icon_theme_letter_keys">Buchstabentasten</string>
     <string name="icon_theme_numpad_keys">Zifferntasten</string>
     <string name="rime_schema_switching">Schema wird gewechselt…</string>
+    <string name="show_voice_input_button">Taste Spracheingabe zeigen</string>
+    <string name="voice_input_finish">Aufnahme beenden</string>
 </resources>

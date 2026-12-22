@@ -182,6 +182,20 @@ object VoiceInputProviderManager {
     private var floatingFallbackComponent: ComponentName? = null
     private var warmConnectionReleaseGeneration = 0
     private var voiceHoldPress: Any? = null
+    private var startedFromToolbar = false
+
+    internal val toolbarVoiceStatusRes: Int?
+        get() = when {
+            !sessionActive || !startedFromToolbar -> null
+            finishing -> R.string.voice_status_recognizing
+            sessionReady -> R.string.voice_status_listening
+            activeProvider === OfflineVoiceInputBackend -> R.string.voice_status_loading
+            else -> R.string.voice_status_connecting
+        }
+
+    internal val canFinishToolbarVoice: Boolean
+        get() = sessionActive && startedFromToolbar && !finishing
+
     @Volatile private var voiceSessionTerminalized = false
 
     /**
@@ -353,7 +367,17 @@ object VoiceInputProviderManager {
         }
     }
 
-    internal fun startVoiceHold(service: FcitxInputMethodService, press: Any) {
+    internal fun startVoiceHold(service: FcitxInputMethodService, press: Any) =
+        startSelectedVoiceInput(service, holdPress = press)
+
+    internal fun startToolbarVoiceInput(service: FcitxInputMethodService) =
+        startSelectedVoiceInput(service, holdPress = null)
+
+    internal fun finishToolbarVoiceInput(service: FcitxInputMethodService) {
+        if (canFinishToolbarVoice) endSelectedVoiceInput(service, cancelled = false)
+    }
+
+    private fun startSelectedVoiceInput(service: FcitxInputMethodService, holdPress: Any?) {
         if (!canUseVoice(service)) return
         if (!OfflineVoiceModel.isUnlocked(service)) {
             voiceErrorCallback?.invoke(service.getString(R.string.offline_voice_unlock_required))
@@ -369,6 +393,7 @@ object VoiceInputProviderManager {
             service = service,
             id = cloud?.id ?: OfflineVoiceInputBackend.ID,
             cloud = cloud,
+            holdPress = holdPress,
             onReady = { voiceReadyCallback?.invoke() },
             onPartialResult = {},
             onError = { message ->
@@ -379,7 +404,6 @@ object VoiceInputProviderManager {
             onFinished = { voiceFinishedCallback?.invoke() },
             onStatus = { voiceStatusCallback?.invoke(it) },
         )
-        if (sessionActive) voiceHoldPress = press
     }
 
     internal fun cancelVoiceHold(service: FcitxInputMethodService) {
@@ -389,10 +413,13 @@ object VoiceInputProviderManager {
     internal fun endVoiceHold(service: FcitxInputMethodService, press: Any, cancelled: Boolean) {
         if (voiceHoldPress !== press) return
         voiceHoldPress = null
+        endSelectedVoiceInput(service, cancelled)
+    }
+
+    private fun endSelectedVoiceInput(service: FcitxInputMethodService, cancelled: Boolean) {
         if (cancelled || activeEditorSession?.isCurrent() != true) {
             stop(service)
         } else {
-            voiceStatusCallback?.invoke(service.getString(R.string.voice_status_recognizing))
             finish(service)
         }
     }
@@ -441,6 +468,7 @@ object VoiceInputProviderManager {
         service: FcitxInputMethodService,
         id: String,
         cloud: JsVoiceProviders.Spec?,
+        holdPress: Any?,
         onReady: () -> Unit,
         onPartialResult: (String) -> Unit,
         onError: (String) -> Unit,
@@ -449,7 +477,6 @@ object VoiceInputProviderManager {
         onStatus: (String) -> Unit = {},
     ) {
         logI("start requested id=$id")
-        onStatus(appContext.getString(org.fcitx.fcitx5.android.R.string.voice_status_connecting))
         tlogI("Starting voice input provider: $id")
 
         if (!VoiceInputAudioCapture.hasPermission(service)) {
@@ -573,6 +600,8 @@ object VoiceInputProviderManager {
 
         activeCallback = callback
         activeEditorSession = editor
+        voiceHoldPress = holdPress
+        startedFromToolbar = holdPress == null
         finishing = false
         voiceSessionTerminalized = false
         sessionReady = false
@@ -584,6 +613,7 @@ object VoiceInputProviderManager {
         // A new session supersedes any pending finish watchdog from the previous one.
         finishWatchdogJob?.cancel()
         finishWatchdogJob = null
+        onStatus(service.getString(R.string.voice_status_connecting))
         ContextCompat.getMainExecutor(appContext).execute {
             if (isCurrentVoiceSession(generation, callback)) sessionStartedCallback?.invoke()
         }
@@ -639,7 +669,7 @@ object VoiceInputProviderManager {
                     releaseProviderConnection(service, callStopSession = true)
                     // activeProvider is now null, so this re-entry takes the cold-bind
                     // path (with its own bounded retry), not the warm-reuse path.
-                    start(service, id, cloud, onReady, onPartialResult, onError, onLevel, onFinished, onStatus)
+                    start(service, id, cloud, holdPress, onReady, onPartialResult, onError, onLevel, onFinished, onStatus)
                 }
             }
             return
@@ -1246,6 +1276,7 @@ object VoiceInputProviderManager {
             return
         }
         finishing = true
+        voiceStatusCallback?.invoke(context.getString(R.string.voice_status_recognizing))
         logI(
             "finish provider=${activeProvider != null} " +
                 "connection=${activeConnection != null} capture=${activeCapture != null}"
@@ -1384,6 +1415,7 @@ object VoiceInputProviderManager {
         activeCallback = null
         activeEditorSession = null
         voiceHoldPress = null
+        startedFromToolbar = false
         finishing = false
         sessionActive = false
         floatingFallbackActive = false

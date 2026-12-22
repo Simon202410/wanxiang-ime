@@ -160,6 +160,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     private val clipboardMaskSensitive by prefs.clipboard.clipboardMaskSensitive
     private val expandedCandidateStyle by prefs.keyboard.expandedCandidateStyle
     private val toolbarNumRowOnPassword by prefs.keyboard.toolbarNumRowOnPassword
+    private val showVoiceInputButton = prefs.keyboard.showVoiceInputButton
 
     private var clipboardTimeoutJob: Job? = null
 
@@ -240,6 +241,14 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 else -> {}
             }
         }
+
+    @Keep
+    private val onVoiceButtonPreferenceChanged = ManagedPreference.OnChangeListener<Boolean> { _, enabled ->
+        _idleUi?.setVoiceShortcutEnabled(enabled && !isPasswordField)
+        if (!enabled && VoiceInputProviderManager.toolbarVoiceStatusRes != null) {
+            VoiceInputProviderManager.stop(service)
+        }
+    }
 
     @Keep
     private val onIconThemeChangeListener =
@@ -434,6 +443,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 return@setOnClickListener
             }
             windowManager.attachWindow(StatusAreaWindow())
+        }
+        ui.setVoiceShortcutEnabled(showVoiceInputButton.getValue() && !isPasswordField)
+        ui.voiceStartButton.setOnClickListener {
+            if (showVoiceInputButton.getValue()) VoiceInputProviderManager.startToolbarVoiceInput(service)
+        }
+        ui.voiceStopButton.setOnClickListener {
+            VoiceInputProviderManager.finishToolbarVoiceInput(service)
         }
         ui.hideKeyboardButton.apply {
             setOnClickListener {
@@ -707,8 +723,13 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         TitleUi(context, theme)
     }
 
-    private val barStateMachine = KawaiiBarStateMachine.new {
-        switchUiByState(it)
+    private val barStateMachine = KawaiiBarStateMachine.new { state ->
+        if (state != KawaiiBarStateMachine.State.Title) {
+            titleUi.setReturnButtonOnClickListener { }
+            titleUi.setTitle("")
+            titleUi.removeExtension()
+        }
+        switchUiByState(state)
     }
 
     val expandButtonStateMachine = ExpandButtonStateMachine.new {
@@ -758,23 +779,32 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     private fun switchUiByState(state: KawaiiBarStateMachine.State) {
-        val index = state.ordinal
-        if (view.displayedChild == index) return
+        // Candidate updates can arrive while the user is recording from the collapsed bar.
+        val page = if (VoiceInputProviderManager.toolbarVoiceStatusRes != null) {
+            KawaiiBarStateMachine.State.Idle
+        } else {
+            state
+        }
+        if (view.displayedChild == page.ordinal) return
         if (
             view.displayedChild == KawaiiBarStateMachine.State.Idle.ordinal &&
-            state == KawaiiBarStateMachine.State.Title
+            page == KawaiiBarStateMachine.State.Title
         ) {
             // An extended window replaces IdleUi immediately. End its unbounded button
             // ripples before the title bar is drawn in the same region.
             idleUi.clearTransientPressState()
         }
-        val new = view.getChildAt(index)
-        if (new != titleUi.root) {
-            titleUi.setReturnButtonOnClickListener { }
-            titleUi.setTitle("")
-            titleUi.removeExtension()
-        }
-        view.displayedChild = index
+        view.displayedChild = page.ordinal
+    }
+
+    private fun showVoiceStatus(label: String) {
+        idleUi.showVoiceStatus(label, canStop = VoiceInputProviderManager.canFinishToolbarVoice)
+        switchUiByState(barStateMachine.currentState)
+    }
+
+    private fun hideVoiceStatus() {
+        idleUi.hideVoiceStatus()
+        switchUiByState(barStateMachine.currentState)
     }
 
     override val view by lazy {
@@ -820,6 +850,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         ClipboardManager.addOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.registerOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.registerOnChangeListener(onClipboardTimeoutUpdateListener)
+        showVoiceInputButton.registerOnChangeListener(onVoiceButtonPreferenceChanged)
         // Installed under this component's identity so teardown can release exactly these
         // callbacks (see VoiceInputProviderManager.releaseUiCallbacks). They capture idleUi
         // and the service, so leaving them installed after detach pinned the whole InputView
@@ -831,18 +862,22 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
                 idleUi.showVoiceStatus(service.getString(R.string.voice_status_committed))
                 idleUi.hideVoiceStatus()
             },
-            status = { s -> idleUi.showVoiceStatus(s) },
-            ready = { idleUi.showVoiceStatus(service.getString(R.string.voice_status_listening)) },
+            status = ::showVoiceStatus,
+            ready = { showVoiceStatus(service.getString(R.string.voice_status_listening)) },
             level = { rms -> idleUi.updateVoiceLevel(rms) },
-            finished = { idleUi.hideVoiceStatus() },
+            finished = ::hideVoiceStatus,
             error = { msg ->
-                idleUi.hideVoiceStatus()
+                hideVoiceStatus()
                 android.widget.Toast.makeText(service, msg, android.widget.Toast.LENGTH_SHORT).show()
             },
             // Keep the keyboard on the layout the user was looking at across a voice session.
             sessionStarted = { service.inputView?.onVoiceInputStarted() },
-            sessionEnded = { service.inputView?.onVoiceInputFinished() }
+            sessionEnded = {
+                hideVoiceStatus()
+                service.inputView?.onVoiceInputFinished()
+            }
         )
+        VoiceInputProviderManager.toolbarVoiceStatusRes?.let { showVoiceStatus(service.getString(it)) }
         IconThemeManager.addOnChangedListener(onIconThemeChangeListener)
     }
 
@@ -856,15 +891,18 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
      */
     fun onScopeTeardown() {
         VoiceInputProviderManager.releaseUiCallbacks(this)
+        _idleUi?.hideVoiceStatus()
         ClipboardManager.removeOnUpdateListener(onClipboardUpdateListener)
         clipboardSuggestion.unregisterOnChangeListener(onClipboardSuggestionUpdateListener)
         clipboardItemTimeout.unregisterOnChangeListener(onClipboardTimeoutUpdateListener)
+        showVoiceInputButton.unregisterOnChangeListener(onVoiceButtonPreferenceChanged)
         IconThemeManager.removeOnChangedListener(onIconThemeChangeListener)
     }
 
     override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags, restarting: Boolean) {
         idleUi.privateMode(info.imeOptions.hasFlag(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
         isPasswordField = capFlags.has(CapabilityFlag.Password)
+        idleUi.setVoiceShortcutEnabled(showVoiceInputButton.getValue() && !isPasswordField)
         isInlineSuggestionPresent = false
         isInlineSuggestionDismissed = false
         numberRowState = NumberRowState.Auto

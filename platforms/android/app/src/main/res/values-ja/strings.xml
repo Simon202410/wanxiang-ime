@@ -800,4 +800,6 @@
     <string name="icon_theme_letter_keys">英字キー</string>
     <string name="icon_theme_numpad_keys">数字キー</string>
     <string name="rime_schema_switching">スキーマを切り替え中…</string>
+    <string name="show_voice_input_button">音声入力ボタンを表示する</string>
+    <string name="voice_input_finish">録音を終了</string>
 </resources>

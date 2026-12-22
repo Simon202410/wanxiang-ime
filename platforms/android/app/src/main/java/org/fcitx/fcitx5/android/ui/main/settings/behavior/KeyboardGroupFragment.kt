@@ -141,7 +141,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "tool_text_layout_manager" -> R.drawable.ic_settings_folder_manage
                 "tool_popup_editor" -> R.drawable.ic_baseline_emoji_symbols_24
                 "tool_web_editor_bridge" -> R.drawable.ic_baseline_code_24
-                VOICE_SERVICE_KEY -> R.drawable.ic_baseline_keyboard_voice_24
+                "show_voice_input_button", VOICE_SERVICE_KEY -> R.drawable.ic_baseline_keyboard_voice_24
                 OFFLINE_VOICE_MODEL_KEY -> R.drawable.ic_settings_line_database
                 else -> continue
             }
@@ -389,7 +389,7 @@ class KeyboardGroupFragment : ManagedPreferenceFragment(AppPrefs.getInstance().k
                 "expanded_candidate_style",
                 "expanded_candidate_grid_span_count_portrait",
             ),
-            GROUP_VOICE to emptySet(),
+            GROUP_VOICE to setOf("show_voice_input_button"),
             GROUP_EDITORS to emptySet(),
         )
 

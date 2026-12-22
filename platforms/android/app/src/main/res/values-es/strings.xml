@@ -802,4 +802,6 @@
     <string name="icon_theme_letter_keys">Teclas de letras</string>
     <string name="icon_theme_numpad_keys">Teclas numericas</string>
     <string name="rime_schema_switching">Cambiando de esquema…</string>
+    <string name="show_voice_input_button">Mostrar botón de entrada por voz</string>
+    <string name="voice_input_finish">Finalizar grabación</string>
 </resources>

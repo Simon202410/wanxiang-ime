@@ -38,7 +38,7 @@ class VoiceToolbarButtonsTest {
         assertEquals(listOf(deploy), config.displayedStatusAreaButtons())
     }
 
-    @Test fun voiceStatusLeavesHideKeyboardAvailableAndRestoresPreviousToolbarState() {
+    @Test fun toolbarSwitchControlsVoiceButtonsWithoutChangingSpaceHold() {
         val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
         try {
             val activity = controller.get()
@@ -46,17 +46,38 @@ class VoiceToolbarButtonsTest {
             val ui = IdleUi(activity, ThemePreset.PixelLight, PopupComponent(), CommonKeyActionListener(),
                 buttonsConfig = listOf(ConfigurableButton("js_tools")))
             activity.setContentView(ui.root)
+            assertFalse(ui.voiceStartButton.isShown)
+            ui.showVoiceStatus("Listening", canStop = true)
+            assertFalse(ui.voiceStopButton.isShown)
+            ui.hideVoiceStatus()
+
+            ui.setVoiceShortcutEnabled(true)
+            assertTrue(ui.voiceStartButton.isShown)
+            var stopClicks = 0
+            ui.voiceStopButton.setOnClickListener { stopClicks++ }
             for (state in IdleUi.State.entries) {
                 ui.updateState(state)
+                assertEquals(state == IdleUi.State.Toolbar, ui.voiceStartButton.isShown)
                 ui.showVoiceStatus("Listening")
+                assertFalse(ui.voiceStartButton.isShown)
+                assertFalse(ui.voiceStopButton.isShown)
+                ui.showVoiceStatus("Listening", canStop = true)
+                assertTrue(ui.voiceStopButton.isShown)
                 assertTrue(ui.hideKeyboardButton.isShown)
                 assertFalse(ui.buttonsUi.root.isShown)
                 assertFalse(ui.numberRow.isShown)
+                assertTrue(ui.voiceStopButton.performClick())
                 ui.showVoiceStatus("Recognizing")
+                assertFalse(ui.voiceStartButton.isShown)
+                assertFalse(ui.voiceStopButton.isShown)
                 ui.hideVoiceStatus()
                 assertEquals(state == IdleUi.State.Toolbar, ui.buttonsUi.root.isShown)
                 assertEquals(state == IdleUi.State.NumberRow, ui.numberRow.isShown)
             }
+            assertEquals(IdleUi.State.entries.size, stopClicks)
+            ui.updateState(IdleUi.State.Toolbar)
+            ui.setVoiceShortcutEnabled(false)
+            assertFalse(ui.voiceStartButton.isShown)
         } finally {
             controller.pause().stop().destroy()
         }

@@ -229,12 +229,24 @@ class SettingsEntryNavigationTest {
         assertFalse(inputGroup.entries(activity).any { it.title == R.string.keyboard_category_voice })
         current().preferenceScreen.find(voiceTitle).performClick()
         val voice = current() as KeyboardGroupFragment
+        val showVoiceButton = AppPrefs.getInstance().keyboard.showVoiceInputButton
+        assertEquals("show_voice_input_button", showVoiceButton.key)
+        assertFalse(showVoiceButton.defaultValue)
         val entries = voice.preferenceScreen.entries()
-        assertEquals(listOf(KeyboardGroupFragment.VOICE_SERVICE_KEY, KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY),
-            entries.map { it.key })
-        assertEquals(activity.getString(R.string.voice_service_title), entries.first().title)
-        assertEquals(activity.getString(R.string.offline_voice_model_title), entries.first().summary)
-        val model = entries[1]
+        assertEquals(listOf(showVoiceButton.key, KeyboardGroupFragment.VOICE_SERVICE_KEY,
+            KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY), entries.map { it.key })
+        val (button, service, model) = entries
+        val toggle = button as SwitchPreferenceCompat
+        assertEquals(activity.getString(R.string.show_voice_input_button), toggle.title)
+        val previouslyChecked = toggle.isChecked
+        try {
+            toggle.performClick()
+            assertEquals(!previouslyChecked, showVoiceButton.getValue())
+        } finally {
+            toggle.isChecked = previouslyChecked
+        }
+        assertEquals(activity.getString(R.string.voice_service_title), service.title)
+        assertEquals(activity.getString(R.string.offline_voice_model_title), service.summary)
         assertEquals(KeyboardGroupFragment.OFFLINE_VOICE_MODEL_KEY, model.key)
         assertEquals(activity.getString(R.string.offline_voice_model_title), model.title)
         model.performClick()
@@ -255,6 +267,9 @@ class SettingsEntryNavigationTest {
         val modelEntry = index.single { it.titleRes == R.string.offline_voice_model_title }
         assertEquals(SettingsRoute.KeyboardGroup(KeyboardGroupFragment.GROUP_VOICE), modelEntry.route)
         assertEquals(model.key, modelEntry.preferenceKey)
+        val buttonEntry = index.single { it.titleRes == R.string.show_voice_input_button }
+        assertEquals(modelEntry.route, buttonEntry.route)
+        assertEquals(showVoiceButton.key, buttonEntry.preferenceKey)
         val serviceEntry = index.single { it.titleRes == R.string.voice_service_title }
         assertEquals(modelEntry.route, serviceEntry.route)
         assertEquals(KeyboardGroupFragment.VOICE_SERVICE_KEY, serviceEntry.preferenceKey)

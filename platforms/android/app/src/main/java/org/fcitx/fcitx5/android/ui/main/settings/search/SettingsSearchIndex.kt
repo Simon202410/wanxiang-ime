@@ -386,6 +386,12 @@ object SettingsSearchIndex {
             route = keyboard(VOICE)
         ),
         SettingsSearchEntry(
+            R.string.show_voice_input_button, P_ANDROID + R.string.keyboard_category_voice,
+            listOf("voice button", "microphone", "语音按钮", "工具栏语音", "麦克风", "话筒"),
+            route = keyboard(VOICE),
+            preferenceKey = "show_voice_input_button"
+        ),
+        SettingsSearchEntry(
             R.string.voice_service_title, P_ANDROID + R.string.keyboard_category_voice,
             listOf("voice service", "语音识别", "豆包语音", "腾讯云语音", "千问语音", "tencent", "doubao", "qwen"),
             route = keyboard(VOICE),

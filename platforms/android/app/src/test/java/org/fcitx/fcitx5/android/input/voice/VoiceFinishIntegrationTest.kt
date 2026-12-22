@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import org.fcitx.fcitx5.android.FcitxApplication
+import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputCallback
 import org.fcitx.fcitx5.android.common.ipc.IVoiceInputProvider
 import org.fcitx.fcitx5.android.input.EditorSessionTracker
@@ -50,7 +51,7 @@ class VoiceFinishIntegrationTest {
     private val fields = listOf("activeProvider", "activeCallback", "activeEditorSession", "sessionGeneration",
         "sessionActive", "voiceSessionTerminalized", "finishing", "floatingFallbackActive",
         "activeAudioFeedQueue", "activeAudioFeedJob", "activeCapture", "finishWatchdogJob",
-        "sessionReady", "preRollActive", "voiceHoldPress")
+        "sessionReady", "preRollActive", "voiceHoldPress", "startedFromToolbar")
     private lateinit var saved: Map<String, Any?>
     private val feed = Job()
     private val queue = Channel<Any>(2)
@@ -64,7 +65,8 @@ class VoiceFinishIntegrationTest {
             "activeEditorSession" to service.editorSession.capture(), "sessionGeneration" to 10,
             "sessionActive" to true, "voiceSessionTerminalized" to false, "finishing" to false,
             "floatingFallbackActive" to false, "activeAudioFeedQueue" to queue,
-            "activeAudioFeedJob" to feed, "activeCapture" to null, "finishWatchdogJob" to null)
+            "activeAudioFeedJob" to feed, "activeCapture" to null, "finishWatchdogJob" to null,
+            "voiceHoldPress" to null, "startedFromToolbar" to false)
         state.forEach { (name, value) -> ReflectionHelpers.setField(manager, name, value) }
     }
 
@@ -119,12 +121,31 @@ class VoiceFinishIntegrationTest {
         assertEquals(1, original.ends)
     }
 
+    @Test fun stoppingFromTheToolbarDrainsTheRecordingOnlyOnce() {
+        ReflectionHelpers.setField(manager, "startedFromToolbar", true)
+        manager.cancelVoiceHold(service)
+        assertTrue(manager.canFinishToolbarVoice)
+        manager.finishToolbarVoiceInput(service)
+        manager.finishToolbarVoiceInput(service)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(manager.canFinishToolbarVoice)
+        assertEquals(R.string.voice_status_recognizing, manager.toolbarVoiceStatusRes)
+        assertTrue(queue.isClosedForSend)
+        assertEquals(0, original.ends)
+        feed.complete()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, original.ends)
+        manager.stop(service)
+        assertNull(manager.toolbarVoiceStatusRes)
+    }
+
     @Test fun onlyThePressThatStartedRecordingCanFinishWhileTheModelLoads() {
         val press = Any()
         ReflectionHelpers.setField(manager, "voiceHoldPress", press)
         ReflectionHelpers.setField(manager, "activeProvider", OfflineVoiceInputBackend)
         ReflectionHelpers.setField(manager, "sessionReady", false)
         ReflectionHelpers.setField(manager, "preRollActive", true)
+        manager.finishToolbarVoiceInput(service)
         manager.endVoiceHold(service, Any(), cancelled = false)
         assertFalse(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
         manager.endVoiceHold(service, press, cancelled = false)

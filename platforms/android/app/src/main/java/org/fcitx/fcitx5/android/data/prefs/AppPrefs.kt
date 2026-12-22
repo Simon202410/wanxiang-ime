@@ -210,6 +210,12 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
             R.string.allow_ime_in_password_fields_summary
         )
         val popupOnKeyPress = switch(R.string.popup_on_key_press, "popup_on_key_press", true)
+        val showVoiceInputButton = switch(
+            R.string.show_voice_input_button,
+            "show_voice_input_button",
+            false,
+            R.string.show_voice_input_button_summary
+        )
 
         val expandKeypressArea =
             switch(R.string.expand_keypress_area, "expand_keypress_area", false)
