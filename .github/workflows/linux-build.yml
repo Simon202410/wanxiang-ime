@@ -1,0 +1,117 @@
+name: "开发测试｜Linux 安装包"
+
+on:
+  push:
+    branches: [dev, wanxiang, 'codex/linux-*']
+    paths:
+      - 'platforms/linux/**'
+      - 'shared/brand/wanxiang.svg'
+      - '.github/workflows/linux-build.yml'
+      - '!**/*.md'
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'platforms/linux/**'
+      - 'shared/brand/wanxiang.svg'
+      - '.github/workflows/linux-build.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wanxiang-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: "${{ matrix.distro }} x86_64"
+    runs-on: ubuntu-24.04
+    container:
+      image: "${{ matrix.image }}"
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE_FORMAT: "${{ matrix.format }}"
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: Arch-Linux
+            image: archlinux:base-devel
+            format: arch
+          - distro: Debian-forky
+            image: debian:forky
+            format: DEB
+          - distro: Fedora-44
+            image: fedora:44
+            format: RPM
+    steps:
+      - name: Install build dependencies
+        run: |
+          case "$PACKAGE_FORMAT" in
+            arch)
+              pacman -Syu --needed --noconfirm git cmake ninja boost fcitx5 \
+                qt6-base qt6-svg leveldb marisa yaml-cpp
+              ;;
+            DEB)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential cmake ninja-build \
+                git ca-certificates curl gettext dpkg-dev libboost-dev libleveldb-dev \
+                libmarisa-dev libyaml-cpp-dev libfcitx5core-dev fcitx5-modules-dev \
+                qt6-base-dev qt6-svg-dev
+              ;;
+            RPM)
+              dnf -y --refresh install gcc gcc-c++ make cmake ninja-build git ca-certificates \
+                curl-minimal gettext patch rpm-build redhat-rpm-config shadow-utils \
+                boost-devel leveldb-devel marisa-devel yaml-cpp-devel \
+                fcitx5-devel qt6-qtbase-devel qt6-qtsvg-devel
+              ;;
+          esac
+          useradd --create-home builder
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build native package
+        run: |
+          mkdir -p dist
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          if [[ "$PACKAGE_FORMAT" == arch ]]; then
+            cd platforms/linux
+            runuser -u builder -- env PKGDEST="$GITHUB_WORKSPACE/dist" makepkg --clean --noconfirm
+          else
+            runuser -u builder -- bash platforms/linux/build-package.sh "$PACKAGE_FORMAT" dist
+          fi
+      - name: Install native package alongside system Rime
+        run: |
+          case "$PACKAGE_FORMAT" in
+            arch)
+              pacman -S --needed --noconfirm dbus fcitx5-rime rime-luna-pinyin python-dbus python-gobject
+              pacman -U --noconfirm dist/*.pkg.tar.zst
+              ;;
+            DEB)
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                ./dist/*.deb dbus-daemon fcitx5-rime rime-data-luna-pinyin python3-dbus python3-gi
+              ;;
+            RPM)
+              dnf -y install ./dist/*.rpm dbus-daemon fcitx5-rime brise python3-dbus python3-gobject
+              ;;
+          esac
+          test -x /usr/bin/wanxiang-settings
+          test -f /usr/share/applications/org.wanxiang.IME.Settings.desktop
+      - name: Verify typing and runtime settings in an isolated Fcitx5 session
+        run: runuser -u builder -- dbus-run-session -- python3 platforms/linux/tests/coexist.py /
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fcitx5-wanxiang-${{ matrix.distro }}-x86_64
+          path: |
+            dist/*.pkg.tar.zst
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,55 @@
+# Maintainer: amzxyz
+pkgname=fcitx5-wanxiang
+source "$startdir/build-common.sh"
+pkgver=$linux_version
+pkgrel=$linux_release
+pkgdesc='Wanxiang Pinyin addon for Fcitx 5 with bundled librime-evo'
+arch=('x86_64')
+url='https://github.com/amzxyz/wanxiang-ime'
+license=('LGPL-2.1-or-later' 'GPL-2.0-or-later' 'BSD-3-Clause' 'MIT' 'CC-BY-4.0')
+depends=('fcitx5>=5.1.22' 'glibc' 'gcc-libs' 'leveldb' 'marisa' 'yaml-cpp' 'qt6-base' 'qt6-svg')
+makedepends=('boost' 'cmake' 'gettext' 'ninja')
+options=('!debug' '!lto')
+
+source=("${linux_sources[@]}"
+    'build-common.sh'
+    'CMakeLists.txt'
+    'packaging.cmake'
+    'fcitx5-wanxiang.patch'
+    'wanxiang-ime.conf'
+    'wanxiang-ime-addon.conf.in'
+    'wanxiang-ime-zh-symbolic.svg'
+    'wanxiang-ime-en-symbolic.svg'
+    'wanxiang-ime-en-upper-symbolic.svg'
+    'wanxiang-runtime-settings.cpp'
+    'wanxiang-settings.cpp'
+    'wanxiang-settings.qss'
+    'org.wanxiang.IME.Settings.desktop'
+)
+sha256sums=("${linux_source_sha256[@]}"
+    'dad2e9029e63f45857865695301a4dd085b6b4fae61b84871418d14adf706bf2'
+    'adcabd1300338a21b065264ae4dd025e84626a38e55d19760c4ddbd7cc558e55'
+    'c8e0dc0accb5d6684fb85545d9464085b0d24a420b254ee3a5c1290809069b08'
+    'ea76fa3724db8dd2cc6ffab6bba751f09c208e70571245467b9adc9a3a357489'
+    'b7b308fe5bd62713d527cbf0184ac1cab278ce6b49bf0764d03618a7ccea620d'
+    'cc1ac0f245664b7e897d56b39a9ba59252a2ca34d4cbe7aea99526dbcb905465'
+    'c1fda35281465801308ff967c70688a198ea694652206b6b1978edaa4b01c06a'
+    '1c904fb1baaece417f7b5a715324b19f096ff2dd710ee40ea57c9b6be8247ccb'
+    '03cc164f80bdf4448617826b7fe3016f1bb38ab2253eb981c1d0fc7602eaf91e'
+    '4836175d8d3f7196873410b6ba0179673aed81ea42a7ac3903eb5ea9efa04b57'
+    '924c3bbd7dd0def0fb3f60c81b3e7e25bd45e362d110b7a7f285119341b2ffb7'
+    '2166ee159138b9eea39bf90dc7d034d97d7500ae3e20287febf51098f138f423'
+    '80baf94e284410d74a3bf7d1f0077266d25ce37c4779e05c9ceb2f958d2b4266'
+)
+
+prepare() {
+    prepare_linux_sources "$srcdir"
+}
+
+build() {
+    build_linux "$srcdir" "$srcdir" "$srcdir/build"
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}
