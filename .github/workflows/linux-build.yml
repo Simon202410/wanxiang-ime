@@ -62,7 +62,7 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y --no-install-recommends build-essential cmake ninja-build \
-                git ca-certificates curl gettext dpkg-dev libboost-dev libleveldb-dev \
+                git ca-certificates curl file gettext dpkg-dev libboost-dev libleveldb-dev \
                 libmarisa-dev libyaml-cpp-dev libfcitx5core-dev fcitx5-modules-dev \
                 qt6-base-dev qt6-svg-dev
               ;;
