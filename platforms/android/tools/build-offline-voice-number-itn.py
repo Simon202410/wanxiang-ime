@@ -18,6 +18,11 @@ def pad_to(number, width):
     return (number @ padding).optimize()
 
 
+def bounded_number(number, minimum, maximum):
+    values = pynini.union(*(str(n) for n in range(minimum, maximum + 1)))
+    return (number @ values).optimize()
+
+
 def build_rule():
     digit = pynini.string_map([
         (char, str(value)) for value, char in enumerate("一二三四五六七八九", 1)
@@ -61,11 +66,23 @@ def build_rule():
     sign = pynini.cross("负", "-").ques
 
     # 幺 marks digit-by-digit reading. Keep short names such as 幺幺 intact.
-    serial_digit = digit | write_zero | pynini.cross("幺", "1") | pynini.union(*"0123456789")
+    arabic_digit = pynini.union(*"0123456789")
+    written_digit = digit | write_zero | arabic_digit
+    serial_digit = written_digit | pynini.cross("幺", "1")
     serial_chars = pynini.project(serial_digit, "input").star
-    serial_number = (
-        (serial_chars + "幺" + serial_chars) @ pynini.closure(serial_digit, 3)
-    ).optimize()
+    digit_sequence = pynini.closure(serial_digit, 3)
+    serial_number = ((serial_chars + "幺" + serial_chars) @ digit_sequence).optimize()
+
+    # Explicit labels and actions also disambiguate sequences without 幺.
+    number_label = pynini.union(
+        "拨打", "致电", "电话", "电话号码", "联系电话", "手机号", "验证码",
+        "短信验证码", "订单号", "快递单号", "尾号",
+    )
+    number_intro = pynini.union("是", "为").ques + pynini.union(" ", "：", ":").star
+    contact_number = (
+        number_label + number_intro + digit_sequence
+        | "给" + digit_sequence + pynini.union("打电话", "打个电话", "发短信")
+    )
 
     # Treat the span of numeral characters as a unit so a failed match
     # cannot rewrite a shorter prefix or suffix.
@@ -74,6 +91,40 @@ def build_rule():
     left = boundary | "[BOS]"
     right = boundary | "[EOS]"
     sigma = utf8.VALID_UTF8_CHAR.star.optimize()
+
+    # Require calendar markers to distinguish dates from names such as 五月花.
+    small_number = digit | write_zero | tens | pynini.closure(arabic_digit, 1, 2)
+    year = written_digit ** 4
+    month = bounded_number(small_number, 1, 12) + "月"
+    day = bounded_number(small_number, 1, 31) + pynini.union("日", "号")
+    calendar_date = year + "年" + month + day.ques | month + day
+    year_right = "年" + (pynini.difference(utf8.VALID_UTF8_CHAR, "级") | "[EOS]")
+    calendar_year = pynini.cdrewrite(year, left, year_right, sigma)
+
+    # 分 can mark a score. Require a time of day when minutes are present.
+    hour = bounded_number(small_number, 0, 23)
+    minute_or_second = bounded_number(
+        small_number | pynutil.delete("0") + arabic_digit | skip_zero + digit, 0, 59
+    )
+    clock_digits = pad_to(minute_or_second, 2)
+    time_intro = pynini.union(
+        "昨天", "今天", "明天", "凌晨", "清晨", "早上", "上午", "中午", "下午",
+        "傍晚", "晚上", "午夜", "北京时间",
+    )
+    clock_time = (
+        time_intro + hour + "点" + clock_digits + "分" + (clock_digits + "秒").ques
+        | hour + pynini.union("点半", "点整", "点钟")
+    )
+
+    written_count = section | ten_thousand | hundred_million | write_zero | arabic_digit.plus
+    written_quantity = written_count + ((pynini.cross("点", ".") | ".") + written_digit.plus).ques
+    proportion = sign + (
+        pynutil.delete("百分之") + (written_quantity | pynini.cross("百", "100")) + pynutil.insert("%")
+        | pynutil.delete("千分之") + written_quantity + pynutil.insert("‰")
+    )
+    cent = written_digit + "分"
+    amount = written_count + "元" + (written_digit + "角" + cent.ques | cent)
+    formatted = contact_number | calendar_date | clock_time | proportion | amount
 
     # Explicit measurement words disambiguate common shorthand such as 二百五块.
     shorthand = (
@@ -87,11 +138,11 @@ def build_rule():
         "吨", "公里", "千米", "米", "厘米", "毫米",
     )
     short_numbers = pynini.cdrewrite(sign + shorthand, left, measures, sigma)
-    whole_numbers = pynini.cdrewrite(sign + integer | serial_number, left, right, sigma)
+    whole_numbers = pynini.cdrewrite((sign + integer) | serial_number | formatted, left, right, sigma)
     # Decimal notation and spoken times overlap before 分、刻、秒 and 半.
     decimal_right = pynini.difference(boundary, pynini.union("分", "刻", "秒", "半", "整")) | "[EOS]"
     decimal_numbers = pynini.cdrewrite(sign + decimal, left, decimal_right, sigma)
-    return (short_numbers @ whole_numbers @ decimal_numbers).optimize()
+    return (calendar_year @ short_numbers @ whole_numbers @ decimal_numbers).optimize()
 
 
 if __name__ == "__main__":

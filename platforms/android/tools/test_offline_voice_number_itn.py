@@ -48,6 +48,34 @@ class OfflineVoiceNumberItnTest(unittest.TestCase):
                 self.assertEqual(expected, self.normalizer.normalize(text))
                 self.assertEqual(expected, self.normalizer.normalize(expected))
 
+    def test_contextual_formats(self):
+        for text, expected in (
+            ("你给一零零八六打个电话", "你给10086打个电话"),
+            ("拨打一零零八六", "拨打10086"),
+            ("验证码：零二六八", "验证码：0268"),
+            ("手机号是一三八零零一二三四五六", "手机号是13800123456"),
+            ("二零二六年十二月二十二日", "2026年12月22日"),
+            ("二零二六年五月一号", "2026年5月1号"),
+            ("二〇二六年", "2026年"),
+            ("二零二六年五月", "2026年5月"),
+            ("五月一日", "5月1日"),
+            ("上午九点半", "上午9点半"),
+            ("下午两点三分", "下午2点03分"),
+            ("今天九点零五分", "今天9点05分"),
+            ("北京时间九点零五分", "北京时间9点05分"),
+            ("下午两点三分五秒", "下午2点03分05秒"),
+            ("晚上十点15分", "晚上10点15分"),
+            ("合格率百分之九十七点五", "合格率97.5%"),
+            ("同比负百分之十二点五", "同比-12.5%"),
+            ("百分之3.5", "3.5%"),
+            ("百分之百", "100%"),
+            ("总量的千分之二", "总量的2‰"),
+            ("价格三元五角二分", "价格3元5角2分"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.normalizer.normalize(text))
+                self.assertEqual(expected, self.normalizer.normalize(expected))
+
     def test_preserves_ambiguous_spans(self):
         for text in (
             "二百五",
@@ -58,7 +86,13 @@ class OfflineVoiceNumberItnTest(unittest.TestCase):
             "十三幺",
             "七七八八",
             "一千五",
-            "下午两点三分",
+            "得分是两点三分",
+            "比较五月花和夕阳",
+            "一二三木头人",
+            "周一二三打电话",
+            "一二三四年级",
+            "买了三块五花肉",
+            "呃，我想了一下。",
             "十一点二十上课",
             "三心二意",
             "一五一十",
