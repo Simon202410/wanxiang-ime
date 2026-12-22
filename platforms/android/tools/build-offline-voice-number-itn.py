@@ -127,9 +127,8 @@ def build_rule():
     )
     cent = written_digit + "分"
     amount = written_count + "元" + (written_digit + "角" + cent.ques | cent)
-    formatted = contact_number | calendar_date | clock_time | proportion | amount
 
-    # Explicit measurement words disambiguate common shorthand such as 二百五块.
+    # A measurement unit or an explicit quantity label disambiguates 二百五.
     shorthand = (
         digit + pynutil.delete("百") + digit + pynutil.insert("0")
         | digit + pynutil.delete("千") + digit + pynutil.insert("00")
@@ -141,6 +140,15 @@ def build_rule():
         "吨", "公里", "千米", "米", "厘米", "毫米",
     )
     short_numbers = pynini.cdrewrite(sign + shorthand, left, measures, sigma)
+
+    value_label = pynini.union("数字", "数值", "数量", "数目", "金额", "数额", "读数", "取值")
+    assignment = pynini.union("是", "为", "等于", "可能是", "可能为", "约为", "大约是", "：", ":")
+    spaces = pynini.accep(" ").star
+    explicit_value = (
+        value_label + spaces + assignment + spaces + sign
+        + (written_quantity | shorthand | serial_digit.plus)
+    )
+    formatted = contact_number | calendar_date | clock_time | proportion | amount | explicit_value
     whole_numbers = pynini.cdrewrite((sign + integer) | serial_number | formatted, left, right, sigma)
     # Decimal notation and spoken times overlap before 分、刻、秒 and 半.
     decimal_right = pynini.difference(boundary, pynini.union("分", "刻", "秒", "半", "整")) | "[EOS]"

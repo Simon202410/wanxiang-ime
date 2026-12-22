@@ -82,6 +82,22 @@ class OfflineVoiceNumberItnTest(unittest.TestCase):
                 self.assertEqual(expected, self.normalizer.normalize(text))
                 self.assertEqual(expected, self.normalizer.normalize(expected))
 
+    def test_explicit_quantities(self):
+        for text, expected in (
+            ("如果这个数字是二五零，那么下一个数字可能是1638",
+             "如果这个数字是250，那么下一个数字可能是1638"),
+            ("如果这个数字是二百五，那么下一个数值可能是258",
+             "如果这个数字是250，那么下一个数值可能是258"),
+            ("下一个数字可能是一六三八", "下一个数字可能是1638"),
+            ("数值：二百五十八", "数值：258"),
+            ("读数为负两点三", "读数为-2.3"),
+            ("数量是五", "数量是5"),
+            ("他说是个二百五，金额是二百五", "他说是个二百五，金额是250"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.normalizer.normalize(text))
+                self.assertEqual(expected, self.normalizer.normalize(expected))
+
     def test_preserves_ambiguous_spans(self):
         for text in (
             "二百五",
