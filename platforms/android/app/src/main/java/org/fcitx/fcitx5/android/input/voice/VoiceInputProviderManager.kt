@@ -71,6 +71,8 @@ object VoiceInputProviderManager {
      *  generation and reload — often recovering a one-off stuck cold start. */
     private const val MAX_BIND_ATTEMPTS = 2
     private const val WARM_CONNECTION_HOLD_MS = 5 * 60 * 1000L
+    // Allow one 160 ms model chunk plus the time to complete a 100 ms capture packet.
+    private const val OFFLINE_HOLD_TAIL_MS = 260L
 
     // Upper bound for draining the in-flight PCM queue before sending endStream.
     // Why: avoid tail-end word loss if the provider hangs in feedAudio.
@@ -182,6 +184,7 @@ object VoiceInputProviderManager {
     private var floatingFallbackComponent: ComponentName? = null
     private var warmConnectionReleaseGeneration = 0
     private var voiceHoldPress: Any? = null
+    private var offlineHoldTailJob: Job? = null
     private var startedFromToolbar = false
 
     internal val toolbarVoiceStatusRes: Int?
@@ -407,20 +410,40 @@ object VoiceInputProviderManager {
     }
 
     internal fun cancelVoiceHold(service: FcitxInputMethodService) {
-        if (voiceHoldPress != null) stop(service)
+        if (voiceHoldPress != null || offlineHoldTailJob != null) stop(service)
     }
 
     internal fun endVoiceHold(service: FcitxInputMethodService, press: Any, cancelled: Boolean) {
         if (voiceHoldPress !== press) return
         voiceHoldPress = null
-        endSelectedVoiceInput(service, cancelled)
+        endSelectedVoiceInput(service, cancelled, fromHold = true)
     }
 
-    private fun endSelectedVoiceInput(service: FcitxInputMethodService, cancelled: Boolean) {
+    private fun endSelectedVoiceInput(
+        service: FcitxInputMethodService,
+        cancelled: Boolean,
+        fromHold: Boolean = false,
+    ) {
         if (cancelled || activeEditorSession?.isCurrent() != true) {
             stop(service)
-        } else {
+            return
+        }
+        if (!fromHold || activeProvider !== OfflineVoiceInputBackend || activeCapture == null) {
             finish(service)
+            return
+        }
+
+        val generation = sessionGeneration
+        val callback = activeCallback
+        offlineHoldTailJob = service.lifecycleScope.launch {
+            delay(OFFLINE_HOLD_TAIL_MS)
+            if (generation != sessionGeneration || activeCallback !== callback) return@launch
+            offlineHoldTailJob = null
+            if (isCurrentVoiceSession(generation, callback)) {
+                finish(service)
+            } else {
+                stop(service)
+            }
         }
     }
 
@@ -1383,6 +1406,8 @@ object VoiceInputProviderManager {
     private fun stopSession(context: Context = appContext, keepConnectionWarm: Boolean) {
         val generation = sessionGeneration
         voiceSessionTerminalized = true
+        offlineHoldTailJob?.cancel()
+        offlineHoldTailJob = null
         // 会话收尾：把本会话的队列高水位/最旧包年龄/feedAudio 耗时/过载次数落到日志。
         logPcmQueueSummary("stopSession")
         // The handshake completed (or is being forced): the watchdog has nothing left to do.

@@ -23,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
@@ -51,7 +52,7 @@ class VoiceFinishIntegrationTest {
     private val fields = listOf("activeProvider", "activeCallback", "activeEditorSession", "sessionGeneration",
         "sessionActive", "voiceSessionTerminalized", "finishing", "floatingFallbackActive",
         "activeAudioFeedQueue", "activeAudioFeedJob", "activeCapture", "finishWatchdogJob",
-        "sessionReady", "preRollActive", "voiceHoldPress", "startedFromToolbar")
+        "sessionReady", "preRollActive", "voiceHoldPress", "startedFromToolbar", "offlineHoldTailJob")
     private lateinit var saved: Map<String, Any?>
     private val feed = Job()
     private val queue = Channel<Any>(2)
@@ -66,12 +67,13 @@ class VoiceFinishIntegrationTest {
             "sessionActive" to true, "voiceSessionTerminalized" to false, "finishing" to false,
             "floatingFallbackActive" to false, "activeAudioFeedQueue" to queue,
             "activeAudioFeedJob" to feed, "activeCapture" to null, "finishWatchdogJob" to null,
-            "voiceHoldPress" to null, "startedFromToolbar" to false)
+            "voiceHoldPress" to null, "startedFromToolbar" to false, "offlineHoldTailJob" to null)
         state.forEach { (name, value) -> ReflectionHelpers.setField(manager, name, value) }
     }
 
     @After fun tearDown() {
         ReflectionHelpers.getField<Job?>(manager, "finishWatchdogJob")?.cancel()
+        ReflectionHelpers.getField<Job?>(manager, "offlineHoldTailJob")?.cancel()
         service.lifecycleScope.cancel()
         feed.cancel(); queue.close()
         saved.forEach { (name, value) -> ReflectionHelpers.setField(manager, name, value) }
@@ -141,6 +143,7 @@ class VoiceFinishIntegrationTest {
 
     @Test fun onlyThePressThatStartedRecordingCanFinishWhileTheModelLoads() {
         val press = Any()
+        val capture = attachRunningCapture()
         ReflectionHelpers.setField(manager, "voiceHoldPress", press)
         ReflectionHelpers.setField(manager, "activeProvider", OfflineVoiceInputBackend)
         ReflectionHelpers.setField(manager, "sessionReady", false)
@@ -149,7 +152,13 @@ class VoiceFinishIntegrationTest {
         manager.endVoiceHold(service, Any(), cancelled = false)
         assertFalse(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
         manager.endVoiceHold(service, press, cancelled = false)
-        shadowOf(Looper.getMainLooper()).idle()
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(capture, "running"))
+        assertFalse(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
+
+        looper.idleFor(260, TimeUnit.MILLISECONDS)
+        assertFalse(ReflectionHelpers.getField<Boolean>(capture, "running"))
         assertTrue(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
         assertNull(ReflectionHelpers.getField<Any?>(manager, "voiceHoldPress"))
         assertTrue(ReflectionHelpers.getField<Boolean>(manager, "preRollActive"))
@@ -168,10 +177,55 @@ class VoiceFinishIntegrationTest {
         assertNull(ReflectionHelpers.getField<Any?>(manager, "voiceHoldPress"))
     }
 
-    @Test fun hidingKeyboardCancelsPendingWarmupAndStopsCaptureEvenBeforeReady() {
+    private fun attachRunningCapture(): VoiceInputAudioCapture {
         val capture = VoiceInputAudioCapture(service, onPcm = { _, _, _, _ -> }, onError = { fail(it) })
         ReflectionHelpers.setField(capture, "running", true)
         ReflectionHelpers.setField(manager, "activeCapture", capture)
+        return capture
+    }
+
+    @Test fun offlineHoldKeepsRecordingUntilItsReleaseTailExpires() {
+        val press = Any()
+        val capture = attachRunningCapture()
+        ReflectionHelpers.setField(manager, "voiceHoldPress", press)
+        ReflectionHelpers.setField(manager, "activeProvider", OfflineVoiceInputBackend)
+        ReflectionHelpers.setField(manager, "sessionReady", true)
+
+        manager.endVoiceHold(service, press, cancelled = false)
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idleFor(259, TimeUnit.MILLISECONDS)
+        assertTrue(ReflectionHelpers.getField<Boolean>(capture, "running"))
+        assertFalse(queue.isClosedForSend)
+
+        looper.idleFor(1, TimeUnit.MILLISECONDS)
+        assertFalse(ReflectionHelpers.getField<Boolean>(capture, "running"))
+        assertTrue(queue.isClosedForSend)
+        assertNull(ReflectionHelpers.getField<Job?>(manager, "offlineHoldTailJob"))
+    }
+
+    @Test fun replacingTheInputViewCancelsAnOfflineReleaseTail() {
+        val press = Any()
+        val capture = attachRunningCapture()
+        ReflectionHelpers.setField(manager, "voiceHoldPress", press)
+        ReflectionHelpers.setField(manager, "activeProvider", OfflineVoiceInputBackend)
+        ReflectionHelpers.setField(manager, "sessionReady", true)
+
+        manager.endVoiceHold(service, press, cancelled = false)
+        val looper = shadowOf(Looper.getMainLooper())
+        looper.idle()
+        assertTrue(ReflectionHelpers.getField<Boolean>(capture, "running"))
+        val tail = ReflectionHelpers.getField<Job>(manager, "offlineHoldTailJob")
+        manager.cancelVoiceHold(service)
+
+        assertFalse(ReflectionHelpers.getField<Boolean>(capture, "running"))
+        assertTrue(tail.isCancelled)
+        looper.idleFor(260, TimeUnit.MILLISECONDS)
+        assertFalse(manager.isActive())
+        assertFalse(ReflectionHelpers.getField<Boolean>(manager, "finishing"))
+    }
+
+    @Test fun hidingKeyboardCancelsPendingWarmupAndStopsCaptureEvenBeforeReady() {
+        val capture = attachRunningCapture()
         ReflectionHelpers.setField(manager, "sessionReady", false)
         ReflectionHelpers.setField(manager, "voiceHoldPress", Any())
         ReflectionHelpers.callInstanceMethod<Unit>(service, "prepareVoiceInput")
