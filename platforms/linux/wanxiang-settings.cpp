@@ -8,6 +8,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
+#include <QDBusVariant>
 #include <QFile>
 #include <QFontMetrics>
 #include <QFrame>
@@ -22,14 +23,17 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QStyleHints>
 #include <QStyleOptionComboBox>
+#include <QTabBar>
 #include <QSvgRenderer>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <optional>
 #include <utility>
 
@@ -55,6 +59,21 @@ struct SettingGroup {
     QList<SettingChoice> choices;
 };
 
+struct FcitxConfigOption {
+    QString id;
+    QString type;
+    QString label;
+    QDBusVariant defaultValue;
+    QVariantMap attributes;
+};
+
+struct FcitxConfigSection {
+    QString name;
+    QList<FcitxConfigOption> options;
+};
+
+Q_DECLARE_METATYPE(FcitxConfigOption)
+Q_DECLARE_METATYPE(FcitxConfigSection)
 Q_DECLARE_METATYPE(SettingsSchema)
 Q_DECLARE_METATYPE(SettingChoice)
 Q_DECLARE_METATYPE(SettingGroup)
@@ -102,6 +121,34 @@ const QDBusArgument &operator>>(const QDBusArgument &arg, SettingGroup &group) {
     return arg;
 }
 
+QDBusArgument &operator<<(QDBusArgument &arg, const FcitxConfigOption &option) {
+    arg.beginStructure();
+    arg << option.id << option.type << option.label << option.defaultValue << option.attributes;
+    arg.endStructure();
+    return arg;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &arg, FcitxConfigOption &option) {
+    arg.beginStructure();
+    arg >> option.id >> option.type >> option.label >> option.defaultValue >> option.attributes;
+    arg.endStructure();
+    return arg;
+}
+
+QDBusArgument &operator<<(QDBusArgument &arg, const FcitxConfigSection &section) {
+    arg.beginStructure();
+    arg << section.name << section.options;
+    arg.endStructure();
+    return arg;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &arg, FcitxConfigSection &section) {
+    arg.beginStructure();
+    arg >> section.name >> section.options;
+    arg.endStructure();
+    return arg;
+}
+
 namespace {
 
 const auto FcitxService = QStringLiteral("org.fcitx.Fcitx5");
@@ -109,6 +156,7 @@ const auto EnginePath = QStringLiteral("/wanxiang_ime");
 const auto EngineInterface = QStringLiteral("org.fcitx.Fcitx.WanxiangIme1");
 const auto SettingsService = QStringLiteral("org.wanxiang.IME.Settings");
 const auto SettingsPath = QStringLiteral("/Settings");
+const auto AddonConfigUri = QStringLiteral("fcitx://config/addon/wanxiang-ime");
 
 constexpr std::array CommonSettings{
     QStringView(u"input_types"), QStringView(u"aux_types"),
@@ -148,9 +196,17 @@ protected:
     }
 };
 
+struct SwitchColors {
+    QColor offTrack;
+    QColor onTrack;
+    QColor offThumb;
+    QColor onThumb;
+    QColor focus;
+};
+
 class SettingSwitch final : public QCheckBox {
 public:
-    explicit SettingSwitch(QWidget *parent = nullptr) : QCheckBox(parent) {
+    explicit SettingSwitch(const SwitchColors &colors) : colors_(colors) {
         setFixedSize(45, 28);
     }
 
@@ -162,10 +218,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const auto colors = palette();
+        const bool checked = isChecked();
         const QRectF track(2, 3, 41, 22);
         if (hasFocus() && isEnabled()) {
-            painter.setPen(QPen(colors.color(QPalette::Highlight), 1));
+            painter.setPen(QPen(colors_.focus, 1));
             painter.setBrush(Qt::NoBrush);
             painter.drawRoundedRect(track.adjusted(-1.5, -1.5, 1.5, 1.5),
                                     12.5, 12.5);
@@ -174,14 +230,15 @@ protected:
         if (!isEnabled()) {
             painter.setOpacity(0.55);
         }
-        painter.setBrush(colors.color(isChecked() ? QPalette::Highlight
-                                                  : QPalette::Mid));
+        painter.setBrush(checked ? colors_.onTrack : colors_.offTrack);
         painter.drawRoundedRect(track, 11, 11);
-        painter.setBrush(colors.color(isChecked() ? QPalette::HighlightedText
-                                                  : QPalette::Base));
-        const auto x = isChecked() ? track.right() - 11 : track.left() + 11;
+        painter.setBrush(checked ? colors_.onThumb : colors_.offThumb);
+        const auto x = checked ? track.right() - 11 : track.left() + 11;
         painter.drawEllipse(QPointF(x, track.center().y()), 7.5, 7.5);
     }
+
+private:
+    const SwitchColors &colors_;
 };
 
 bool sameControls(const SettingGroup &left, const SettingGroup &right) {
@@ -204,7 +261,7 @@ public:
         setObjectName(QStringLiteral("settingsWindow"));
         setWindowIcon(QIcon(QStringLiteral(":/settings/wanxiang.svg")));
         setMinimumSize(500, 460);
-        resize(810, 646);
+        resize(810, 686);
 
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(25, 21, 25, 15);
@@ -225,9 +282,26 @@ public:
         title->setObjectName(QStringLiteral("settingsTitle"));
         header->addWidget(title, 1);
         reload_ = new QPushButton(tr("刷新"));
-        reload_->setToolTip(tr("重新读取输入方案和设置"));
+        reload_->setToolTip(tr("重新读取当前页面的设置"));
         header->addWidget(reload_);
         layout->addLayout(header);
+
+        tabs_ = new QTabBar;
+        tabs_->setObjectName(QStringLiteral("settingsTabs"));
+        tabs_->setExpanding(false);
+        tabs_->setDrawBase(false);
+        tabs_->setAccessibleName(tr("设置页面"));
+        tabs_->addTab(tr("方案设置"));
+        tabs_->addTab(tr("通用设置"));
+        layout->addWidget(tabs_);
+
+        auto *pages = new QStackedWidget;
+        layout->addWidget(pages, 1);
+        auto *schemaPage = new QWidget;
+        auto *schemaLayout = new QVBoxLayout(schemaPage);
+        schemaLayout->setContentsMargins(0, 0, 0, 0);
+        schemaLayout->setSpacing(14);
+        pages->addWidget(schemaPage);
 
         auto *schemaCard = new QFrame;
         schemaCard->setProperty("settingCard", true);
@@ -239,17 +313,14 @@ public:
         schemas_ = new SettingCombo;
         schemas_->setObjectName(QStringLiteral("inputSchema"));
         schemas_->setMinimumWidth(220);
+        schemas_->setToolTip(tr("本页设置按选中的输入方案保存"));
         schemeLabel->setBuddy(schemas_);
         schemeRow->addWidget(schemas_);
-        layout->addWidget(schemaCard);
+        schemaLayout->addWidget(schemaCard);
 
-        scroll_ = new QScrollArea;
-        scroll_->setObjectName(QStringLiteral("settingsScroll"));
-        scroll_->setWidgetResizable(true);
-        scroll_->setFrameShape(QFrame::NoFrame);
-        scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll_->viewport()->setAutoFillBackground(false);
-        layout->addWidget(scroll_, 1);
+        scroll_ = makeScroll(QStringLiteral("settingsScroll"));
+        schemaLayout->addWidget(scroll_, 1);
+        pages->addWidget(createGeneralPage());
 
         status_ = new QLabel;
         status_->setObjectName(QStringLiteral("settingsStatus"));
@@ -264,6 +335,12 @@ public:
 #endif
 
         connect(reload_, &QPushButton::clicked, this, &SettingsWindow::queueRefresh);
+        connect(tabs_, &QTabBar::currentChanged, this, [this, pages](int page) {
+            pages->setCurrentIndex(page);
+            notice({});
+            refreshTimer_.stop();
+            refresh();
+        });
         connect(schemas_, &QComboBox::currentIndexChanged, this, [this](int) {
             notice({});
             placeholder(tr("正在读取方案设置…"));
@@ -280,7 +357,7 @@ public:
                 &SettingsWindow::queueRefresh);
         bus_.connect(FcitxService, EnginePath, EngineInterface,
                      QStringLiteral("RuntimeSettingsChanged"), this,
-                     SLOT(queueRefresh()));
+                     SLOT(onSchemaSettingsChanged()));
 
         placeholder(tr("正在读取输入方案…"));
         queueRefresh();
@@ -312,6 +389,12 @@ protected:
     }
 
 private slots:
+    void onSchemaSettingsChanged() {
+        if (tabs_->currentIndex() == SchemePage) {
+            queueRefresh();
+        }
+    }
+
     void queueRefresh() {
         if (busy_) {
             refreshPending_ = true;
@@ -321,12 +404,62 @@ private slots:
     }
 
 private:
+    enum Page { SchemePage, GeneralPage };
+
     struct Control {
         SettingGroup setting;
         QWidget *field = nullptr;
         QComboBox *select = nullptr;
         QList<QAbstractButton *> checks;
     };
+
+    struct GeneralControl {
+        Control control;
+        QString saved;
+        QString defaultValue;
+    };
+
+    static QScrollArea *makeScroll(const QString &name) {
+        auto *scroll = new QScrollArea;
+        scroll->setObjectName(name);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->viewport()->setAutoFillBackground(false);
+        return scroll;
+    }
+
+    QWidget *createGeneralPage() {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(14);
+        generalScroll_ = makeScroll(QStringLiteral("generalSettingsScroll"));
+        layout->addWidget(generalScroll_, 1);
+
+        auto *actions = new QHBoxLayout;
+        restoreGeneral_ = new QPushButton(tr("恢复默认"));
+        restoreGeneral_->setObjectName(QStringLiteral("restoreGeneralSettings"));
+        restoreGeneral_->setToolTip(tr("将本页设置恢复为默认值，点击应用后生效"));
+        actions->addWidget(restoreGeneral_);
+        actions->addStretch(1);
+
+        applyGeneral_ = new QPushButton(tr("应用"));
+        applyGeneral_->setObjectName(QStringLiteral("applyGeneralSettings"));
+        applyGeneral_->setProperty("settingsPrimary", true);
+        actions->addWidget(applyGeneral_);
+        layout->addLayout(actions);
+
+        connect(restoreGeneral_, &QPushButton::clicked, this, [this] {
+            for (qsizetype index = 0; index < generalControls_.size(); ++index) {
+                stageGeneralValue(index, generalControls_[index].defaultValue);
+            }
+            updateGeneralDraftStatus();
+        });
+        connect(applyGeneral_, &QPushButton::clicked, this, &SettingsWindow::applyGeneralSettings);
+        updateGeneralButtons();
+        return page;
+    }
 
     void updateAppearance() {
         const auto desktop = QApplication::palette();
@@ -359,6 +492,14 @@ private:
         const auto shade = [&](const QByteArray &role) {
             return QColor(QString::fromLatin1(colors.value(role)));
         };
+        switchColors_ = {
+            .offTrack = shade("muted"),
+            .onTrack = shade("accent"),
+            .offThumb = shade("surface"),
+            .onThumb = shade("onAccent"),
+            .focus = shade("focus"),
+        };
+
         auto colorsForWidgets = desktop;
         colorsForWidgets.setColor(QPalette::Text, shade("ink"));
         colorsForWidgets.setColor(QPalette::ButtonText, shade("muted"));
@@ -421,13 +562,26 @@ private:
         return bus_.asyncCall(message);
     }
 
+    QDBusPendingCall addonConfigCall(const QString &method,
+                                    const QVariantList &arguments = {}) {
+        auto message = QDBusMessage::createMethodCall(
+            FcitxService, QStringLiteral("/controller"),
+            QStringLiteral("org.fcitx.Fcitx.Controller1"), method);
+        message.setArguments(QVariantList{AddonConfigUri} + arguments);
+        return bus_.asyncCall(message);
+    }
+
     void setBusy(bool busy) {
         busy_ = busy;
+        tabs_->setEnabled(!busy);
         reload_->setEnabled(!busy);
         schemas_->setEnabled(!busy && schemas_->count() > 0);
-        if (auto *pane = scroll_->widget()) {
-            pane->setEnabled(!busy);
+        for (auto *scroll : {scroll_, generalScroll_}) {
+            if (auto *pane = scroll->widget()) {
+                pane->setEnabled(!busy);
+            }
         }
+        updateGeneralButtons();
         if (!busy && std::exchange(refreshPending_, false)) {
             refreshTimer_.start();
         }
@@ -444,12 +598,16 @@ private:
         }
     }
 
-    void placeholder(const QString &text) {
+    static QLabel *centeredMessage(const QString &text) {
         auto *label = new QLabel(text);
         label->setAlignment(Qt::AlignCenter);
         label->setWordWrap(true);
+        return label;
+    }
+
+    void placeholder(const QString &text) {
         overview_ = nullptr;
-        scroll_->setWidget(label);
+        scroll_->setWidget(centeredMessage(text));
         controls_.clear();
         shownSchema_.clear();
     }
@@ -477,7 +635,11 @@ private:
             return;
         }
         setBusy(true);
-        readSchemas(true);
+        if (tabs_->currentIndex() == GeneralPage) {
+            readGeneralSettings();
+        } else {
+            readSchemas(true);
+        }
     }
 
     void readSchemas(bool mayLoadAddon) {
@@ -513,12 +675,7 @@ private:
     }
 
     void loadAddon() {
-        auto message = QDBusMessage::createMethodCall(
-            FcitxService, QStringLiteral("/controller"),
-            QStringLiteral("org.fcitx.Fcitx.Controller1"),
-            QStringLiteral("GetConfig"));
-        message << QStringLiteral("fcitx://config/addon/wanxiang-ime");
-        receive(bus_.asyncCall(message), [this](const QDBusPendingCall &call) {
+        receive(addonConfigCall(QStringLiteral("GetConfig")), [this](const QDBusPendingCall &call) {
             if (call.isError()) {
                 showReadError(call.error());
             } else {
@@ -549,6 +706,194 @@ private:
                              });
             showGroups(schema, groups);
             setBusy(false);
+        });
+    }
+
+    void readGeneralSettings(const QVariantMap &expected = {}) {
+        receive(addonConfigCall(QStringLiteral("GetConfig")),
+                [this, expected](const QDBusPendingCall &call) {
+            const QDBusPendingReply<QDBusVariant, QList<FcitxConfigSection>> reply(call);
+            if (reply.isError()) {
+                generalControls_.clear();
+                generalScroll_->setWidget(centeredMessage(
+                    tr("无法读取万象通用设置。请确认 Fcitx5 已启动，再点击刷新。")));
+                generalScroll_->widget()->setToolTip(reply.error().message());
+                notice(expected.isEmpty() ? QString{} : tr("设置已提交，暂时无法确认结果。"));
+            } else {
+                const auto values = qdbus_cast<QVariantMap>(reply.argumentAt<0>().variant());
+                showGeneralSettings(reply.argumentAt<1>(), values);
+                if (expected.isEmpty()) {
+                    updateGeneralDraftStatus();
+                } else {
+                    bool applied = true;
+                    for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+                        if (values.value(it.key()).toString() != it.value().toString()) {
+                            applied = false;
+                            break;
+                        }
+                    }
+                    notice(applied ? tr("已应用") : tr("部分设置与提交值不一致。"));
+                }
+            }
+            setBusy(false);
+        });
+    }
+
+    QString generalChoiceLabel(const QString &value, const QString &fallback) const {
+        static const QMap<QString, QString> labels{
+            {QStringLiteral("Do not show"), tr("关闭")},
+            {QStringLiteral("Composing text"), tr("显示编辑文本")},
+            {QStringLiteral("Commit preview"), tr("显示上屏预览")},
+            {QStringLiteral("Follow Global Configuration"), tr("跟随 Fcitx5 设置")},
+            {QStringLiteral("All"), tr("所有应用共享")},
+            {QStringLiteral("Program"), tr("同一应用共享")},
+            {QStringLiteral("No"), tr("每个输入框独立")},
+            {QStringLiteral("Clear"), tr("清除输入")},
+            {QStringLiteral("Commit raw input"), tr("上屏原始编码")},
+            {QStringLiteral("Commit composing text"), tr("上屏编辑文本")},
+            {QStringLiteral("Commit commit preview"), tr("上屏预览结果")},
+        };
+        return labels.value(value, fallback);
+    }
+
+    void showGeneralSettings(const QList<FcitxConfigSection> &sections, const QVariantMap &values) {
+        QMap<QString, const FcitxConfigOption *> options;
+        for (const auto &section : sections) {
+            for (const auto &option : section.options) {
+                options.insert(option.id, &option);
+            }
+        }
+
+        auto *pane = new QWidget;
+        pane->setObjectName(QStringLiteral("settingsPane"));
+        auto *stack = new QVBoxLayout(pane);
+        stack->setContentsMargins(0, 0, 2, 0);
+        stack->setSpacing(14);
+        generalControls_.clear();
+        const auto staged = std::exchange(generalDraft_, {});
+
+        const auto addSettings = [&](const QString &title,
+                                     std::initializer_list<std::pair<QString, QString>> fields) {
+            QVBoxLayout *body = nullptr;
+            for (const auto &[id, label] : fields) {
+                const auto *option = options.value(id);
+                if (!option) {
+                    continue;
+                }
+
+                GeneralControl entry;
+                auto &setting = entry.control.setting;
+                setting.id = id;
+                setting.label = label;
+                const auto initial = option->defaultValue.variant();
+                entry.saved = values.value(id, initial).toString();
+                entry.defaultValue = initial.toString();
+                if (option->type == QStringLiteral("Boolean")) {
+                    setting.mode = Boolean;
+                    setting.choices = {{QStringLiteral("false"), {}}, {QStringLiteral("true"), {}}};
+                    entry.saved = entry.saved.toLower();
+                    entry.defaultValue = entry.defaultValue.toLower();
+                } else if (option->type == QStringLiteral("Enum")) {
+                    const auto items = qdbus_cast<QVariantMap>(option->attributes.value(QStringLiteral("Enum")));
+                    const auto labels = qdbus_cast<QVariantMap>(option->attributes.value(QStringLiteral("EnumI18n")));
+                    for (qsizetype row = 0; row < items.size(); ++row) {
+                        const auto key = QString::number(row);
+                        const auto value = items.value(key).toString();
+                        if (!value.isEmpty()) {
+                            setting.choices.append({value,
+                                generalChoiceLabel(value, labels.value(key, value).toString())});
+                        }
+                    }
+                }
+                if (setting.choices.isEmpty()) {
+                    continue;
+                }
+
+                if (!body) {
+                    body = addCard(stack, title);
+                }
+                const auto index = generalControls_.size();
+                generalControls_.append(std::move(entry));
+                auto &saved = generalControls_.last();
+                createScalarControl(saved.control, [this, index](const QString &value) {
+                    stageGeneralValue(index, value);
+                    updateGeneralDraftStatus();
+                });
+                addRow(body, saved.control);
+                stageGeneralValue(index, staged.value(id, saved.saved).toString());
+            }
+        };
+
+        addSettings(tr("预编辑"), {
+            {QStringLiteral("PreeditMode"), tr("输入框内的预编辑")},
+            {QStringLiteral("PreeditCursorPositionAtBeginning"), tr("预编辑光标固定在开头")},
+        });
+        addSettings(tr("输入状态"), {
+            {QStringLiteral("InputState"), tr("共享中英文状态")},
+            {QStringLiteral("SwitchInputMethodBehavior"), tr("切换输入法时")},
+            {QStringLiteral("LatinModeNameFromSchema"), tr("使用方案的英文模式名称")},
+        });
+        if (generalControls_.isEmpty()) {
+            stack->addWidget(centeredMessage(tr("当前版本暂无可修改的通用设置。")), 1);
+        } else {
+            stack->addStretch(1);
+        }
+        generalScroll_->setWidget(pane);
+    }
+
+    void stageGeneralValue(qsizetype index, const QString &value) {
+        auto &entry = generalControls_[index];
+        auto &setting = entry.control.setting;
+        const auto available = std::any_of(setting.choices.begin(), setting.choices.end(),
+                                           [&](const auto &choice) { return choice.value == value; });
+        const auto &selected = available ? value : entry.saved;
+        if (selected == entry.saved) {
+            generalDraft_.remove(setting.id);
+        } else {
+            generalDraft_.insert(setting.id, selected);
+        }
+        for (auto &choice : setting.choices) {
+            choice.selected = choice.value == selected;
+        }
+        updateControl(entry.control);
+    }
+
+    void updateGeneralButtons() {
+        applyGeneral_->setEnabled(!busy_ && !generalControls_.isEmpty() && !generalDraft_.isEmpty());
+        restoreGeneral_->setEnabled(!busy_ && std::any_of(
+            generalControls_.begin(), generalControls_.end(), [this](const auto &entry) {
+                return generalDraft_.value(entry.control.setting.id, entry.saved).toString() != entry.defaultValue;
+            }));
+    }
+
+    void updateGeneralDraftStatus() {
+        updateGeneralButtons();
+        notice(generalDraft_.isEmpty() ? QString{} : tr("有未应用的更改"));
+    }
+
+    void applyGeneralSettings() {
+        if (!applyGeneral_->isEnabled()) {
+            return;
+        }
+        auto changes = generalDraft_;
+        for (const auto &entry : generalControls_) {
+            const auto &setting = entry.control.setting;
+            if (setting.mode == Boolean && changes.contains(setting.id)) {
+                changes[setting.id] = changes.value(setting.id).toString() == QStringLiteral("true")
+                    ? QStringLiteral("True") : QStringLiteral("False");
+            }
+        }
+
+        setBusy(true);
+        notice(tr("正在应用…"));
+        receive(addonConfigCall(QStringLiteral("SetConfig"), {QVariant::fromValue(QDBusVariant(changes))}),
+                [this, changes](const QDBusPendingCall &call) {
+            if (call.isError()) {
+                notice(tr("通用设置未应用。"), call.error().message());
+                setBusy(false);
+                return;
+            }
+            readGeneralSettings(changes);
         });
     }
 
@@ -674,6 +1019,11 @@ private:
     void createControl(Control &control, qsizetype index) {
         const auto &group = control.setting;
         if (group.mode == Multiple) {
+            if (group.choices.isEmpty()) {
+                control.field = centeredMessage(tr("暂无可选项"));
+                prepareField(control);
+                return;
+            }
             auto *box = new QWidget;
             auto *grid = new QGridLayout(box);
             grid->setContentsMargins(0, 2, 0, 1);
@@ -706,13 +1056,24 @@ private:
                 grid->setColumnStretch(column, 1);
             }
             control.field = box;
-        } else if (group.mode == Boolean) {
-            auto *toggle = new SettingSwitch;
+        } else {
+            createScalarControl(control, [this, index](const QString &value) {
+                apply(index, {value});
+            });
+            return;
+        }
+        prepareField(control);
+    }
+
+    template <class Change>
+    void createScalarControl(Control &control, Change change) {
+        const auto &group = control.setting;
+        if (group.mode == Boolean) {
+            auto *toggle = new SettingSwitch(switchColors_);
             control.checks.append(toggle);
             control.field = toggle;
-            connect(toggle, &QCheckBox::toggled, this, [this, index](bool value) {
-                apply(index, {value ? QStringLiteral("true")
-                                    : QStringLiteral("false")});
+            connect(toggle, &QCheckBox::toggled, this, [change](bool value) {
+                change(value ? QStringLiteral("true") : QStringLiteral("false"));
             });
         } else {
             auto *select = new SettingCombo;
@@ -720,42 +1081,51 @@ private:
             select->setMaximumWidth(200);
             select->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
             select->setMinimumContentsLength(9);
+            select->setPlaceholderText(group.choices.isEmpty()
+                ? tr("暂无可选项") : tr("未选择"));
             for (const auto &item : group.choices) {
                 select->addItem(item.label, item.value);
             }
             control.select = select;
             control.field = select;
-            connect(select, &QComboBox::activated, this, [this, index, select](int row) {
-                apply(index, {select->itemData(row).toString()});
+            connect(select, &QComboBox::activated, this, [change, select](int row) {
+                change(select->itemData(row).toString());
             });
         }
-        control.field->setObjectName(group.id);
-        control.field->setAccessibleName(group.label);
-        control.field->setEnabled(!group.fixed);
+        prepareField(control);
+    }
+
+    static void prepareField(const Control &control) {
+        control.field->setObjectName(control.setting.id);
+        control.field->setAccessibleName(control.setting.label);
+        control.field->setEnabled(!control.setting.fixed && !control.setting.choices.isEmpty());
     }
 
     void updateControl(const Control &control) {
         const auto &group = control.setting;
+        if (group.mode == Multiple) {
+            for (qsizetype i = 0; i < control.checks.size(); ++i) {
+                const QSignalBlocker blocker(control.checks[i]);
+                control.checks[i]->setChecked(group.choices[i].selected);
+            }
+            return;
+        }
+
+        const auto selected = std::find_if(group.choices.begin(), group.choices.end(),
+                                           [](const SettingChoice &item) { return item.selected; });
         if (control.select) {
             const QSignalBlocker blocker(control.select);
-            const auto selected = std::find_if(group.choices.begin(), group.choices.end(),
-                                               [](const SettingChoice &item) {
-                                                   return item.selected;
-                                               });
             control.select->setCurrentIndex(selected == group.choices.end()
                 ? -1 : std::distance(group.choices.begin(), selected));
             return;
         }
-        for (qsizetype i = 0; i < control.checks.size(); ++i) {
-            const QSignalBlocker blocker(control.checks[i]);
-            const auto value = group.mode == Boolean ? QStringLiteral("true")
-                                                     : group.choices[i].value;
-            control.checks[i]->setChecked(std::any_of(
-                group.choices.begin(), group.choices.end(),
-                [&](const SettingChoice &item) {
-                    return item.value == value && item.selected;
-                }));
-        }
+
+        auto *toggle = control.checks.front();
+        const QSignalBlocker blocker(toggle);
+        const bool on = selected != group.choices.end() && selected->value == QStringLiteral("true");
+        const bool valid = on || (selected != group.choices.end() && selected->value == QStringLiteral("false"));
+        toggle->setChecked(on);
+        toggle->setEnabled(valid && !group.fixed);
     }
 
     void apply(qsizetype index, const QStringList &values) {
@@ -766,7 +1136,8 @@ private:
                 previous.append(choice.value);
             }
         }
-        if (busy_ || previous == values) {
+        if (busy_ || control.setting.fixed || shownSchema_.isEmpty() ||
+            shownSchema_ != schemas_->currentData().toString() || previous == values) {
             return;
         }
 
@@ -784,8 +1155,13 @@ private:
                                : tr("这项设置未应用。"), error.message());
                 refreshPending_ = refreshPending_ || partial;
             } else {
-                control.setting = reply.value();
                 notice(tr("已应用"));
+                auto group = reply.value();
+                if (!sameControls(control.setting, group)) {
+                    readCurrentSchema();
+                    return;
+                }
+                control.setting = std::move(group);
             }
             updateControl(control);
             setBusy(false);
@@ -794,14 +1170,21 @@ private:
 
     QDBusConnection bus_;
     QTimer refreshTimer_;
+    QTabBar *tabs_ = nullptr;
     QComboBox *schemas_ = nullptr;
     QScrollArea *scroll_ = nullptr;
+    QScrollArea *generalScroll_ = nullptr;
     QPushButton *reload_ = nullptr;
+    QPushButton *restoreGeneral_ = nullptr;
+    QPushButton *applyGeneral_ = nullptr;
     QLabel *brand_ = nullptr;
     QLabel *status_ = nullptr;
     QBoxLayout *overview_ = nullptr;
     std::optional<bool> dark_;
+    SwitchColors switchColors_;
     QList<Control> controls_;
+    QList<GeneralControl> generalControls_;
+    QVariantMap generalDraft_;
     QString shownSchema_;
     bool busy_ = false;
     bool refreshPending_ = false;
@@ -820,6 +1203,10 @@ int main(int argc, char **argv) {
     qDBusRegisterMetaType<SettingGroup>();
     qDBusRegisterMetaType<QList<SettingGroup>>();
     qDBusRegisterMetaType<QList<SettingsSchema>>();
+    qDBusRegisterMetaType<FcitxConfigOption>();
+    qDBusRegisterMetaType<QList<FcitxConfigOption>>();
+    qDBusRegisterMetaType<FcitxConfigSection>();
+    qDBusRegisterMetaType<QList<FcitxConfigSection>>();
 
     auto bus = QDBusConnection::sessionBus();
     if (bus.isConnected() && !bus.registerService(SettingsService)) {

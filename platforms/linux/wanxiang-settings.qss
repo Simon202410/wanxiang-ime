@@ -1,4 +1,5 @@
-QWidget#settingsWindow, QWidget#settingsPane, QScrollArea#settingsScroll {
+QWidget#settingsWindow, QWidget#settingsPane,
+QScrollArea#settingsScroll, QScrollArea#generalSettingsScroll {
     background: @canvas@;
 }
 
@@ -111,8 +112,39 @@ QPushButton[settingChoice="true"]:checked:disabled {
     border-color: @outline@;
 }
 
-QScrollArea#settingsScroll {
+QScrollArea#settingsScroll, QScrollArea#generalSettingsScroll {
     border: none;
+}
+
+QTabBar#settingsTabs::tab {
+    background: transparent;
+    color: @muted@;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 7px 16px;
+    margin-right: 5px;
+    font-size: 14px;
+}
+
+QTabBar#settingsTabs::tab:hover {
+    background: @hover@;
+    color: @ink@;
+}
+
+QTabBar#settingsTabs::tab:selected {
+    background: @surface@;
+    color: @ink@;
+    border-color: @border@;
+    font-weight: 600;
+}
+
+QPushButton[settingsPrimary="true"]:enabled {
+    background: @accent@;
+    color: @onAccent@;
+}
+
+QPushButton[settingsPrimary="true"]:focus {
+    border-color: @focus@;
 }
 
 QScrollBar:vertical {

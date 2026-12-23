@@ -14,6 +14,8 @@
 
 安装后在 Fcitx5 配置器里添加「万象拼音」。首次启用会部署随包方案，运行时设置在托盘的「万象设置」里打开。个人数据默认位于 `~/.local/share/fcitx5/wanxiang`，配置默认在 `~/.config/fcitx5/conf/wanxiang-ime.conf`。
 
+「通用设置」管理预编辑、中英文状态和切换输入法时的行为。调整后点「应用」批量保存。「恢复默认」把本页选项恢复到插件默认值，等待应用。
+
 ## 构建与验证
 
 Arch 在本目录执行 `makepkg -s`。Debian 和 Fedora 在各自环境中安装 CI 列出的构建依赖，再执行 `bash build-package.sh DEB 输出目录` 或 `bash build-package.sh RPM 输出目录`。三种包使用仓库根目录的 `version.txt` 和同一组源码提交及归档校验值。
