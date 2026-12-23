@@ -1128,8 +1128,8 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
           Require(FindResource(*doc,target.first,target.second)->importable,
                   "A shared resource declaration cannot be imported");
         groups.insert(target);
-        IncludeOwners(docs,target,affected);
         if (importing) {
+          IncludeOwners(docs,target,affected);
           // Stage all selected files under the same transaction before editing
           // any live patch or deploying. A bad later file cannot publish a prefix.
           for (const auto& item : imports) {
@@ -1164,6 +1164,8 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
           const auto live=AuxPath(request.symbol);
           const auto backup=AuxBackup(request.symbol);
           if (has && current.enabled) CheckOriginal(root,shared,current);
+          if (attaching || (has && current.enabled))
+            IncludeOwners(docs,target,affected);
           if (attaching) {
             if (request.action==Action::Enable)
               Require(has && current.file==request.file,"Auxiliary attachment changed");
@@ -1230,6 +1232,7 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
                       "Resource is directly referenced by source scheme: "+doc->scheme.id);
             const auto patched=EditPatch(doc->custom,*resource,before,after);
             if (patched!=doc->custom) {
+              affected.insert(doc->scheme.id);
               const auto name=doc->scheme.id+".custom.yaml";
               // Keep the first original patch even after successful import;
               // exotic YAML formatting can be restored from this backup.
@@ -1244,10 +1247,18 @@ int Apply(Configurator& configurator,const Request& request,std::string& error) 
         // Deleting the file is a separate action, checked against all owners.
       }
       txn.StageText(kManifest,ManifestText(next));
+      if (affected.empty() && !groups.empty()) {
+        // Only skip deployment when the compiled bindings already match.
+        try {
+          Verify(root,shared,old,next,groups);
+        } catch (const std::runtime_error&) {
+          for (const auto& group : groups) IncludeOwners(docs,group,affected);
+        }
+      }
       try {
         txn.Publish(affected);
         DeployAffected(configurator,root,shared,affected);
-        Verify(root,shared,old,next,groups);
+        if (!affected.empty()) Verify(root,shared,old,next,groups);
         txn.Commit();
       } catch (const std::exception& failure) {
         const std::string reason=failure.what();

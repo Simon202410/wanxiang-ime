@@ -124,7 +124,40 @@ class RimeResourceImportsTest {
         apply(user, shared, "alpha", "\$lexicon", Kind.DICTIONARY, Action.DELETE, file)
         assertTrue(asset.isFile)
         apply(user, shared, "gamma", "\$shortcuts", Kind.DICTIONARY, Action.DELETE, file)
+        assertTrue(asset.isFile)
+        assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.isEmpty())
+        apply(user, shared, "", "", Kind.DICTIONARY, Action.DELETE_ASSET, file)
         assertFalse(asset.exists())
+    }
+
+    @Test fun removingADisabledAttachmentCommitsOnlyTheCatalog() {
+        val user = temp.newFolder()
+        val shared = temp.newFolder()
+        val symbol = "\$lexicon"
+        schema(user, "alpha", symbol)
+        val file = "extra.dict.yaml"
+        val content = "---\nname: extra\n...\n测试\tce shi\t5\n"
+        apply(user, shared, "alpha", symbol, Kind.DICTIONARY, Action.IMPORT, file, content)
+        val request = Request(Target("test", user.canonicalPath, "alpha", symbol, Kind.DICTIONARY),
+            Action.DELETE, file)
+        val enabled = requireNotNull(RimeResourceImports.prepare(user, shared, temp.newFolder(), request))
+        assertFalse(RimeResourceImports.commitCatalogOnly(enabled) { fail("Enabled mount needs deployment") })
+
+        apply(user, shared, "alpha", symbol, Kind.DICTIONARY, Action.DISABLE, file)
+        val before = File(user, "build/alpha.schema.yaml").lastModified()
+        val disabled = requireNotNull(RimeResourceImports.prepare(user, shared, temp.newFolder(), request))
+        assertFalse(RimeResourceImports.commitCatalogOnly(disabled) {
+            throw IllegalArgumentException("Compiled attachment is stale")
+        })
+        assertFalse(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().enabled)
+        assertTrue(RimeResourceImports.commitCatalogOnly(disabled) {
+            RimeResourceImports.verifyDeployment(user, shared, request, disabled.resourceReference)
+        })
+        assertEquals(before, File(user, "build/alpha.schema.yaml").lastModified())
+        val catalog = RimeResourceImports.catalog("test", user, shared)
+        assertTrue(catalog.manifest.bindings.isEmpty())
+        assertEquals(file, catalog.manifest.assets.single().file)
+        assertEquals(content, File(user, "resource_imports/dictionary/$file").readText())
     }
 
     @Test fun batchImportStagesAllFilesAndSharedAttachmentsInOneInstall() {
@@ -278,7 +311,7 @@ class RimeResourceImportsTest {
         assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.bindings.single().enabled)
         apply(user, shared, "alpha", "\$codes", Kind.AUXILIARY, Action.DELETE, "alternative.yaml")
         assertEquals("字\told\n", live.readText())
-        assertFalse(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml")).exists())
+        assertTrue(File(user, RimeResourceImports.reference(Kind.AUXILIARY, "alternative.yaml")).isFile)
     }
 
     @Test fun incompatibleFileExtensionsAreRejectedWithoutEncodingConversion() {
@@ -525,6 +558,8 @@ class RimeResourceImportsTest {
         apply(user, shared, "wanxiang_9key", "\$wanxiang", Kind.DICTIONARY, Action.ENABLE, "yixue.dict.yaml")
         assertEquals(listOf("dicts/yixue"), list(File(user, "wanxiang_9key.custom.yaml").readText(), key))
         apply(user, shared, "wanxiang", "\$wanxiang", Kind.DICTIONARY, Action.DELETE, "yixue.dict.yaml")
+        assertTrue(File(user, "dicts/yixue.dict.yaml").isFile)
+        apply(user, shared, "", "", Kind.DICTIONARY, Action.DELETE_ASSET, "yixue.dict.yaml")
         assertFalse(File(user, "dicts/yixue.dict.yaml").exists())
         assertTrue(RimeResourceImports.catalog("test", user, shared).manifest.assets.isEmpty())
     }

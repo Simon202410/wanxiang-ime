@@ -20,7 +20,9 @@
     <string name="resource_import_options">More actions</string>
     <string name="resource_import_reimport">Reimport file</string>
     <string name="resource_import_delete">Delete</string>
-    <string name="resource_import_delete_confirm">Remove “%1$s” from this build resource? A library file still attached to another resource is retained.</string>
+    <string name="resource_import_remove_binding">Remove attachment</string>
+    <string name="resource_import_remove_binding_confirm">Remove “%1$s” from this build resource? The file stays in the resource library.</string>
+    <string name="resource_import_official_extra">Scheme add-on</string>
     <string name="resource_import_applying">Applying resources and deploying…</string>
     <string name="resource_import_loading">Reading scheme resources…</string>
     <string name="resource_import_hint">Manage data by scheme. Identically named build resources share their attachments.</string>

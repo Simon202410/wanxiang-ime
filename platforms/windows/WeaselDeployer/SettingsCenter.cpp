@@ -4126,18 +4126,21 @@ class SettingsCenter {
            });
   }
 
-  void RunResourceRequest(ResourceRequest request) {
+  void RunResourceRequest(ResourceRequest request,
+                          std::wstring success = L"资源已更新") {
     if (busy_) return;
     auto error = std::make_shared<std::string>();
     auto result = std::make_shared<resource_imports::Catalog>();
     const bool from_library = attach_target_.has_value();
     const auto revision = configurator_.WorkspaceRevision();
-    RunJob(L"正在更新构建资源并部署…",
+    RunJob(L"正在更新构建资源…",
            [this, request, error, result] {
              const int code = resource_imports::Apply(configurator_, request, *error);
              *result = resource_imports::ReadCatalog();
              return code;
-           }, [this, error, result, from_library, revision](bool ok) {
+           }, [this, error, result, from_library, revision,
+                success = std::move(success)](bool ok) {
+             const bool deployed = revision != configurator_.WorkspaceRevision();
              RefreshAfterResourceOperation(revision);
              resources_ = std::move(*result);
              resource_loaded_ = true;
@@ -4148,7 +4151,7 @@ class SettingsCenter {
                  scroll_ = 0;
                }
              }
-             SetStatus(ok ? L"构建资源已更新，部署验证通过" :
+             SetStatus(ok ? success + (deployed ? L" · 已部署" : L"") :
                        L"资源操作失败：" + u8tow(error->empty() ? "Maintenance unavailable" : *error),
                        ok ? StatusKind::Success : StatusKind::Error);
              if (!ok) MessageBoxW(hwnd_, status_.c_str(), L"词库导入", MB_OK | MB_ICONERROR);
@@ -4184,11 +4187,13 @@ class SettingsCenter {
     ResourceRequest request{ResourceAction::Import, resource.kind, scheme, resource.symbol, file, paths.front()};
     if (paths.size()>1)
       for (const auto& path : paths) request.imports.push_back({path.filename().u8string(),path});
-    RunResourceRequest(std::move(request));
+    RunResourceRequest(std::move(request),
+        L"已将 " + std::to_wstring(paths.size()) + L" 个文件挂载到「" +
+        u8tow(resource.label) + L"」");
   }
 
   void BuildResourceImports(int width, int& y) {
-    Heading(L"词库导入", L"从已部署的 EVO 构建声明中选择资源。导入文件保存在资源库，不修改原方案。",
+    Heading(L"词库导入", L"新文件挂载到所选资源。此处也显示该方案已有的挂载。",
             width, y);
     IconButton(Glyph::Refresh, L"刷新构建资源", kMargin, y, 128, 34,
                [this] { ReloadResourceCatalog(true); });
@@ -4303,7 +4308,9 @@ class SettingsCenter {
                                          b.kind, id, b.symbol, b.file, {}});
                    });
           y += 32;
-          Label(u8tow(b.file), x + 22, y, inner - 22, 24, false, true);
+          const bool downloaded = asset != resources_.assets.end() && asset->downloaded;
+          Label(u8tow(b.file) + (downloaded ? L" · 方案附加包" : L""),
+                x + 22, y, inner - 22, 24, false, true);
           y += 28;
           auto replace = IconButton(Glyph::FileIn, L"重新导入", x, y, 100, 30,
                    [this, id = scheme.id, resource, b] { ImportResource(id, resource, b.file); });

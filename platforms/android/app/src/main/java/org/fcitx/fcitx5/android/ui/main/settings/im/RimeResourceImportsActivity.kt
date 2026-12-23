@@ -263,6 +263,7 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
                         val name = asset?.name ?: binding.file
                         val details = buildList {
                             if (name != binding.file) add(binding.file)
+                            if (asset?.downloaded == true) add(getString(R.string.resource_import_official_extra))
                             if (absent) add(getString(R.string.resource_import_missing))
                         }.joinToString(" · ")
                         add(Row("file/$key/${binding.file}", Level.FILE, name, details,
@@ -411,11 +412,11 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
                         menu.add(0, 1, 0, R.string.resource_import_reimport).isEnabled = resource.importable
                         if (binding.enabled && resource.warning.isNotBlank() && resource.importable && !entry.missing)
                             menu.add(0, 3, 1, R.string.resource_import_repair_attachment)
-                        menu.add(0, 2, 2, R.string.resource_import_delete)
+                        menu.add(0, 2, 2, R.string.resource_import_remove_binding)
                         setOnMenuItemClickListener {
                             when (it.itemId) {
                                 1 -> launchFile(selected, binding.file)
-                                2 -> confirmDelete(selected, binding, entry.title)
+                                2 -> confirmRemoveBinding(selected, binding, entry.title)
                                 3 -> model.change(selected, Action.ENABLE, binding.file)
                             }
                             true
@@ -552,16 +553,18 @@ class RimeResourceImportsActivity : SettingsUiActivity() {
         else multiPicker.launch(arrayOf("*/*"))
     }
 
-    private fun confirmDelete(target: Target, binding: Binding, name: String) {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_delete)
+    private fun confirmRemoveBinding(target: Target, binding: Binding, name: String) {
+        MaterialAlertDialogBuilder(this).setTitle(R.string.resource_import_remove_binding)
             .setMessage(buildString {
-                append(getString(R.string.resource_import_delete_confirm, name))
+                append(getString(R.string.resource_import_remove_binding_confirm, name))
                 val count = current.catalog?.schemes.orEmpty().count { scheme ->
                     scheme.resources.any { it.kind == binding.kind && it.symbol == binding.symbol }
                 }
                 if (count > 1) append("\n\n").append(getString(R.string.resource_import_shared, count))
             })
-            .setPositiveButton(R.string.resource_import_delete) { _, _ -> model.change(target, Action.DELETE, binding.file) }
+            .setPositiveButton(R.string.resource_import_remove_binding) { _, _ ->
+                model.change(target, Action.DELETE, binding.file)
+            }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
     private companion object {

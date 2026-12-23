@@ -987,6 +987,10 @@ function Check-ResourceManagement {
         throw 'Imported dictionary did not use the Android manifest format'
     }
     Check-SharedAttachment $true
+    $batchBindings = @($catalog.bindings | Where-Object { $_.file -in @($file, $secondFile) })
+    if ($batchBindings.Count -ne 2 -or @($batchBindings | Where-Object { $_.symbol -ne '$wanxiang_english' }).Count -ne 0) {
+        throw 'Batch import attached a selected file to an unrelated resource'
+    }
     $blocked = Start-Process -FilePath $exe -ArgumentList "/resource delete dictionary $file" -Wait -PassThru
     if ($blocked.ExitCode -eq 0 -or -not (Test-Path -LiteralPath $asset)) {
         throw 'A referenced asset was allowed to be deleted'
@@ -1003,7 +1007,16 @@ function Check-ResourceManagement {
         (Test-Path -LiteralPath (Join-Path $user 'resource_imports/.windows-transaction/journal.json'))) {
         throw 'Resource deletion did not finish'
     }
+    Run-Silent $exe ('/resource disable wanxiang dictionary $wanxiang_english ' + $secondFile)
+    $stamp = Join-Path $build '.wanxiang-deployed'
+    $deploymentTime = (Get-Item -LiteralPath $stamp).LastWriteTimeUtc
     Run-Silent $exe ('/resource remove wanxiang dictionary $wanxiang_english ' + $secondFile)
+    if ((Get-Item -LiteralPath $stamp).LastWriteTimeUtc -ne $deploymentTime) {
+        throw 'Removing a disabled attachment redeployed the workspace'
+    }
+    if (-not (Test-Path -LiteralPath $secondAsset)) {
+        throw 'Removing a disabled attachment deleted the library asset'
+    }
     Run-Silent $exe "/resource delete dictionary $secondFile"
     if (Test-Path -LiteralPath $secondAsset) { throw 'Second batch dictionary was not removed' }
     Write-Host 'Verified atomic multi-file resource import, shared dictionary attachment, disable, enable, remove and delete.'

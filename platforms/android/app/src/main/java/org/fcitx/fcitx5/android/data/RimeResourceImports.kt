@@ -467,6 +467,23 @@ internal object RimeResourceImports {
         }
     }
 
+    /** A manifest-only edit has no native inputs to replace. Verify the current
+     * deployment before publishing the single file atomically on the native owner. */
+    fun commitCatalogOnly(plan: PreparedRimeInstall, verify: () -> Unit): Boolean {
+        if (plan.deletions.isNotEmpty() || WanxiangUpdateTransaction.hasPending(plan.user)) return false
+        val manifest = WanxiangPayload.child(plan.payload, MANIFEST)
+        val changed = plan.payload.walkTopDown().filter(File::isFile).singleOrNull()
+        if (changed != manifest || !manifest.isFile) return false
+        try {
+            verify()
+        } catch (_: IllegalArgumentException) {
+            // A stale compiled attachment needs the ordinary deployment and verification.
+            return false
+        }
+        FileUtil.writeAtomically(WanxiangPayload.child(plan.user, MANIFEST), manifest.readText())
+        return true
+    }
+
     fun job(root: File, id: UUID) = WanxiangPayload.child(root.canonicalFile, id.toString())
 
     fun readRequest(job: File): Request {
@@ -644,21 +661,6 @@ internal object RimeResourceImports {
             }
         }
 
-        if (action == Action.DELETE && bindings.none { it.kind == kind && it.file == file }) {
-            // The app's files may also have been referenced manually in another resource.
-            val ref = assetReference(assets, kind, file)
-            val unmanaged = kind.field != null && docs.any { doc ->
-                containsReference(doc.source, ref) ||
-                    doc.scheme.resources.any { other ->
-                        other.kind == kind && other.symbol != resource.symbol && ref in refs(yaml, doc.effective, other)
-                    }
-            }
-            if (!unmanaged) {
-                val asset = assets.first { it.kind == kind && it.file == file }
-                assets.remove(asset)
-                remove(assetPath(asset))
-            }
-        }
         val updated = Manifest(assets, bindings)
         require(updated.assets.size <= 2000 && updated.bindings.size <= 8000) { "导入资源过多" }
         val manifestText = json.encodeToString(Manifest.serializer(), updated)
