@@ -3802,6 +3802,7 @@ class InputView(
         }
         isPhysicalCandidateBarMode = enabled
         syncPhysicalCandidateBarLayout()
+        kawaiiBar.updateCandidateBar()
     }
 
     private fun syncPhysicalCandidateBarLayout() {

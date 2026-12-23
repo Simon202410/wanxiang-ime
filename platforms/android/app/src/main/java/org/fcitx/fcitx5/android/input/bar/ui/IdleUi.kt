@@ -111,8 +111,6 @@ class IdleUi(
         contentDescription = hideKeyboardConfig.label ?: ctx.getString(R.string.hide_keyboard)
     }
 
-    val buttonsUi = ButtonsBarUi(ctx, theme, buttonsConfig)
-
     val clipboardUi = ClipboardSuggestionUi(ctx, theme)
 
     val numberRow = NumberRow(ctx, theme).apply {
@@ -137,6 +135,8 @@ class IdleUi(
         setIconFromTheme("system.voice_input", R.drawable.ic_baseline_keyboard_voice_24)
         visibility = View.GONE
     }
+
+    val buttonsUi = ButtonsBarUi(ctx, theme, buttonsConfig, trailingButton = voiceStartButton)
 
     internal val voiceStopButton = ToolButton(ctx, R.drawable.ic_baseline_stop_24, theme).apply {
         contentDescription = ctx.getString(R.string.voice_input_finish)
@@ -209,17 +209,13 @@ class IdleUi(
             endOfParent()
             centerVertically()
         })
-        add(voiceStartButton, lParams(size, size) {
-            before(hideKeyboardButton)
-            centerVertically()
-        })
         add(voiceStopButton, lParams(size, size) {
             before(hideKeyboardButton)
             centerVertically()
         })
         add(animator, lParams(matchConstraints, matchParent) {
             after(menuButton)
-            before(voiceStartButton)
+            before(hideKeyboardButton)
             centerVertically()
         })
         add(voiceStatusBar, lParams(matchConstraints, matchParent) {
@@ -250,7 +246,7 @@ class IdleUi(
         // 固定按钮是正方形（边长 = 栏高），所以图标上限跟着栏高走：
         // 栏调高它们才有空间长大，栏压矮时又被自动收住。
         val slotDp = KawaiiBarComponent.resolveHeightDp()
-        listOf(menuButton, voiceStartButton, voiceStopButton, hideKeyboardButton).forEach { button ->
+        listOf(menuButton, voiceStopButton, hideKeyboardButton).forEach { button ->
             button.updateLayoutParams<androidx.constraintlayout.widget.ConstraintLayout.LayoutParams> {
                 width = size
                 height = size
@@ -274,7 +270,6 @@ class IdleUi(
     fun clearTransientPressState() {
         menuButton.clearTransientPressState()
         hideKeyboardButton.clearTransientPressState()
-        voiceStartButton.clearTransientPressState()
         voiceStopButton.clearTransientPressState()
         buttonsUi.clearTransientPressState()
     }
@@ -445,10 +440,12 @@ class IdleUi(
         updateVoiceButtons()
     }
 
+    internal val isShowingVoiceStatus: Boolean
+        get() = voiceStatusBar.isVisible
+
     private fun updateVoiceButtons() {
-        val showingStatus = voiceStatusBar.visibility == View.VISIBLE
-        voiceStartButton.isVisible = voiceShortcutEnabled && !showingStatus && currentState == State.Toolbar
-        voiceStopButton.isVisible = voiceShortcutEnabled && showingStatus && canStopVoice
+        voiceStartButton.isVisible = voiceShortcutEnabled && !isShowingVoiceStatus && currentState == State.Toolbar
+        voiceStopButton.isVisible = voiceShortcutEnabled && isShowingVoiceStatus && canStopVoice
     }
 
     fun showVoiceStatus(label: String = "Recording", canStop: Boolean = false) {

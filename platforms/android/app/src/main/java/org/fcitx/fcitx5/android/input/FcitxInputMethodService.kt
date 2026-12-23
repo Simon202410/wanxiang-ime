@@ -2088,12 +2088,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
         }
         // A real hardware character is input demand even for TYPE_NULL terminals.
         // Promote before capturing the key, while keeping silent focus cheap.
-        if (event.unicodeChar != 0 && FcitxDaemon.requireInputSession()) {
+        val hasCharacter = event.unicodeChar != 0
+        if (hasCharacter && FcitxDaemon.requireInputSession()) {
             postFcitxSessionJob(inputSessionGeneration) { focus(true) }
         }
         onHardwareTypingModeEnter(event)
         // request to show floating CandidatesView when pressing physical keyboard
-        if (inputDeviceManager.evaluateOnKeyDown(event)) {
+        if (inputDeviceManager.evaluateOnKeyDown(hasCharacter)) {
             postFcitxJob {
                 focus(true)
             }
@@ -2142,13 +2143,13 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onViewClicked(focusChanged: Boolean) {
         super.onViewClicked(focusChanged)
-        inputDeviceManager.evaluateOnViewClicked(this)
+        inputDeviceManager.evaluateOnViewClicked(::superEvaluateInputViewShown)
     }
 
     @RequiresApi(34)
     override fun onUpdateEditorToolType(toolType: Int) {
         super.onUpdateEditorToolType(toolType)
-        inputDeviceManager.evaluateOnUpdateEditorToolType(toolType, this)
+        inputDeviceManager.evaluateOnUpdateEditorToolType(toolType, ::superEvaluateInputViewShown)
     }
 
     private var firstBindInput = true
@@ -2221,7 +2222,7 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
             val flags = CapabilityFlags.fromEditorInfo(attribute)
             capabilityFlags = flags
             captureEditorContext(engineGeneration, attribute)
-            inputDeviceManager.notifyOnStartInput(attribute)
+            inputDeviceManager.notifyOnStartInput(attribute, restarting)
             Timber.d("onStartInput: initialSel=${selection.current}, restarting=$restarting")
             val isNullType = attribute.isTypeNull()
             FcitxDaemon.prepareInputSession(engineGeneration, attribute.packageName.orEmpty(), flags, !isNullType)
@@ -2258,9 +2259,14 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 // Keep paged candidate mode enabled so candidate cursor/highlight is available.
                 applyCandidatePagingModeIfNeeded(1)
             }
-            if (inputDeviceManager.evaluateOnStartInputView(info, this) ||
-                inputDeviceManager.isPhysicalCandidateBarMode
-            ) {
+            val usesVirtualKeyboard = inputDeviceManager.evaluateOnStartInputView(
+                info, ::superEvaluateInputViewShown
+            )
+            val floatingMode = prefs.candidates.mode.getValue()
+            if (floatingMode == FloatingCandidatesMode.Always) {
+                updateCandidatesViewPagingAndBounds()
+            }
+            if (usesVirtualKeyboard || inputDeviceManager.isPhysicalCandidateBarMode) {
                 // startInput -> KeyboardWindow.checkAndApplyFontRefresh() consumes the font
                 // refresh flag and rebuilds only the key rows. There used to be an extra
                 // whole-tree replacement above this branch; it read the flag without clearing
@@ -2270,10 +2276,9 @@ class FcitxInputMethodService : LifecycleInputMethodService() {
                 inputView?.startInput(info, capabilityFlags, restarting)
             } else {
                 // Always mode already requested updates and positioned against the keyboard.
-                val mode = prefs.candidates.mode.getValue()
-                if (mode != FloatingCandidatesMode.Always) {
+                if (floatingMode != FloatingCandidatesMode.Always) {
                     currentInputConnection?.monitorCursorAnchor()
-                    updatePhysicalCandidatesAnchor(mode)
+                    updatePhysicalCandidatesAnchor(floatingMode)
                 }
                 // This path never calls startInput, so nothing consumes the font refresh flag
                 // here. Queue a theme-style replacement instead of doing it inline: the finally

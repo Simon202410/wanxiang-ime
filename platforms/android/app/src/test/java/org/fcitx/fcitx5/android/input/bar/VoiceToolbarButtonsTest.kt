@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 package org.fcitx.fcitx5.android.input.bar
 
+import android.view.View
 import org.fcitx.fcitx5.android.FcitxApplication
 import org.fcitx.fcitx5.android.data.prefs.SplitKeyboardStateManager
 import org.fcitx.fcitx5.android.data.theme.ThemePreset
@@ -19,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import splitties.dimensions.dp
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = FcitxApplication::class, shadows = [EditorApplicationShadow::class])
@@ -36,6 +38,50 @@ class VoiceToolbarButtonsTest {
         )
         assertEquals(listOf(tools), config.displayedKawaiiBarButtons())
         assertEquals(listOf(deploy), config.displayedStatusAreaButtons())
+    }
+
+    @Test fun microphoneSharesTheToolbarCellsAndReleasesItsSpaceWhenHidden() {
+        val controller = Robolectric.buildActivity(HostActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            SplitKeyboardStateManager.init(activity)
+            val ui = IdleUi(activity, ThemePreset.PixelLight, PopupComponent(), CommonKeyActionListener(),
+                buttonsConfig = listOf(ConfigurableButton("undo"), ConfigurableButton("redo")))
+            activity.setContentView(ui.root)
+            val row = ui.buttonsUi.root
+            val undo = requireNotNull(ui.buttonsUi.getButton("undo"))
+            val redo = requireNotNull(ui.buttonsUi.getButton("redo"))
+            val microphone = ui.voiceStartButton
+            val height = activity.dp(44)
+            fun layoutRow(width: Int) {
+                row.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+                )
+                row.layout(0, 0, width, height)
+            }
+
+            ui.setVoiceShortcutEnabled(true)
+            layoutRow(activity.dp(480))
+            assertSame(row, microphone.parent)
+            assertTrue(row.isEvenDistributionMode)
+            assertEquals(undo.width, redo.width)
+            assertEquals(redo.width, microphone.width)
+            assertEquals(redo.left - undo.left, microphone.left - redo.left)
+
+            val widthForTwo = 2 * (activity.dp(ToolbarMetrics.MIN_BUTTON_WIDTH_DP) + activity.dp(4))
+            layoutRow(widthForTwo)
+            assertFalse(row.isEvenDistributionMode)
+
+            ui.setVoiceShortcutEnabled(false)
+            layoutRow(widthForTwo)
+            assertFalse(microphone.isShown)
+            assertTrue(row.isEvenDistributionMode)
+            assertEquals(activity.dp(ToolbarMetrics.MIN_BUTTON_WIDTH_DP), undo.width)
+            assertEquals(undo.width, redo.width)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test fun toolbarSwitchControlsVoiceButtonsWithoutChangingSpaceHold() {

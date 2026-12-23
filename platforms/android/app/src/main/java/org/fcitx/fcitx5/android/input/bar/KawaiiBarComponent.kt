@@ -780,7 +780,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
 
     private fun switchUiByState(state: KawaiiBarStateMachine.State) {
         // Candidate updates can arrive while the user is recording from the collapsed bar.
-        val page = if (VoiceInputProviderManager.toolbarVoiceStatusRes != null) {
+        val page = if (idleUi.isShowingVoiceStatus && VoiceInputProviderManager.toolbarVoiceStatusRes != null) {
             KawaiiBarStateMachine.State.Idle
         } else {
             state
@@ -798,6 +798,10 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
     }
 
     private fun showVoiceStatus(label: String) {
+        if (label.isEmpty()) {
+            hideVoiceStatus()
+            return
+        }
         idleUi.showVoiceStatus(label, canStop = VoiceInputProviderManager.canFinishToolbarVoice)
         switchUiByState(barStateMachine.currentState)
     }
@@ -934,7 +938,7 @@ class KawaiiBarComponent : UniqueViewComponent<KawaiiBarComponent, FrameLayout>(
         updateCandidateBar()
     }
 
-    private fun updateCandidateBar() {
+    internal fun updateCandidateBar() {
         val floatingAlways = AppPrefs.getInstance().candidates.mode.getValue() == FloatingCandidatesMode.Always &&
             !service.inputDeviceManager.isPhysicalCandidateBarMode
         horizontalCandidate.view.visibility = if (floatingAlways) View.INVISIBLE else View.VISIBLE
